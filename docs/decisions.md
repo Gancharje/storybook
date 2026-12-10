@@ -588,6 +588,12 @@ the architecture review, visible in the same pull request.
 
 *Status: accepted (PR-01); implements ADR-0003*
 
+**Amended (follow-up PR #48, 2026-12-10).** On Windows the server is started
+with `CREATE_NO_WINDOW` instead of `DETACHED_PROCESS`: it has a console whose
+window is never shown, so a connection it starts inherits that console instead
+of opening a window of its own on the desktop. It still inherits none of the
+caller's handles and never hangs a console; on other systems nothing changes.
+
 **Context.** The development machine has PostgreSQL binaries but no
 administrator rights, no Docker and no Redis.
 
@@ -1549,3 +1555,326 @@ report. The bounds of an estimate stay ADR-0035's; the margin of the
 reservation is what the caps count and what the freeze compares against. The
 `import random` the first review named for PR-22's lane (its L15) stays that
 lane's item: recorded here, not changed here.
+## ADR-0037 — PR-08: what L1 stores of a photo, one generation in force, the paid call outside any transaction
+
+*Status: accepted (PR-08); amended in the sync onto PR-07's final head — a
+refusal the runner pauses on, and a wait of the gateway, are no failure of
+the photo; K6 closed: a started process resolves its completer without a
+`ConfigError`*
+
+**Context.** L1 analyses each accepted photo (spec/03): a description,
+observations with their certainty, object candidates with a box or none, and
+the component requests the photo asks for. The gateway (PR-06, PR-07), the
+durable runner (PR-05) and the review of this module were written in
+parallel with it; this record states what the module itself decides, so that
+the integration has a contract to be checked against.
+
+**Decision.**
+
+1. What L1 stores: one `PhotoAnalysis` row per attempt — accepted, or failed
+   with a reason that is safe to show (a stable code, a sentence, the
+   problems of a refused output, never the text of an unexpected error) —
+   and, for an accepted one, its observations and object candidates, one
+   evidence row each (the `original_text` or `original_data` as the model
+   gave it), and the component requests the answer asked for, all written
+   once in the revision in force. The result a job keeps holds identifiers
+   and the mapping of the response's local IDs, no text of the analysis —
+   item 3's checkpoint is the one exception: the whole answer, not a digest
+   of it, held until the job succeeds, and for good on a job that never
+   commits.
+2. The reuse key is `(trip, asset_ref, content_hash, prompt_version,
+   config_version)`; the prompt version is the SHA-256 of the copied runtime
+   prompts, the config version digests the schema, the component registry,
+   the offered types and the model. A photo with an accepted analysis under
+   these versions is not asked of the model again, in whichever revision it
+   was made.
+3. One writer per photo: `accept` takes a PostgreSQL advisory transaction
+   lock for the trip and photo, inside the transaction that writes. A job
+   delivered twice stores nothing twice; runs that come back together go one
+   after the other, and the second finds what the first wrote.
+4. Parity between validator and storage: the validator the gateway is given
+   before the call is exactly what `accept` applies when it stores — the
+   output contract, the rules of the role, and the service validators of the
+   records to be written (what the services refuse when they store, the
+   validator refuses first, and both apply the one rule of a storable text:
+   `core.text.unstorable` — the rule lives in the lowest layer, which every
+   app may import, and `contracts.checks` hands it on — refuses exactly a
+   lone surrogate (Cs), a
+   control character (Cc) other than `\n`, `\t` and `\r`, and the bidi
+   controls of Cf — U+202A, U+202B, U+202C, U+202D, U+202E, U+2066, U+2067,
+   U+2068, U+2069 — and names the code point it refuses; every other
+   character of Cf (the zero width joiner and non-joiner, the zero width
+   space, the soft hyphen, U+200E and U+200F) is storable and is kept as
+   typed: a family emoji is joined by U+200D. A carriage return is storable:
+   a text may hold CRLF). The verdicts are compared for every fixture case,
+   accepted and refused; the tests fail on a disagreement instead of
+   branching around it, because a disagreement costs a paid call.
+5. The paid call runs outside any transaction: the handler refuses to run
+   inside an atomic block, before it reads the revision in force — the read
+   locks the row of the trip (`ADR-0032`, item 8), and a lock held over a
+   model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` — or an
+   explicitly blank model id — is refused when a handler is made, where the
+   runner registers them: a failed attempt cannot name a model that was
+   never configured. Without a model the progress route answers 503
+   `not_configured` and the page renders the same message, instead of a 500
+   that hides it. The 503 is a deviation from the list of statuses of
+   spec/02 (line 30): the one who must act is the deployment, not the
+   person, and the owner's isolation is kept — a trip that is not theirs is
+   a 404 under a blank setting, as it is with one.
+6. A new generation supersedes the earlier one, and an earlier version
+   coming back takes its generation back into force: in three places (the
+   handler's check before anything is paid, `accept`'s reuse path under the
+   lock, and `accept`'s branch for a writer that did not take the lock), the
+   records of the generation the versions in force select are set
+   active and every other accepted generation's are set inactive — so that
+   exactly one generation is in force, whichever version is back, and no
+   photo but the analysed one is touched. The analysis rows and the evidence
+   are written once and stay as they were. Each generation makes its own
+   request for the photo itself (V01), so the analysis in force always has
+   one of its own; the requests of a superseded generation are not ended
+   here — `RequestStatus` is written by the host only — which waits for the
+   component lifecycle (PR-19).
+7. The prose rules of spec/03 line 13 — no name, no nationality, no
+   relationship, no feeling — are prompt-only: the host applies the one
+   structured gate (`identity_known` is false on V05) and refuses no prose
+   for what it means. The rule rests on the prompt that is sent (gate G1)
+   and on live and human review (gate G4), which the fixtures mark
+   `semantic: not_run`.
+8. `manage.py l1_overlay` is a diagnostic command. The overlay of an accepted
+   analysis is written under a key derived from the analysis itself
+   (`core.storage.derived_key`, written through `LocalStorage.save_as`): a
+   second run replaces the same file instead of leaving a new one behind
+   every run. It does not count against the byte quota, and what it wrote is
+   not taken back by this pull request: the overlays of superseded
+   generations, of removed photos and of deleted trips stay on the disk until
+   the cleanup job reclaims them (PR-30). `save_as` is on the local backend
+   only, and the interface of the storage (`PrivateStorage`) stays as it was:
+   a derived file under a given name is what the local disk alone is asked
+   for, until a second backend exists.
+9. A photo is read only as PR-04 keeps it: the oriented proxy by its key,
+   under the photo's own trip, and its dimensions as the proxy's — never an
+   original, never an address.
+
+**Waiting for integration.** The registration of the `l1` and `l1_barrier`
+handlers is done — `travelbook.knowledge.apps` makes and registers both at
+the worker's start (`apps.py`), where the runner of PR-05 finds them; what
+waits is only the merge order of the pull requests. The two meanings of a
+409 from this module: `conflict` — the revision moved on
+(a stale result, thrown away), the photo was removed, or the photo is not
+ready yet — the details say which (`reason: removed` / `reason: not_ready`,
+or the revision that is in force), and the runner can tell the three apart;
+`analysis_incomplete` — the barrier blocks, and what is run again is the
+photos that are not accepted, never one that is. A second worker for the
+same photo while the first is in flight is refused by the gateway before a
+row is written or a request is sent: a second worker of the same logical
+call meets the first's prepared row (`attempt_underway`, retryable) or its
+accepted result (`result_accepted`, which pauses the job for a person), and
+the attempts of one logical call are counted across the re-runs of the job —
+no second payment. `trips.services.assets_active` counts every photo that is not
+removed, whatever its readiness, so the barrier refuses while a photo of
+the trip is not ready yet; what the analysis may open stays
+`trips.services.assets_ready`, and PR-05 brings the statuses between.
+
+*Amended in the sync onto PR-07's merged base (`main` at `df872d1`), one
+commit per item (`009def6`, `b80d0d4`, `7cbcb6f`, `c7b7dbf`).* Item (e) of
+the sixth round is closed as the base made it: a refusal
+the runner pauses on — `budget_exhausted`, `budget_frozen`,
+`result_accepted` — is no longer kept as a failure of the photo. The guard
+refuses the reservation before the transport is asked, at the known cost of
+0; the error goes on to the runner, which pauses the job with the gateway's
+sentence for the person; no failed analysis row is kept for a call that
+never ran, and the runner asks a paused job again only when a person
+resumes it — so the refusal costs no second call. The handler reads the
+runner's one definition of the set (`jobs.runner.PAUSE_CODES`, held to the
+codes the gateway refuses with by one test of PR-07's lane); a refusal that
+is not of the budget still fails the photo exactly as it did. The same
+check took in the waits (V7): `busy` and `attempt_underway` reach the
+handler for the first time on this base, and they are no failure either —
+nothing was written and nothing was asked, the wait costs the job no
+attempt, and a row here would pile one failure on the photo for every wait
+(`jobs.runner.WAIT_CODES`, the same one definition). V5 needed no change:
+the calls cap admits by the counter's own predicate inside the guard, which
+the handler never touches. K6 is closed by reading the base's wiring, case
+(a): everything the first resolution of a live completer reads — the mode
+and the credential (`core.config.validate_settings`, raised by
+`travelbook.apps` before any app's `ready`), the snapshot and its models
+(`config.verify`), the caps the guard is made with
+(`budget.read_caps` in a paid mode) — the start validates first, so a
+started process resolves without a `ConfigError`; two tests hold it, the
+start refusing at its gates before any handler is registered, and the first
+resolution of a started process raising nothing. The laziness itself stays:
+only a process that runs a live job makes the live client, the guard and
+the limiter. And in an offline deployment the registration still builds the
+completer of the mode at the start, so an `l1` job runs and ends FAILED
+`no_fixture` — one `ModelCall` row and one failed analysis per run; what
+the rebase onto main brought stands as it was.
+
+*Amended in the eighth round, after the Lead's live probe of 2026-12-09
+(17:57–18:06, the first real paid L1 calls, on head `a74d7ef`, stage `PR-08`
+of the ledger; every output scanned for the key before it was read, nothing
+of a person sent).* The probe made the pipeline's first live proof, and it
+found that the pipeline could not pass live:
+
+1. **The JSON output format is part of what an L1 call is.** Without
+   `response_format {"type": "json_object"}` the provider answers a correct
+   object inside a Markdown fence; the parser — which reads one bare JSON
+   object and stays strict — refuses it `not_json`, and the one repair is
+   fenced too: four runs, eight paid calls, no accepted analysis. Ruled: the
+   handler asks its logical call inside the gateway's own frame
+   (`gateway.interface.response_format`, re-exported by `gateway.completer`;
+   a layer imports only `interface` and `runtime` of the gateway, so the
+   frame lives on the public face). Every attempt and the repair carry the
+   format, which feeds the fingerprint, and the offline fixture road is
+   unchanged.
+2. **The prompt states the form of a new local id.** With the format asked,
+   the answer came back bare JSON and the validator refused one thing: the
+   model wrote `obs:1` — a colon is the mark of a typed id that already
+   exists (`asset:p01`). Ruled: the prompt (a new revision; the v1.3 baseline
+   stays the immutable A/B baseline of `docs/handoff-baseline.sha256`, the
+   revision is recorded in `tests/handoff.PROMPT_REVISIONS`). The version
+   that runs moved `10ae7b9a…` → `e3873986…` → `289bdc39…` (pinned at
+   `tests/test_l1_prompt.py:30`); the `l1.md` copy's own hash moved
+   `f70152c4…` → `1a4cbf1b…` → `cd4c788a…`. It states the form in one
+   sentence with
+   examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
+   The schema and the validator are unchanged.
+3. **The accepted answer is checkpointed before it is committed** (M6). A
+   paid answer whose `accept` did not commit used to leave the job paused on
+   `result_accepted`, and the road on was `budget_accept` and a second
+   payment. The handler now writes the completer's accepted answer to the
+   job's checkpoint (`jobs.services.checkpoint`, fenced by the lease) before
+   it calls `accept`; a redelivery finds the checkpoint, validates the kept
+   answer read-only, and commits it — the transport's request count stays at
+   one. The jobs interface names the lease token (`lease_owner`) the fence
+   holds to. It holds the whole answer — not a digest of it — until the job
+   succeeds, and for good on a job that never commits.
+4. **The start reads what the completer reads** (M4). `config.problems`
+   calls `capability()` and `prices()` for every configured model: a price
+   that is not a figure, a `verified_live` that is not true or false, a
+   context size or a modality list that is not one — these broke the first
+   job as an internal error with its retries; the start refuses them now.
+   PR-07's residual on this ground is closed by PR-08.
+5. **Open items.** The repair answered `{}` after one refused field (3
+   output tokens, refused `missing_field`) — one observation, for PR-32's
+   calibration to weigh; nothing changed in the gateway's repair. A budget
+   refusal of a retryable failure costs the job one attempt — the pause
+   branch keeps the attempt where the wait branch gives it back (M5) —
+   carried to the jobs follow-up PR from `main`; a person can still retry.
+6. **The gate.** `manage.py l1_probe --live --trip <anchor trip id> --asset
+   <asset ref> [--stage <label>]` (and `--offline` over the fixture answers)
+   runs ONE analysis of one photo through the real handler and the real
+   runner, prints the job, the analysis row and the call rows with their
+   costs, and exits 0 only when the analysis is ACCEPTED. The records it
+   reads pass the gateway's public face (`gateway.runtime.call_rows_of`);
+   the jobs registry lends a one-shot process its handler for one run
+   (`jobs.registry.handed`) and puts the start's registration back. The Lead
+   re-runs the probe on the round's head: an accepted analysis is the proof
+   of items 1 and 2 — nothing less is recorded as proven.
+
+*Amended in the ninth round, after the Lead's live gate of 2026-12-09 23:54
+— 2026-12-10 00:08 on head `70354c6` (stage `PR-08`, seven paid calls,
+0.00205148 USD; entries `L-0013` … `L-0019` of the ledger; every output
+scanned for the key — none). The gate produced the first accepted analyses
+— run 3 at the first attempt, run 5 by the one repair, both right in form:
+`asset_id` kept, `local_id` of the form `obs_1`, `obj_1`, descriptions in
+the trip's language, boxes in [0,1] — and three findings stood between a
+photo and its analysis (the run-by-run table and the evidence:
+`docs/evidence/pr-08/README.md`, "The live gate of the ninth round"):*
+
+7. **The output bound of L1 is 2000, and the prompt states the size it is
+   asked for** (N1, HIGH). Run 4's first answer was complete and correct
+   with five objects; the provider cut it at `finish_reason: length` —
+   `max_output_tokens` 500, the handoff's planning value (spec/07) — inside
+   the fifth object, and the photo ended FAILED. About 110 tokens per
+   object in the trip's language: a full object list does not fit in 500,
+   and a bound that is too low costs a repair that cannot mend a cut-off
+   (the repair of run 4 answered `{}`). Ruled: `OUTPUT_TOKENS["l1"]` is
+   2000 — the reasoning at the table of `gateway/config.py` — and the
+   prompt is a NEW version (`289bdc39…`, pinned at `tests/test_l1_prompt.py:30`;
+   the `l1.md` copy's own hash `cd4c788a…` after `1a4cbf1b…`; the v1.3
+   baseline stays the immutable A/B baseline of
+   `docs/handoff-baseline.sha256`, the revision in
+   `tests/handoff.PROMPT_REVISIONS`) that states the size in numbers the
+   model and the bound agree on: at most 8 observations, at most 8 objects,
+   at most 3 requests, where "a few meaningful" invited an exhaustive
+   answer. The schema is unchanged (its own limits stay wider); the
+   reservation and the cap derive from the constant, never a literal — one
+   L1 call is estimated at about 0.0016 USD at the snapshot's prices, the
+   output reservation up by 0.00044550, within stage PR-08's cap.
+8. **The repair of a truncated answer asks for the complete object and a
+   shorter one, and names each distinct problem once** (N2, MEDIUM). The
+   sentence said only "Return the complete object, and nothing else" — the
+   model answered `{}` — and the note wrote one line per reported problem:
+   the refusal of `{}` came back once per required field (the schema
+   library reports `required` once per missing name), so five identical
+   `missing: …` lines read as five problems. Ruled, and only this: the
+   truncated sentence asks for the COMPLETE object and says to make it
+   shorter — fewer objects and observations — if it must be, to fit; the
+   note lists each DISTINCT problem once, in the order found. One repair
+   per call, the same problems, the same categories — unchanged.
+9. **The gate's document says what this run did** (N3, MEDIUM). Run 2 — the
+   gate run again for a photo whose job had ended — printed the old
+   failure as if it were this run's, and said nowhere that no call was
+   made. Ruled: the document carries `asked_in_this_run` — false, with the
+   job's status, when `enqueue` answers a job an earlier run made (the
+   gate runs nothing then; the exit stays at 1: no analysis was accepted
+   in THIS run), true when this run made the job. Asking an ended job's
+   work again is the jobs API's retry (`jobs.services.retry(trip,
+   job_id)`: a failed, canceled or stale job of the revision in force; a
+   succeeded one needs no retry — its analysis is in force); the gate adds
+   no retry of its own.
+10. **Open items, for PR-32's calibration.** The empty object `{}`: 3 of
+    the 11 recorded answers of the live runs, one brought back by the
+    repair (run 5), one not (run 4). The dash-prefixed keys of run 1
+    (`-asset_id`, `-local_id`, the first element of `observations` and of
+    `objects` not an object) — the raw text was not kept: the gate keeps
+    nothing of an answer. Calibration on real photographs (G2): the drawn
+    set is not one. The M5 item stands as carried (the jobs follow-up PR
+    from `main`). After the round the Lead runs the gate again on fresh
+    copies of photo 1: an accepted analysis that would have been cut off
+    at 500 is N1's proof.
+11. **N1 proven on the pushed head, and the stray leading character
+    named** (2026-12-10, the Lead's follow-up gate on `1fc8c86` — runs A
+    and B, both `asked_in_this_run` true, four paid calls, 0.00127764 USD,
+    entries `L-0020` … `L-0023`). Run A: the first answer was `{}` (2
+    output tokens); the one repair answered a complete object with SIX
+    objects in 579 output tokens — more than the old bound of 500 — and
+    was ACCEPTED: N1's proof, an analysis that would have been cut off at
+    500 accepted at 2000. Run B: the first answer was `{}` (3 output
+    tokens); the one repair answered six objects in 734 output tokens but
+    wrote its first key as `)asset_id` — a stray leading character on the
+    first key of an object, the same class as run 1's `-asset_id` — and
+    the job was refused `invalid_contract`, nothing stored, the cost
+    recorded; its refusal carried two problems, each distinct once (N2
+    behaving live). The open items of item 10 stand trued, counted in one
+    unit, the recorded answers: the empty object is 5 of the 15 of the live
+    runs (brought back twice, runs 5 and A; not twice — run 4, and run B's
+    repair failed on the stray key); the stray leading character is 3 of
+    the 15 — run 1's two (as `-asset_id` and as `-local_id`) and run B's
+    repair (as `)asset_id`); calibration on real photographs (G2) waits for
+    the owner's set. The consequence for PR-32's calibration: on the
+    snapshot's default L1 model, 2 of the 4 jobs that called ended FAILED
+    `invalid_contract` (5 of the 7 paid attempts were refused — the four of
+    the two failed jobs, and run 5's first, mended by its repair), and a
+    retry cannot re-ask — the job
+    ends `attempts_exhausted` (`gateway/completer.py`, the 422 branch) —
+    such a photo stays unanalysed until a new revision analyses it again.
+    With runs A and B, 3 of the 6 jobs that called.
+
+*Amended in the tenth round.* The stage `PR-08` (cap 0.10) was created by
+the Lead on 2026-12-09 inside the owner-authorized total of 5.00 USD — the
+handoff's own caps name PR-07, PR-22, PR-32 and PR-33 — for the live gate
+this pull request needed, and the owner confirmed it on 2026-12-10:
+«Подтверждаю лимит, используй столько сколько тебе потребуется на любом
+шаге» — "I confirm the limit; use as much as you need at any step" — so
+live calls may be made at any step as the work needs, within the authorized
+total of 5.00 USD.
+
+**Consequences.** A photo is analysed once per content and versions; a
+change of prompt, contract, catalog or model analyses it again and puts the
+earlier generation out of force without rewriting a row. Everything the
+analysis said is traceable to the call that said it (model, prompt version,
+input hash, attempt), and a refused answer costs one call and leaves a
+readable reason for the person. The module stays behind its seams — the
+completer and the handler interface — until the gateway and the runner have
+run through it.

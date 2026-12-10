@@ -173,9 +173,10 @@ licence of each package is recorded in `docs/dependency-licenses.json`):
 ## 10. Budget and gates
 
 Live development budget: $5.00 authorized in total (stage caps PR-07 $0.25,
-PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75), tracked in
-`docs/budget-ledger.json`. Spent so far: $0.00. No paid call was made for this
-inventory.
+PR-08 $0.10, PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75), tracked in
+`docs/budget-ledger.json`. Spent so far: $0.00551595 — the ledger's spent
+total (settled $0.00501595, estimated $0.00050), the Lead's authorized live
+runs of PR-07 and PR-08. No paid call was made for this inventory.
 
 | Gate | Status | Reason |
 |---|---|---|
@@ -197,6 +198,7 @@ inventory.
 | Machine tests | Local Docker Compose | CI is the authority: no local Docker or Redis | ADR-0013 |
 | Independent review | Project reviewer with enforced tool allowlist | PR-00 reviewed by a general-purpose subagent with the definition applied | ADR-0017 |
 | Module list | Nine suggested apps | Plus the low-level `catalog` module | ADR-0014 |
+| Analysis progress without a model | The handoff names no status for it | HTTP 503 `not_configured` on the progress route and page (not in the status list of spec/02:30): the deployment must configure the model; the person cannot retry, and a trip that is not theirs is still a 404. Unreachable in a started process: a blank setting ends every process's start at the registration of the handlers (`knowledge.apps.KnowledgeConfig.ready`), so no request of a started process can meet the branch — it guards the route, not a state the deployment can be in | ADR-0037, item 5 |
 
 ## 11. Items that need the owner
 

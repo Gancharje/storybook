@@ -60,14 +60,19 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 
 # The most output a call asks the provider for, by operation: sent as the
 # completion bound (so that a runaway output is cut off, and refused) and
-# reserved before the call. L1 is the planning value of the handoff (spec/07:
-# 2270 input + 500 output per photo); the barrier makes no call at all (it
+# reserved before the call. L1 was the handoff's planning value (spec/07:
+# 2270 input + 500 output per photo) until the live gate of 2026-12-10 (run
+# 4) showed 500 cutting off a complete, correct answer inside its fifth
+# object -- about 110 tokens per object in the trip's language, so a full
+# list does not fit -- and ending the photo FAILED; ruled 2000, with the L1
+# prompt (a new version) stating the size the answer is asked for: at most 8
+# observations, 8 objects, 3 requests. The barrier makes no call at all (it
 # counts), so it has no bound here. The others are PR-06 planning values
 # that leave room for a full answer -- an output cut off is refused, so a
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
 OUTPUT_TOKENS = {
-    "l1": 500,
+    "l1": 2_000,
     "l2": 8000,
     "l3": 8000,
     "l4": 8000,
@@ -479,6 +484,18 @@ def problems(settings: object) -> list[str]:
                 f"{name}: names {model}, which the snapshot lists as {entry.get('kind')!r}, "
                 f"not as {'an' if wanted == 'image' else 'a'} {wanted} model"
             )
+        # What `capability` and `prices` refuse, the start refuses too (M4 of
+        # the seventh review): a price that is not a figure, a verified_live
+        # that is not true or false, a context size that is not a whole
+        # number, a list of modalities that is not one. These broke the first
+        # job instead -- an internal error with its retries, on a process the
+        # start had accepted. The completer reads both for every call, in
+        # every mode, so both are read here for every configured model.
+        for read in (capability, prices):
+            try:
+                read(model)
+            except ConfigError as error:
+                found.append(str(error))
         if llm_mode == "live" and not image_model:
             if (
                 entry.get("input_per_million_usd") is None

@@ -1,0 +1,48 @@
+{
+  "asset_id": "asset:pe03",
+  "description": "Человек держит лист бумаги с печатным текстом.",
+  "observations": [
+    {
+      "local_id": "ob-person",
+      "text": "В кадре человек",
+      "certainty": "visible"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "person",
+      "label": "человек",
+      "bbox_xyxy": [
+        0.2,
+        0.1,
+        0.8,
+        0.95
+      ],
+      "certainty": "visible",
+      "attributes": []
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "r-character",
+      "type": "V05",
+      "role": "character",
+      "subject_ref": "object:person",
+      "scope_ref": "asset:pe03",
+      "source_refs": [
+        "asset:pe03"
+      ],
+      "description": "Персонаж по фото",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "subject_ref": "object:person",
+        "reference_asset_ids": [
+          "asset:pe03"
+        ],
+        "description": "Персонаж по фото",
+        "identity_known": true
+      }
+    }
+  ]
+}

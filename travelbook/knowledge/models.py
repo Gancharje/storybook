@@ -9,6 +9,9 @@ was extracted, and the status of each is the host's.
 A photo is named by its typed reference ``asset:…``. The photo itself comes
 with its own module, which registers who answers for that kind.
 
+``PhotoAnalysis`` is what L1 left for one photo; ``knowledge.analysis`` writes
+and counts them.
+
 The limits of the text fields are those of the wire contracts of L1, L2 and
 L4, so that nothing that passes a contract is refused by a column.
 """
@@ -25,6 +28,10 @@ from travelbook.core.refs import REF_MAX_LENGTH
 
 OBSERVATION_TEXT_MAX_LENGTH = 800
 OBJECT_LABEL_MAX_LENGTH = 200
+ANALYSIS_STATUS_MAX_LENGTH = 8
+# A SHA-256 in hexadecimal: the hashes and versions an analysis is known by.
+HASH_MAX_LENGTH = 64
+MODEL_ID_MAX_LENGTH = 200
 ATTRIBUTES_MAX = 12
 ATTRIBUTE_MAX_LENGTH = 300
 RELATION_DESCRIPTION_MAX_LENGTH = 500
@@ -176,6 +183,14 @@ class Observation(Stamped):
     text = models.TextField()
     certainty = models.CharField(max_length=CERTAINTY_MAX_LENGTH, choices=Certainty.choices)
     active = models.BooleanField(default=True)
+    # The analysis of L1 this record came from; None for a record made any other way.
+    analysis = models.ForeignKey(
+        "knowledge.PhotoAnalysis",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="observations",
+    )
 
     class Meta:
         constraints = [
@@ -214,6 +229,15 @@ class ObjectCandidate(Stamped):
     attributes = models.JSONField()
     certainty = models.CharField(max_length=CERTAINTY_MAX_LENGTH, choices=Certainty.choices)
     active = models.BooleanField(default=True)
+    # The analysis of L1 the candidate came from. Not ``objects`` as the
+    # reverse name: that is the name of the manager of an analysis.
+    analysis = models.ForeignKey(
+        "knowledge.PhotoAnalysis",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="object_candidates",
+    )
 
     class Meta:
         constraints = [
@@ -401,3 +425,118 @@ class Memory(Stamped):
 
     def __str__(self) -> str:
         return self.summary
+
+
+_HEX = r"^[0-9a-f]{64}$"
+
+
+class PhotoAnalysis(Stamped):
+    """One attempt of L1 on one photo: accepted, or failed with the reason.
+
+    An accepted analysis is known by the photo, the hash of its content and the
+    versions it was made under -- the prompt and the configuration (the
+    contract, the catalog, the model). The database allows one accepted
+    analysis for each of these together: a second run makes none, and a
+    correction is a new record under new versions. ``description`` is what the
+    analysis said of the photo. The observations, the object candidates and the
+    requests it made name it in ``analysis``; the evidence rows behind them
+    carry the same provenance.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0003``). A failed attempt is a row of
+    its own, with ``failure`` saying why in words that are safe to show; its
+    ``input_hash`` and ``model_call_id`` are empty when nothing was sent.
+    """
+
+    class Status(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted"
+        FAILED = "failed", "Failed"
+
+    asset_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    content_hash = models.CharField(max_length=HASH_MAX_LENGTH)
+    status = models.CharField(max_length=ANALYSIS_STATUS_MAX_LENGTH, choices=Status.choices)
+    # Empty for a failed attempt.
+    description = models.TextField(blank=True)
+    model_call_id = models.UUIDField(null=True, blank=True)
+    model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
+    prompt_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    config_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    # Empty -- ``""`` -- when nothing was sent to the model. Never NULL: what
+    # stands there is a hash or nothing, and a constraint below says so.
+    input_hash = models.CharField(max_length=HASH_MAX_LENGTH, blank=True)
+    # Empty for an accepted analysis.
+    failure = models.JSONField(null=True, blank=True)
+    # The request for the photo itself (V01), made by the host with this
+    # analysis; empty for a failed attempt or when the photo had one already.
+    # ``RESTRICT``, not ``PROTECT``: a trip that is deleted takes its analyses
+    # with it, and with them the records and the request that name one.
+    photo_request = models.ForeignKey(
+        "catalog.ComponentRequest",
+        null=True,
+        blank=True,
+        on_delete=models.RESTRICT,
+        related_name="photo_analyses",
+    )
+
+    objects = _AppendOnly.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "asset_ref", "content_hash", "prompt_version", "config_version"],
+                # The values, not ``Status``: a nested class is not in scope in ``Meta``.
+                condition=Q(status="accepted"),
+                name="knowledge_photo_analysis_accepted",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("accepted", "failed")),
+                name="knowledge_photo_analysis_status",
+            ),
+            models.CheckConstraint(
+                condition=db.ref_syntax("asset_ref", kinds=("asset",)),
+                name="knowledge_photo_analysis_photo",
+            ),
+            models.CheckConstraint(
+                condition=~Q(model_id=""), name="knowledge_photo_analysis_model"
+            ),
+            models.CheckConstraint(
+                condition=Q(content_hash__regex=_HEX)
+                & Q(prompt_version__regex=_HEX)
+                & Q(config_version__regex=_HEX)
+                & (Q(input_hash="") | Q(input_hash__regex=_HEX)),
+                name="knowledge_photo_analysis_hashes",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("failure", "object", "null"),
+                name="knowledge_photo_analysis_failure",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status="accepted",
+                    model_call_id__isnull=False,
+                    failure__isnull=True,
+                )
+                & ~Q(description="")
+                & ~Q(input_hash="")
+                | Q(status="failed", failure__isnull=False, description=""),
+                name="knowledge_photo_analysis_shape",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["trip", "asset_ref", "-created_at"], name="knowledge_photo_analysis_photo"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.asset_ref} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A photo analysis is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError(
+            "A photo analysis is not removed on its own: it goes with a deleted trip."
+        )

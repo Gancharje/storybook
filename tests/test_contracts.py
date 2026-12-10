@@ -149,19 +149,31 @@ def kinds_in(pattern: str) -> tuple[str, ...]:
 
 
 def test_the_copies_are_byte_identical_to_the_baseline():
+    """Every copy is what the handoff had -- except a prompt a ruled revision
+    made into a new version in code (``handoff.PROMPT_REVISIONS``): its copy
+    is pinned to the hash of that revision, and the baseline keeps the v1.3
+    hashes as the immutable A/B baseline."""
     recorded = handoff.baseline()
     for path, digest in handoff.digest_of_copies().items():
-        assert digest == recorded[path], path
+        revised = handoff.PROMPT_REVISIONS.get(path)
+        if revised is None:
+            assert digest == recorded[path], path
+        else:
+            assert digest == revised[1], path
 
 
 def test_the_loaders_read_the_copied_bytes():
+    """What a loader reads is the copy: a prompt's version is its bytes' hash
+    -- the baseline's, or that of the ruled revision that replaced it."""
     recorded = handoff.baseline()
     for name in (*loader.SCHEMA_NAMES, loader.PAYLOAD_SCHEMA):
         assert loader.digest(name) == recorded[f"contracts/{name}.schema.json"]
     assert registry.digest() == recorded["contracts/components.json"]
     for name in loader.PROMPT_NAMES:
         text, version = loader.prompt(name)
-        assert version == recorded[f"prompts/runtime/{name}.md"]
+        revised = handoff.PROMPT_REVISIONS.get(f"prompts/runtime/{name}.md")
+        pinned = revised[1] if revised is not None else recorded[f"prompts/runtime/{name}.md"]
+        assert version == pinned, name
         assert text.strip()
 
 
@@ -955,3 +967,76 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [
+        ("ordinary text", None),
+        ("tab\tline\nbreak\rand another", None),
+        ("zero width space \u200b", None),
+        ("soft hyphen \u00ad", None),
+        ("non-joiner \u200c joiner \u200d", None),
+        ("directional marks \u200e and \u200f", None),
+        ("a family emoji \U0001f468\u200d\U0001f469", None),
+        ("a presentation selector \ufe00", None),
+        ("null \x00", "\x00"),
+        ("vertical tab \x0b", "\x0b"),
+        ("form feed \x0c", "\x0c"),
+        ("escape \x1b", "\x1b"),
+        ("lone surrogate \ud800", "\ud800"),
+        ("right-to-left override \u202e", "\u202e"),
+        ("left-to-right embedding \u202a", "\u202a"),
+        ("right-to-left embedding \u202b", "\u202b"),
+        ("embedding end \u202c", "\u202c"),
+        ("left-to-right override \u202d", "\u202d"),
+        ("left isolate \u2066", "\u2066"),
+        ("pop isolate \u2068", "\u2068"),
+        ("right isolate \u2069", "\u2069"),
+        ("first strong isolate \u2067", "\u2067"),
+        ("zero width space, then null \u200b\x00", "\x00"),
+        ("", None),
+        (None, None),
+        (7, None),
+    ],
+    ids=[
+        "text",
+        "the three whitespace controls",
+        "zero-width-space-storable",
+        "soft-hyphen-storable",
+        "joiners-storable",
+        "directional-marks-storable",
+        "family-emoji-storable",
+        "variation-selector-storable",
+        "null-refused",
+        "vertical-tab-refused",
+        "form-feed-refused",
+        "escape-refused",
+        "lone-surrogate-refused",
+        "right-to-left-override-refused",
+        "left-to-right-embedding-refused",
+        "right-to-left-embedding-refused",
+        "embedding-end-refused",
+        "left-to-right-override-refused",
+        "left-isolate-refused",
+        "pop-isolate-refused",
+        "right-isolate-refused",
+        "first-strong-isolate-refused",
+        "first-refusal-wins",
+        "empty-storable",
+        "none-storable",
+        "a-number-storable",
+    ],
+)
+def test_the_one_rule_of_a_storable_text(text, refused):
+    """``unstorable`` returns the first character it refuses -- exactly a lone
+    surrogate, a control character other than tabulator, line break and
+    carriage return, and the nine bidi controls of Cf (U+202A–U+202E,
+    U+2066–U+2069) -- and None when every character is kept as typed. Every
+    other format character of Cf -- the zero width joiner and non-joiner, the
+    zero width space, the soft hyphen, U+200E and U+200F -- is text like any
+    other: a family emoji is joined by U+200D. ``named`` says the code point
+    a refusal shows."""
+    assert checks.unstorable(text) == refused
+    if refused is not None:
+        assert checks.named(refused) == f"U+{ord(refused):04X}"

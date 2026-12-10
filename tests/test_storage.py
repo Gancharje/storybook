@@ -118,6 +118,67 @@ def test_two_saves_of_the_same_bytes_never_share_a_key(local):
     assert local.exists(first) and local.exists(second)
 
 
+# --- A key whose name is given, and the write that replaces under it -------------
+
+
+def test_a_derived_key_has_the_form_of_the_storage_and_is_deterministic():
+    key = storage.derived_key(OWNER, "derivative", STEM, "png")
+    assert storage.parse_key(key) == (str(OWNER), "derivative", STEM, "png")
+    assert key == f"{OWNER}/derivative/{STEM}.png"
+    # The same inputs make the same key: writing again under it replaces.
+    assert storage.derived_key(OWNER, "derivative", STEM, "png") == key
+    assert storage.derived_key(OWNER, "derivative", uuid.UUID(STEM), "png") == key
+
+
+def test_a_derived_key_belongs_to_its_trip_only():
+    key = storage.derived_key(OWNER, "derivative", STEM, "png")
+    assert storage.key_belongs_to(key, OWNER)
+    assert not storage.key_belongs_to(key, OTHER)
+
+
+@pytest.mark.parametrize(
+    ("category", "suffix"),
+    [("photos", "png"), ("original", "doc"), ("derivative", "svg"), ("derivative", "exe")],
+)
+def test_a_derived_key_refuses_what_the_storage_never_holds(category, suffix):
+    with pytest.raises(storage.InvalidKey):
+        storage.derived_key(OWNER, category, STEM, suffix)
+
+
+@pytest.mark.parametrize("stem", ["not-a-uuid", "", "123", STEM + "-extra"])
+def test_a_derived_key_refuses_a_stem_that_is_not_a_uuid(stem):
+    with pytest.raises(storage.InvalidKey):
+        storage.derived_key(OWNER, "derivative", stem, "png")
+
+
+@pytest.mark.parametrize("owner", ["../../etc", "", None])
+def test_a_derived_key_refuses_a_trip_id_that_is_not_a_uuid(owner):
+    with pytest.raises(storage.InvalidKey):
+        storage.derived_key(owner, "derivative", STEM, "png")
+
+
+def test_save_as_writes_under_its_key_and_replaces_it_in_one_move(local):
+    """A derived file is written again where it was: the same key reports the
+    same file, the content is the last write, and nothing else lies around."""
+    key = storage.derived_key(OWNER, "derivative", STEM, "png")
+    assert local.save_as(key, b"first") == key
+    assert local.save_as(key, b"second") == key
+    with local.open(key) as handle:
+        assert handle.read() == b"second"
+    written = [
+        path.relative_to(local.root).as_posix() for path in local.root.rglob("*") if path.is_file()
+    ]
+    assert written == [key]
+
+
+@pytest.mark.parametrize("data", ["text", None, 42])
+def test_only_bytes_are_saved_as(local, data):
+    key = storage.derived_key(OWNER, "derivative", STEM, "png")
+    with pytest.raises(TypeError):
+        local.save_as(key, data)
+    assert not local.exists(key)
+
+
 def test_a_large_file_is_written_whole(local):
     data = bytes(range(256)) * 20000  # about 5 MB, more than any buffer
     key = local.save(OWNER, "pdf", data, "pdf")

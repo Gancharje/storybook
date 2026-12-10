@@ -14,7 +14,9 @@ not finished, until the real gateway has run through it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Protocol
@@ -63,6 +65,33 @@ class Answer:
 
 # What a layer adds to the schema: its service validators, as problems.
 Validator = Callable[[Mapping[str, Any]], Iterable[Problem]]
+
+
+# --- The output format a logical call is asked in ----------------------------
+
+# What the calls of a block are asked with, read by the completer once a call:
+# it travels on the request, and it is part of what the logical call is (it
+# feeds the fingerprint). No layer names a format on its own; a layer that
+# wants the provider's JSON mode frames its call with ``response_format``.
+_ASKED_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
+    "travelbook_gateway_response_format", default=None
+)
+
+
+@contextmanager
+def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
+    """Ask the logical calls of the block with this ``response_format``."""
+    token = _ASKED_FORMAT.set(value)
+    try:
+        yield
+    finally:
+        _ASKED_FORMAT.reset(token)
+
+
+def asked_response_format() -> Mapping[str, Any] | None:
+    """The format the logical calls of this block are asked with: what the
+    completer reads once a call, and what feeds the fingerprint."""
+    return _ASKED_FORMAT.get()
 
 
 class Completer(Protocol):
