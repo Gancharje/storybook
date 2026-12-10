@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from itertools import combinations
 
 from django.conf import settings
+from PIL import ImageOps
 
 from travelbook.publishing import capacity, library, render
 
@@ -303,7 +304,10 @@ def _glyphs(face, text: str, page: int, slot: str, font_file: str) -> list[Findi
 def _ppi_of_page(page, chosen, placements, fills, *, hard_ppi: bool) -> list[Finding]:
     """The effective ppi of every placed raster, against its slot's
     ``min_dpi``: a warning in the proof, a refusal where the hard gate is
-    on."""
+    on. The figure is the renderer's own ONE function
+    (``render.effective_ppi``): the source pixels the drawn region covers,
+    over the drawn millimetres, after the crop, in the drawn orientation --
+    what the renderer embeds is what the preflight judges (F5)."""
     findings: list[Finding] = []
     for slot_id, slot in chosen.items():
         placement = placements.get(slot_id)
@@ -312,12 +316,14 @@ def _ppi_of_page(page, chosen, placements, fills, *, hard_ppi: bool) -> list[Fin
         fill = fills.get(placement.candidate_id)
         if fill is None or fill.image is None:
             continue
-        width, _height = fill.image.size
-        window = placement.window or slot.source_window
-        if window is not None:
-            width = round(width * window[2])
         min_dpi = slot.min_dpi if slot.min_dpi is not None else _default_dpi()
-        ppi = width / (slot.rect.w / 25.4)
+        ppi = render.effective_ppi(
+            ImageOps.exif_transpose(fill.image).size,
+            window=placement.window or slot.source_window,
+            cut=placement.cut,
+            fit=fill.fit or slot.fit or "contain",
+            rect=slot.rect,
+        )
         if ppi >= min_dpi:
             continue
         detail = f"the source shows {ppi:.1f} ppi in the slot, its requirement is {min_dpi:g}"

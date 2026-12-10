@@ -221,6 +221,7 @@ class _NoPermitSlot:
         self.label = slot.label
         self.owned = slot.owned
         self.source_window = slot.source_window
+        self.fit = slot.fit
         self.min_dpi = slot.min_dpi
         self.is_text = slot.is_text
         self.is_raster = slot.is_raster

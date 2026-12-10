@@ -546,6 +546,73 @@ def test_a_cover_crop_is_drawn_centred_in_a_square_slot(monkeypatch):
     assert placement["crop"] == "centred"
 
 
+# -- the ppi of a picture (F5) ------------------------------------------------
+
+
+def test_the_ppi_of_a_picture_is_counted_over_what_is_drawn():
+    """F5: A01's d1 slot (70 x 26 mm) with a 560 x 420 source under
+    ``contain`` draws the source at 410 ppi effective -- 560 px over the
+    34.7 mm the contain fit lays it at its aspect (not 203, the old count
+    over the full slot width) -- so the figure draws no ``low_ppi`` (the
+    slot asks 300), and the manifest carries it."""
+    from tests.test_publishing_pages import fills_of, single_choice_plan
+
+    plan = single_choice_plan("A01", "default")
+    fills = fills_of(plan)
+    d1 = next(
+        placement.candidate_id
+        for layout in plan.layouts
+        for placement in layout.placements
+        if placement.slot_id == "d1"
+    )
+    fills[d1] = render.Fill(kind="raster", image=Image.new("RGB", (560, 420)))
+    result = render.render_book(plan, fills=fills, language="ru")
+    placed = next(p for page in result.pages for p in page.placements if p.slot_id == "d1")
+    assert placed.ppi == pytest.approx(410, abs=3)
+    assert not any(
+        finding.slot == "d1" and finding.code in ("low_ppi", "ppi_below_min")
+        for finding in preflight.check(plan, fills=fills, language="ru")
+    )
+
+
+def test_a_width_cut_counts_the_ppi_after_the_crop_and_warns():
+    """F5: S08's context slot (132 x 142 mm) with an 1800 x 1200 source
+    under a cover width cut draws 215 ppi effective -- the 1115 px the crop
+    keeps over the full slot width (not 346, the old count over the
+    uncropped source) -- so the ``low_ppi`` warning fires (the slot asks
+    300)."""
+    from tests.test_publishing_pages import fills_of, single_choice_plan
+
+    plan = single_choice_plan("S08", "context_photo")
+    fills = fills_of(plan)
+    layout = next(layout for layout in plan.layouts)
+    context = next(p for p in layout.placements if p.slot_id == "context")
+    # the width cut the matcher's own metric names for this pair: cover
+    # from the 1.5 source into the 0.93 slot takes 0.38 of the width
+    cut_w = 1.0 - (132.0 / 142.0) / (1800.0 / 1200.0)
+    width_cut = dataclasses.replace(context, cut=(cut_w, 0.0))
+    plan = dataclasses.replace(
+        plan,
+        layouts=tuple(
+            dataclasses.replace(
+                layout,
+                placements=tuple(width_cut if p is context else p for p in layout.placements),
+            )
+            for layout in plan.layouts
+        ),
+    )
+    fills[context.candidate_id] = render.Fill(
+        kind="raster", image=Image.new("RGB", (1800, 1200))
+    )
+    result = render.render_book(plan, fills=fills, language="ru")
+    placed = next(p for page in result.pages for p in page.placements if p.slot_id == "context")
+    assert placed.ppi == pytest.approx(215, abs=3)
+    assert any(
+        finding.slot == "context" and finding.code == "low_ppi"
+        for finding in preflight.check(plan, fills=fills, language="ru")
+    )
+
+
 # -- the vectors -------------------------------------------------------------
 
 

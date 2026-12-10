@@ -613,6 +613,44 @@ def _centre_crop(source_aspect: float, box_aspect: float) -> tuple[float, float]
     return (1.0, source_aspect / box_aspect)
 
 
+def effective_ppi(
+    image_size: tuple[int, int],
+    *,
+    window,
+    cut,
+    fit: str | None,
+    rect: library.Rect,
+) -> float:
+    """The ppi of a raster as the page draws it: the source pixels the drawn
+    region covers, over the drawn millimetres, AFTER the crop, in the
+    orientation the picture is drawn in. ``image_size`` is the size of the
+    file the renderer draws -- the oriented proxy ``ImageOps.exif_transpose``
+    made of it, NOT the original file, when the original carries an EXIF
+    orientation (the renderer honours it; the preflight orientates the same
+    way). The geometry mirrors ``_draw_raster_slot``: a ``cover`` fit takes
+    the placement's ``cut`` shares (or the centred aspect crop, when the
+    placement names none) away from the region and draws the rest over the
+    whole slot; a ``contain`` fit draws the uncropped region at its aspect
+    inside the slot (F5). The preflight judges this figure (``low_ppi``,
+    ``ppi_below_min``) and the render manifest carries it."""
+    width, height = image_size
+    if window is not None:
+        _w_x, _w_y, w_w, w_h = window
+        width, height = round(width * w_w), round(height * w_h)
+    if fit == "cover":
+        if cut is not None:
+            share_w = 1.0 - cut[0]
+        else:
+            share_w = _centre_crop(width / height, rect.w / rect.h)[0]
+        drawn_px = width * share_w
+        drawn_mm = rect.w
+    else:
+        aspect = width / height
+        drawn_mm = rect.w if aspect >= rect.w / rect.h else rect.h * aspect
+        drawn_px = width
+    return drawn_px / (drawn_mm / 25.4)
+
+
 def _draw_raster_slot(
     canvas: Canvas, book: _Book, page_index: int, slot: library.Slot, fill: Fill, placement
 ) -> Placed:
@@ -653,7 +691,13 @@ def _draw_raster_slot(
         )
     else:
         drawn = region
-    ppi = region_width / (slot.rect.w / 25.4)
+    ppi = effective_ppi(
+        image.size,
+        window=window,
+        cut=placement.cut,
+        fit=fit,
+        rect=slot.rect,
+    )
     x_pt = slot.rect.x * PT_PER_MM
     y_pt = PAGE_H_PT - (slot.rect.y + slot.rect.h) * PT_PER_MM
     w_pt = slot.rect.w * PT_PER_MM
@@ -833,5 +877,6 @@ __all__ = [
     "RenderRefusal",
     "RenderResult",
     "RenderedPage",
+    "effective_ppi",
     "render_book",
 ]
