@@ -27,6 +27,7 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway import budget, config
 from travelbook.gateway.completer import make_completer, outcome_of
 from travelbook.gateway.interface import Prompt
+from travelbook.gateway.management.commands import budget_reconcile
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
 from travelbook.gateway.transport import Usage
 from travelbook.jobs.models import Job
@@ -1181,19 +1182,25 @@ def test_an_abandoned_reservation_is_found_and_ended(caps):
 def test_a_prepared_row_within_the_window_is_still_with_its_worker_under_a_raised_timeout(
     caps,
 ):
-    """(L8) The window follows the deployment: with the text timeout raised,
-    a row started within the window is still with its worker and a resolve
-    does not end it (today the window was the constant ``VISION_TIMEOUT``,
-    90, and the row was already endable)."""
+    """(L8, LOW 1) The window follows the deployment: with the text timeout
+    raised, a row started within the window is still with its worker and a
+    resolve does not end it (today the window was the constant
+    ``VISION_TIMEOUT``, 90, and the row was already endable). The row is
+    130 seconds old: inside the raised window (150) but past the window the
+    process imported (120), so a return to that constant would be seen; and
+    the reconcile command classifies it the same way under the override."""
     with override_settings(RUNWARE_TEXT_TIMEOUT_SECONDS=120):
         guard = budget.BudgetGuard()
         call = row()
         guard.reserve(call)
         ModelCall.objects.filter(pk=call.pk).update(
-            created_at=timezone.now() - timedelta(seconds=100)
+            created_at=timezone.now() - timedelta(seconds=130)
         )
         with pytest.raises(LookupError, match="still with its worker"):
             budget.resolve(call.id, actual_usd=D("0.03"), reason="Never left", actor="tester")
+        assert budget_reconcile._classify(ModelCall.objects.get(pk=call.pk)) == (
+            "prepared, still with its worker: nothing ends it before the timeout passes"
+        )
 
 
 def test_a_resolution_above_the_estimate_freezes_too(caps):
