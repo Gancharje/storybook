@@ -13,6 +13,7 @@ untouched, and a second owner can delete and stop nothing of the first.
 
 import threading
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -27,8 +28,9 @@ from travelbook.gateway.models import BudgetLedger, ModelCall, Status
 from travelbook.jobs import reconcile, runner, tasks
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
+from travelbook.jobs.models import Status as JobStatus
 from travelbook.trips import cleanup, services
-from travelbook.trips.models import Asset, Trip
+from travelbook.trips.models import ApiRequest, Asset, Trip
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -325,6 +327,86 @@ def test_the_ledger_keeps_what_the_trip_spent(trip, frozen):
     # settled at.
     assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == Decimal("0.00800000")
     assert Job.objects.filter(pk=job.pk).exists()
+
+
+# --- The deletion keeps no story content ---------------------------------------------------
+
+
+def test_the_deletion_blanks_the_jobs_takes_the_answers_and_the_photos_and_the_name(
+    trip, private_media, frozen
+):
+    """The specification asks for nothing of a deleted trip (spec/06: what the
+    cleanup removes holds the story content as well). What remains is asserted
+    by table and column: every job of the trip keeps neither what it was asked
+    nor what its attempts kept — the checkpoint of a paid call included; the
+    answers of its requests are gone, the tombstone's own kept answer alone
+    stays; the photo rows are gone and the tombstone carries no name. The rows
+    of the calls and the ledger stay, with the money they settled at."""
+    owner = trip.owner
+    moment = frozen.at
+    photo(owner, trip)  # one photo: its rows, its three files, one kept answer
+
+    checkpointed = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l5_review",
+        input_hash="1" * 64,
+        max_attempts=3,
+        status=JobStatus.RUNNING,
+        attempts=1,
+        lease_owner="worker-one",
+        lease_expires_at=moment + timedelta(seconds=60),
+        payload={"asked": "the request, as the job was made for it"},
+    )
+    jobs.checkpoint(checkpointed, {"partial": "what the paid call gave"})
+    succeeded = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="2" * 64,
+        max_attempts=3,
+        status=JobStatus.SUCCEEDED,
+        attempts=1,
+        payload={"asked": "for a description of one photo"},
+        result={"answer": "the story the job kept"},
+        started_at=moment,
+        finished_at=moment,
+    )
+    call = ModelCall.objects.create(
+        job=succeeded,
+        operation="l1",
+        attempt=1,
+        model="deepseek:v4@flash",
+        request_fingerprint="b" * 64,
+        prompt_version="c" * 64,
+        config_version="synthetic-test-snapshot-1",
+        estimated_cost_usd=Decimal("0.01000000"),
+        actual_cost_usd=Decimal("0.00800000"),
+        status=Status.SUCCEEDED,
+        reserved_at=moment,
+        settled_at=moment,
+    )
+    ledger = BudgetLedger.objects.create(
+        pk=1, singleton=1, spent_usd=Decimal("0.00800000"), paid_attempts=1, logical_calls=1
+    )
+
+    answer = services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.status == 200
+
+    row = Trip.objects.get(pk=trip.id)
+    assert (row.active, row.deleted_at is not None) == (False, True)
+    assert row.name == ""
+    for job in (checkpointed, succeeded):
+        kept = Job.objects.get(pk=job.pk)
+        assert kept.payload == {} and kept.result == {}
+    assert Asset.objects.filter(trip=trip).count() == 0
+    answers = ApiRequest.objects.filter(trip=trip)
+    assert answers.count() == 1  # the deletion's own kept answer alone
+    assert answers.get().status == 200
+    assert stored(private_media) == []
+    assert ModelCall.objects.get(pk=call.pk).actual_cost_usd == Decimal("0.00800000")
+    kept_ledger = BudgetLedger.objects.get(pk=1)
+    assert (kept_ledger.spent_usd, kept_ledger.paid_attempts) == (Decimal("0.00800000"), 1)
 
 
 # --- The others are untouched --------------------------------------------------------------

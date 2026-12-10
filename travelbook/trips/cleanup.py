@@ -1,5 +1,5 @@
 """What a deletion takes out of the private storage (PR-30), and the one
-place a later pull request adds its own files to.
+place a later pull request adds its own files and rows to.
 
 The photos of a trip are the storage's own records: their original, proxy and
 thumbnail are listed from the rows — a removed photo's files were taken away
@@ -11,6 +11,14 @@ purge asks every collector of the trip. One extension point, one rule: a
 collector answers with keys of the storage and nothing else, and the storage
 refuses a key of another shape — so a collector cannot point outside the
 namespace of the trip, or outside the root.
+
+The rows of a trip that carry content are the same promise (PR-30, part one):
+the registry of row collectors holds what each application takes away or
+blanks of its own tables inside the deletion's transaction, and ``KEPT`` names
+every model that keeps its rows on purpose, with the reason written out. An
+application registers in its ``AppConfig.ready()``; the architecture test
+(``tests/test_architecture.py``) walks every model with a foreign key to the
+trip and refuses a merge in which one is neither collected nor kept.
 
 Nothing here is reached by a request: the deletion of the trip
 (``trips.services.delete_trip``) collects the keys inside its transaction,
@@ -27,14 +35,50 @@ import uuid
 from collections.abc import Callable, Iterable
 
 from travelbook.core.storage import InvalidKey, PrivateStorage, parse_key
-from travelbook.trips.models import Asset
+from travelbook.trips.models import ApiRequest, Asset
 
 logger = logging.getLogger(__name__)
 
 # A collector: the trip's id, and every key the module keeps for it.
 Collector = Callable[[uuid.UUID], Iterable[str]]
 
+# A row collector: the trip's id; it takes away or blanks what its module
+# keeps of the trip, inside the deletion's transaction.
+RowCollector = Callable[[uuid.UUID], None]
+
 _collectors: dict[str, Collector] = {}
+
+_row_collectors: dict[str, RowCollector] = {}
+
+# The story rows of PR-09…PR-29: a deletion keeps them until part two of
+# PR-30 takes them away, module by module (ADR-0037, the waiting row).
+_STORY_ROWS = (
+    "the story rows of PR-09…PR-29: removed at deletion in part two of "
+    "PR-30, module by module (ADR-0037, item 1's waiting row)"
+)
+
+# The models with a foreign key to the trip whose rows a deletion keeps, each
+# with the reason. A model that is neither collected nor named here stops the
+# architecture test — and so the merge — until its module says what a
+# deletion does with it.
+KEPT: dict[str, str] = {
+    "trips.Revision": (
+        "the tombstone's own rows: the revisions, with the limits in force at "
+        "each one, stay with the trip"
+    ),
+    "jobs.Job": (
+        "the job history of the tombstone: the rows stay, and what a job held "
+        "of its request and of an answer is blanked at the deletion "
+        "(jobs.services.forget)"
+    ),
+    "knowledge.Evidence": _STORY_ROWS,
+    "knowledge.Observation": _STORY_ROWS,
+    "knowledge.ObjectCandidate": _STORY_ROWS,
+    "knowledge.Relation": _STORY_ROWS,
+    "knowledge.Claim": _STORY_ROWS,
+    "knowledge.Memory": _STORY_ROWS,
+    "catalog.ComponentRequest": _STORY_ROWS,
+}
 
 
 def register_files_of(name: str, collector: Collector) -> None:
@@ -54,6 +98,44 @@ def register_files_of(name: str, collector: Collector) -> None:
 def collectors() -> tuple[str, ...]:
     """The names that have a collector, in alphabetical order."""
     return tuple(sorted(_collectors))
+
+
+def trips_rows(trip_id) -> None:
+    """The rows of the trips application itself: the answers of the trip's
+    requests and its photo rows are taken away with the tombstone — the
+    deletion's own kept answer is written after them. The row of the trip is
+    tombstoned by then, which is what lets a photo row go."""
+    trip_id = uuid.UUID(str(trip_id))
+    ApiRequest.objects.filter(trip_id=trip_id).delete()
+    Asset.objects.filter(trip_id=trip_id).delete()
+
+
+def register_rows_of(name: str, collector: RowCollector) -> None:
+    """Let ``collector`` take away or blank the rows its module keeps of a
+    trip, inside the deletion's transaction. One name, one owner, as for the
+    file collectors."""
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError("a row collector is registered under a non-empty name")
+    if not callable(collector):
+        raise TypeError(f"the row collector of {name} must be callable")
+    earlier = _row_collectors.get(name)
+    if earlier is not None and earlier is not collector:
+        raise ValueError(f"{name} is already registered with another row collector")
+    _row_collectors[name] = collector
+
+
+def row_collectors() -> tuple[str, ...]:
+    """The names that have a row collector, in alphabetical order."""
+    return tuple(sorted(_row_collectors))
+
+
+def purge_rows_of(trip_id) -> None:
+    """Run every registered row collector of the trip. Runs inside the
+    deletion's transaction, after the tombstone is written; a collector that
+    raises stops the deletion, and nothing is taken away."""
+    trip_id = uuid.UUID(str(trip_id))
+    for name in row_collectors():
+        _row_collectors[name](trip_id)
 
 
 def files_of(trip_id) -> tuple[str, ...]:
@@ -93,8 +175,13 @@ def purge(storage: PrivateStorage, keys: Iterable[str]) -> tuple[int, int]:
 
 
 __all__ = [
+    "KEPT",
     "collectors",
     "files_of",
     "purge",
+    "purge_rows_of",
     "register_files_of",
+    "register_rows_of",
+    "row_collectors",
+    "trips_rows",
 ]

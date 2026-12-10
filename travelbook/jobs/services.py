@@ -599,6 +599,17 @@ def cancel_all(trip) -> int:
         )
 
 
+def forget(trip) -> None:
+    """Blank what every job of the trip held — of its request in ``payload``
+    and of its attempts in ``result``, the checkpoint of a paid call included
+    (PR-30): a deletion leaves the job rows as the tombstone's history, and
+    nothing in them. Runs inside the transaction of the deletion, after its
+    jobs are stopped."""
+    Job.objects.filter(trip_id=trip.pk).update(
+        payload={}, result={}, updated_at=clock.now()
+    )
+
+
 def pause(trip, job_id, reason) -> Job:
     """Hold the job until it is resumed, with ``reason`` kept for the person
     (a budget that is used up). A running one loses its lease: its worker is
@@ -648,6 +659,7 @@ __all__ = [
     "cancel_all",
     "checkpoint",
     "enqueue",
+    "forget",
     "input_hash",
     "job_payload",
     "jobs_of",

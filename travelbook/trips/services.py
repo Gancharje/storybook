@@ -871,18 +871,22 @@ DELETION_MESSAGE = "The trip was deleted and is gone for everybody, including yo
 
 
 def _deleted(trip: Trip) -> Answer:
-    """The change of a deletion: the jobs of the trip are stopped first, then
-    the trip is tombstoned, and the keys of its private files are collected
-    while its row is still locked. Runs inside the transaction of
-    ``answer_request``, under the lock of the trip: an upload or another
-    change either came before it and is swept with the rest, or waits and
-    then finds the trip gone."""
+    """The change of a deletion: the jobs of the trip are stopped first and
+    blanked of what they held, then the keys of its private files are
+    collected while its row is still locked, then the trip is tombstoned and
+    its rows of story — the photo rows and the answers of its requests — are
+    taken away. Runs inside the transaction of ``answer_request``, under the
+    lock of the trip: an upload or another change either came before it and
+    is swept with the rest, or waits and then finds the trip gone."""
     stopped = jobs.cancel_all(trip)
+    jobs.forget(trip)
     keys = cleanup.files_of(trip.pk)
     now = timezone.now()
     trip.active = False
     trip.deleted_at = now
-    trip.save(update_fields=["active", "deleted_at", "updated_at"])
+    trip.name = ""
+    trip.save(update_fields=["active", "deleted_at", "name", "updated_at"])
+    cleanup.purge_rows_of(trip.pk)
     transaction.on_commit(lambda: cleanup.purge(LocalStorage(settings.MEDIA_ROOT_PRIVATE), keys))
     return Answer(200, {"trip_id": str(trip.id), "deleted": True, "jobs_canceled": stopped})
 
@@ -894,14 +898,19 @@ def delete_trip(user, trip_id, *, idempotency_key) -> Answer:
     Its jobs that have not ended are stopped first: a queued one never runs,
     a paused one stays stopped, a running one is fenced — its worker's
     checkpoints and its finish are refused from the moment of the deletion,
-    and its result, if any comes, is not kept. Then the trip is tombstoned:
-    out of every answer from that moment, for its owner as well. The photos
-    stay as rows beside it — the database refuses to take an asset but with
-    its trip — and their files, with everything a registered collector of
-    another module lists, are taken out of the private storage once the
-    deletion is committed. The money the ledger recorded stays: the totals of
-    the ledger are never recomputed, and what a call's row holds leaves only
-    with the trip it was made for.
+    and its result, if any comes, is not kept. Every job of the trip is then
+    blanked of what it held, the checkpoint of a paid call included: the rows
+    stay as the tombstone's history and hold nothing of the story. The
+    answers of the trip's requests and its photo rows are taken away, and the
+    trip is tombstoned without its name: out of every answer from that
+    moment, for its owner as well. The specification asks for nothing of what
+    a deletion removes (spec/06); what the rows of the modules of PR-09 to
+    PR-29 still hold is part two of this work, taken away module by module.
+    The files the rows and every registered collector of another module
+    listed are taken out of the private storage once the deletion is
+    committed. The money the ledger recorded stays: the totals of the ledger
+    are never recomputed, and what a call's row holds leaves only with the
+    trip it was made for.
 
     The request names the ``Idempotency-Key`` header, as every change of a
     trip does. Its answer is kept like any other, and can never be replayed:

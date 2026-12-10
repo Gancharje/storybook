@@ -753,3 +753,62 @@ def test_no_violation_of_the_module_map():
 
 def test_no_dynamic_import_in_domain_code():
     assert dynamic_imports() == []
+
+
+# --- What a deletion does with the rows that name the trip (PR-30) --------------
+
+
+def test_every_model_that_names_a_trip_says_what_becomes_of_its_rows():
+    """(PR-30) A deletion must not forget the tables that carry the trip's
+    content the way it could forget a file: every model with a foreign key to
+    ``trips.Trip`` — directly, not through another model — is either taken
+    away or blanked by a collector the application registered at start-up
+    (``trips.cleanup``, the row registry), or stands in ``cleanup.KEPT`` with
+    the reason written out. A pull request that adds such a table and says
+    nothing fails here, and the merge waits."""
+    from django.db import models as django_models
+
+    from travelbook.trips import cleanup
+
+    trip = apps.get_model("trips", "Trip")
+    holders = [
+        model
+        for model in apps.get_models()
+        for field in model._meta.get_fields()
+        if isinstance(field, (django_models.ForeignKey, django_models.OneToOneField))
+        and field.remote_field.model is trip
+    ]
+    assert holders  # the walk finds the tables at all
+    registered = set(cleanup.row_collectors())
+    named = {f"{model._meta.app_label}.{model.__name__}" for model in apps.get_models()}
+    orphans = sorted(
+        f"{model._meta.app_label}.{model.__name__}"
+        for model in holders
+        if model._meta.app_label not in registered
+        and f"{model._meta.app_label}.{model.__name__}" not in cleanup.KEPT
+    )
+    assert not orphans, f"nobody says what a deletion does with the rows of: {', '.join(orphans)}"
+    # A reason names a model that exists: a renamed or removed table cannot
+    # stay in the mapping unnoticed.
+    for name in cleanup.KEPT:
+        assert name in named, f"KEPT names no model of this project: {name}"
+
+
+def test_a_row_collector_of_one_name_is_registered_once():
+    """One name, one owner, as for the file collectors: a second, different
+    collector under a name that has one is refused."""
+    from travelbook.trips import cleanup
+
+    before = dict(cleanup._row_collectors)
+    try:
+
+        def collector(trip_id):
+            return None
+
+        cleanup.register_rows_of("trips-tests", collector)
+        with pytest.raises(ValueError):
+            cleanup.register_rows_of("trips-tests", lambda trip_id: None)
+        cleanup.register_rows_of("trips-tests", collector)  # the same again: fine
+    finally:
+        cleanup._row_collectors.clear()
+        cleanup._row_collectors.update(before)
