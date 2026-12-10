@@ -1791,7 +1791,7 @@ are the modules, `interview.Extraction` the row, its migration
 `interview_extraction`, its constraints and index `interview_extraction_*`,
 the written-once trigger this app's own function of `0002`). What the trip
 knows is read through `knowledge.services` (`claims_standing`,
-`claims_of_subject`, `memories_standing`, `photo_objects` are the reads it
+`claims_of_subject`, `memories_standing`, `object_inputs` are the reads it
 gained): the records of another app are reached through its services, and
 what a resolved reference names is told by the reference's own kind. The
 bound of the output of one call and its repair is a constant of the module

@@ -295,10 +295,15 @@ python -I tools/test_check_engineering_kit.py     -> 35 passed, OK      exit 0
 python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 0
 ```
 
-The seven files of PR-10 (`tests/test_l3_*.py`) and PR-11's own test files
+Six of the seven files of PR-10 (`tests/test_l3_*.py`, all but
+`tests/test_l3_architecture.py`) and PR-11's own test files
 (`test_interview_kit`, `test_interview_records`, `test_interview_transitions`,
 `test_interview_effects`, `test_interview_budget`, `test_migrations`) are
-byte-identical to the base on this head (compared against `40b84a9`). The
+byte-identical to the base on this head (compared against `40b84a9`);
+`tests/test_l3_architecture.py` is not -- the interview's L4 seam is said
+there, added by the fifth round (`bd64801`,
+`test_the_modules_of_l4_keep_the_same_seam`) and said on pairs by the
+re-check round of 2026-12-10. The
 PR-11 test files PR-13 edits are three, not one:
 `tests/test_interview_session.py` (the boundary's state in the answer of the
 last question, PR-13's own commit `ddbd0847`), and
