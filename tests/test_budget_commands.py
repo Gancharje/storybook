@@ -1920,6 +1920,19 @@ def test_the_l2_probe_refuses_a_trip_that_is_not_there(caps):
         the_l2_probe_printed("--offline", "--trip", "not-an-id")
 
 
+def test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1(trip):
+    """(the module map) The probe reaches the trip through its own module
+    (``analysis.trip_of``), not the trips models: a trip that is there but
+    holds no analysis yet is refused before anything is asked or written,
+    with the sentence that says what waits."""
+    from travelbook.knowledge.management.commands.l2_probe import _corpus_of
+
+    before = (Job.objects.count(), ModelCall.objects.count())
+    with pytest.raises(CommandError, match="give their photos their analyses first"):
+        _corpus_of(str(trip.id))
+    assert (Job.objects.count(), ModelCall.objects.count()) == before
+
+
 @pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_splits_a_small_budget_into_chunks_and_reconciles(
     caps, world, trip, private_media, monkeypatch, tmp_path

@@ -58,7 +58,6 @@ from travelbook.jobs import runner
 from travelbook.jobs import services as jobs_services
 from travelbook.knowledge import analysis, l2_job
 from travelbook.knowledge.models import Grouping, PhotoAnalysis, TopicMembership
-from travelbook.trips.models import Trip
 
 # The answers the offline rehearsal reads, unless ``--fixtures`` says where.
 OFFLINE_ANSWERS = Path("tests") / "fixtures" / "knowledge" / "probe"
@@ -117,8 +116,13 @@ def _corpus_of(trip_id: str) -> dict[str, Any]:
     """The photos the grouping is waiting for, as counts: every active photo
     of the trip, and the ones whose analysis of L1 is accepted -- the barrier
     is what the job pauses on, and the counts say so before it does."""
+    trip = analysis.trip_of(trip_id)
+    if trip is None:
+        raise CommandError(
+            "--trip names a trip without an analysis of L1: give their photos their analyses first."
+        )
     try:
-        coverage = analysis.barrier(Trip.objects.get(pk=trip_id), analysis.versions_in_force())
+        coverage = analysis.barrier(trip, analysis.versions_in_force())
     except analysis.AnalysisBlocked as blocked:
         coverage = blocked.coverage
     accepted = PhotoAnalysis.objects.filter(trip_id=trip_id, status="accepted").count()
