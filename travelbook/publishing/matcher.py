@@ -93,7 +93,7 @@ from __future__ import annotations
 
 import itertools
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -1160,7 +1160,7 @@ def _match_variant(
 def match_unit(
     unit: Unit,
     template: library.TemplateRecord,
-    candidates: tuple[Candidate, ...] | list[Candidate],
+    candidates: Iterable[Candidate],
     *,
     variant_id: str | None = None,
     profile: Profile | None = None,
@@ -1173,7 +1173,10 @@ def match_unit(
     The availability profile defaults to this build's (``artwork.capabilities``).
     A template of the ``service`` and ``padding`` families is skipped: the
     book's own pages are counted and rendered by the plan, never matched to a
-    narrative unit.
+    narrative unit -- but a skipped result carries the page's own decor fills
+    (the unplaced stamp names its reason), and a service page the package
+    cannot draw raises the named ``MatcherError``: no result stands for a
+    page that cannot print.
     """
     if profile is None:
         profile = current_profile()

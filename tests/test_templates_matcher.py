@@ -1238,6 +1238,29 @@ def test_a_decoration_the_package_cannot_draw_is_no_fit():
     )
 
 
+def test_a_service_page_the_package_cannot_draw_raises():
+    """A skipped result carries the page's own decor fills, so a service
+    page the package cannot draw raises the named ``MatcherError`` out of
+    ``match_unit``: no result stands for a page that cannot print. The
+    narrative families make the same refusal an honest ``no_fit``
+    (``decor_unavailable`` at zero nodes) because their choices stay
+    matchable without the decorations; a skipped page has no choice to
+    fall back on."""
+    template = library.template("P03")
+    pages = tuple(
+        replace(
+            page,
+            decorations=(replace(page.decorations[0], decor_type="D99"), *page.decorations[1:]),
+        )
+        if page.index == 0
+        else page
+        for page in template.pages
+    )
+    broken = replace(template, pages=pages)
+    with pytest.raises(matcher.MatcherError):
+        matcher.match_unit(matcher.Unit(id="unit", kind="topic"), broken, ())
+
+
 def test_a_zero_extent_decor_record_is_carried_unplaced():
     """A typed decoration is an authored box (both extents above zero, the
     loader's ``decor_needs_box``); a record that slipped past the loader
