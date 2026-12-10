@@ -52,6 +52,11 @@ THE_TABLE = [
     "/trips/<uuid:trip_id>/manuscript/",
     "/api/v1/trips/<uuid:trip_id>/manuscript",
     "/api/v1/trips/<uuid:trip_id>/manuscript/",
+    # Lane C — PR-18: the explicit Generate of a trip, and the approval of the text that is ready.
+    "/api/v1/trips/<uuid:trip_id>/generate",
+    "/api/v1/trips/<uuid:trip_id>/generate/",
+    "/api/v1/trips/<uuid:trip_id>/manuscript/approve",
+    "/api/v1/trips/<uuid:trip_id>/manuscript/approve/",
 ]
 
 # Readable without a session: making and entering an account, and the probes.

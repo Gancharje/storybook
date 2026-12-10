@@ -32,3 +32,25 @@ def test_the_first_account_migration_creates_the_user_table():
     assert own is not None
     # The stock ``auth_user`` table must not exist: it would mean the wrong model.
     assert default is None
+
+
+def _approval_constraints() -> set:
+    with connection.cursor() as cursor:
+        return set(connection.introspection.get_constraints(cursor, "editorial_approval"))
+
+
+@pytest.mark.django_db
+def test_0003_unapplies_and_applies_again():
+    """The review and approval migration goes back and comes again: what it
+    added is dropped and rebuilt -- the acknowledgement's constraint of the
+    approval among them -- and the database stands fully migrated at the
+    end."""
+    call_command("migrate", "editorial", "0002_manuscript", verbosity=0)
+    try:
+        assert "editorial_approval_acknowledgement" not in _approval_constraints()
+    finally:
+        # Whatever the backward step did, the database ends at the head.
+        call_command("migrate", "editorial", verbosity=0)
+    assert "editorial_approval_acknowledgement" in _approval_constraints()
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

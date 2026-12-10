@@ -363,3 +363,9 @@ JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
 # container has to run in another. Nowhere else — it is no work of the
 # product, and no deployment sets it.
 JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
+
+# The bounds of the literary flow (spec/01): how often a unit may be written
+# again after a review, and how often a revision may get a new plan. These
+# are the values of the specification.
+L5_MAX_REPAIRS_PER_UNIT = env.int("L5_MAX_REPAIRS_PER_UNIT", default=1)
+L5_MAX_REPLANS = env.int("L5_MAX_REPLANS", default=1)

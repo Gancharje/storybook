@@ -6,7 +6,7 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import jobs, manuscript, trips
+from travelbook.api import generation, jobs, manuscript, trips
 
 urlpatterns = [
     path("trips", trips.TripsView.as_view()),
@@ -16,6 +16,11 @@ urlpatterns = [
     # Lane C — PR-17: the manuscript in force of a trip, in the order of its units.
     path("trips/<uuid:trip_id>/manuscript", manuscript.ManuscriptView.as_view()),
     path("trips/<uuid:trip_id>/manuscript/", manuscript.ManuscriptView.as_view()),
+    # Lane C — PR-18: the explicit Generate of a trip, and the approval of the text that is ready.
+    path("trips/<uuid:trip_id>/generate", generation.GenerateView.as_view()),
+    path("trips/<uuid:trip_id>/generate/", generation.GenerateView.as_view()),
+    path("trips/<uuid:trip_id>/manuscript/approve", generation.ApproveView.as_view()),
+    path("trips/<uuid:trip_id>/manuscript/approve/", generation.ApproveView.as_view()),
 ]
 
 # Lane A — PR-04

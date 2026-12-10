@@ -9,6 +9,7 @@ The examples are the handoff's own: synthetic, hand-authored, never a
 person's experience (``fixtures/handoff/README.md``).
 """
 
+import inspect
 import uuid
 from collections.abc import Mapping
 
@@ -762,6 +763,22 @@ def test_what_an_exact_quote_is():
     assert not quotes.is_exact("блины", "")
     assert quotes.is_exact("кофе\u0301", "кофе\u0301")
     assert not quotes.is_exact("блины…", "блины.")
+    # A format character inside the words is no letter of them (PR-18): the
+    # soft hyphen a pipeline left in the answer, and the joiner in the quote.
+    assert quotes.is_exact("блины", "бли\u00adны")
+    assert quotes.is_exact("бли\u00adны", "блины")
+
+
+@pytest.mark.parametrize(
+    "control",
+    ["\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"],
+)
+def test_each_bidirectional_control_is_refused(control):
+    """Each of the nine controls that can make text read other than it is:
+    written as an escape here, refused by the check there -- the records and
+    the texts keep none of them."""
+    assert checks.unstorable(f"до встречи{control}друг") == control
+    assert checks.unstorable("до встречи друг") is None
 
 
 def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
@@ -771,6 +788,30 @@ def test_an_excerpt_or_a_quote_nobody_can_compare_is_refused():
     assert quotes.excerpt_problem(None, "$", ["Мы ели блины дома."]) is not None
     assert quotes.holding("блины", ["чай", "блины"]) == "блины"
     assert quotes.holding("чай", ["блины"]) is None
+
+
+def test_the_quotes_module_is_whole_from_pr_17():
+    """PR-18's review takes the quotes contract as PR-17 wrote it: ``normalize``
+    drops the format characters (a soft hyphen inside the words is no letter
+    of them) and folds the whitespace; one word with a letter is a quotation
+    and a run without one is not; and the signatures the write validator and
+    the review call are these."""
+    assert quotes.normalize("бли\u00adны") == "блины"
+    assert quotes.normalize("Мы\r\nблины") == "Мы блины"
+    assert quotes.quoted_runs("«Один»") == ["Один"]
+    assert quotes.quoted_runs("«12 30»") == []
+    assert list(inspect.signature(quotes.is_exact).parameters) == ["quote", "original"]
+    assert list(inspect.signature(quotes.holding).parameters) == ["quote", "originals"]
+    assert list(inspect.signature(quotes.quote_problem).parameters) == [
+        "text",
+        "path",
+        "originals",
+    ]
+    assert list(inspect.signature(quotes.excerpt_problem).parameters) == [
+        "excerpt",
+        "path",
+        "originals",
+    ]
 
 
 # --- Statuses ------------------------------------------------------------------

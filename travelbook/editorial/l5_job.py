@@ -81,8 +81,9 @@ class LazyCompleter:
 
 
 def register(build_snapshot: SnapshotSource | None = None) -> None:
-    """Make the handler of ``l5_plan`` and register it. Called from the
-    ``ready`` of the app, in every process."""
+    """Make the handler of ``l5_plan`` and register it. The literary flow
+    (PR-18) registers all three L5 operations from the ``ready`` of the app
+    instead; this is for a process that runs only the plan job."""
     # Offline: the completer of the mode is made here, at the start. Live:
     # the lazy completer, resolved on its first call.
     complete = LazyCompleter() if runtime.mode() == "live" else runtime.default_completer()

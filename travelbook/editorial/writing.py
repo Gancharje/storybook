@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache
 from typing import Any
@@ -51,19 +51,23 @@ SCHEMA = "l5_write"
 # (PR-07); until then this one keeps a runaway input from being sent.
 INPUT_CHAR_BUDGET = 300_000
 MESSAGE = "The unit cannot be the input of a write."
-# The neutral separator that sets the next version of the writing apart from
-# the copied prompt: no wording of the host inside the prompt, and the
+# The neutral separator that sets the next version of a role's prompt apart
+# from the copied prompt: no wording of the host inside the prompt, and the
 # separator is part of the hashed text, so the identity of a prompt version
-# covers every character of the message that depends on the version.
-_NEXT_SEPARATOR = "\n\n-----\n\n"
+# covers every character of the message that depends on the version. The
+# review composes its own next version with the same separator (PR-18); the
+# private name is what this module and its tests read.
+_NEXT_SEPARATOR = NEXT_SEPARATOR = "\n\n-----\n\n"
 
 # The kinds a block may link its text to visually (the contract of the writing).
 LINK_KINDS = ("request", "component", "asset")
 # The protected kinds a unit carries by being cited (``validation``); a memory
 # is carried by the scope of a unit as well.
 CITED_KINDS = ("answer", "observation", "claim")
-# Under which name the original of each citable kind is sent.
-_ORIGINALS = {
+# Under which name the original of each citable kind is sent: ``EVIDENCE_NAMES``
+# is the name the review reads it by (PR-18), ``_ORIGINALS`` the one the write
+# input builds with (PR-17). One map, said once.
+EVIDENCE_NAMES = _ORIGINALS = {
     "answer": "answers",
     "memory": "memories",
     "claim": "claims",
@@ -88,7 +92,7 @@ def prompt_version() -> str:
         role = copied[1]
     else:
         role = hashlib.sha256(
-            (copied[0] + _NEXT_SEPARATOR + following[0]).encode("utf-8")
+            (copied[0] + NEXT_SEPARATOR + following[0]).encode("utf-8")
         ).hexdigest()
     return f"{prompt(COMMON)[1]}+{role}"
 
@@ -122,7 +126,7 @@ def system_text() -> str:
     parts = [prompt(COMMON)[0], prompt(OPERATION)[0]]
     following = prompt_next(OPERATION)
     if following is not None:
-        parts.append(_NEXT_SEPARATOR + following[0])
+        parts.append(NEXT_SEPARATOR + following[0])
     parts.append(_supplied())
     return "\n\n".join(parts)
 
@@ -228,6 +232,9 @@ class WriteInput:
     schema_digest: str
     # SHA-256 of the user message: of what was sent as data.
     input_hash: str
+    # What a repair was told to observe (PR-18): the issues of the review it
+    # answers, as plain data. Empty for a first write.
+    issues: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def ref(self) -> Ref:
@@ -262,7 +269,7 @@ def _sha256(text: str) -> str:
 # --- What the unit may cite ------------------------------------------------------
 
 
-def _observation_record(view: Snapshot, ref: Ref) -> dict | None:
+def observation_record(view: Snapshot, ref: Ref) -> dict | None:
     """The record of an observation: it is supplied inside a photo."""
     for photo in view.collections["photo_descriptions"]:
         for value in photo.values() if isinstance(photo, dict) else ():
@@ -271,6 +278,10 @@ def _observation_record(view: Snapshot, ref: Ref) -> dict | None:
                     if isinstance(item, dict) and ref in supplied_in(item):
                         return item
     return None
+
+
+# The read is the writer's (PR-17); the review imports it by its public name.
+_observation_record = observation_record
 
 
 def _trip_context_record(view: Snapshot, ref: Ref) -> dict | None:
@@ -298,10 +309,48 @@ def _refused(details: dict) -> Exception:
     return unprocessable("invalid_input", MESSAGE, details)
 
 
+def citable_of(brief: Brief) -> frozenset[Ref]:
+    """The evidence a unit may cite: the sources of the unit and of each of
+    its text specs, and what the unit or a text of it is about."""
+    return frozenset(
+        ref
+        for ref in (
+            *brief.sources,
+            *(ref for text in brief.texts for ref in text.sources),
+            brief.scope,
+            *(text.subject for text in brief.texts),
+        )
+        if ref.kind in EVIDENCE_KINDS
+    )
+
+
+# The fields of an issue of a review that a repair is told, as they were stored.
+ISSUE_FIELDS = (
+    "code",
+    "severity",
+    "text_spec_local_id",
+    "source_refs",
+    "explanation",
+    "suggestion",
+)
+
+
 def build_write_input(
-    brief: Brief, snapshot: Snapshot | Mapping, *, budget: int = INPUT_CHAR_BUDGET
+    brief: Brief,
+    snapshot: Snapshot | Mapping,
+    *,
+    budget: int = INPUT_CHAR_BUDGET,
+    issues: Iterable[Mapping[str, Any]] = (),
+    must_cite: Iterable[Ref] = (),
 ) -> WriteInput:
     """The input of the writing for one unit of a plan.
+
+    ``issues`` and ``must_cite`` are what makes the input that of a repair
+    (PR-18): the issues of the review the write answers, given to the model as
+    facts to observe under ``review_issues`` -- never as text to repeat, which
+    ``write_validation`` refuses -- and the protected sources this write has
+    to cite, which a block then has to cite as it must a ``sole`` source. A
+    first write names neither, and its input is what it was.
 
     Raises 422 ``invalid_input`` for a unit no write can be made for, before
     anything is paid for: the plan cites a source or a visual request the
@@ -316,20 +365,15 @@ def build_write_input(
     if not brief.texts:
         raise ValueError("the unit has no text spec to write")
     view = snapshot if isinstance(snapshot, Snapshot) else Snapshot(snapshot)
+    told = tuple({field: issue[field] for field in ISSUE_FIELDS} for issue in issues)
 
-    citable = {
-        ref
-        for ref in (
-            *brief.sources,
-            *(ref for text in brief.texts for ref in text.sources),
-            brief.scope,
-            *(text.subject for text in brief.texts),
-        )
-        if ref.kind in EVIDENCE_KINDS
-    }
+    citable = citable_of(brief)
     gone = sorted(str(ref) for ref in citable if ref not in view.usable)
     if gone:
         raise _refused({"unit_ref": str(brief.ref), "not_supplied": gone})
+    required = tuple(dict.fromkeys(Ref(ref.kind, ref.id) for ref in must_cite))
+    if any(ref not in citable or ref not in view.usable for ref in required):
+        raise ValueError("a source a write must cite is evidence the unit may cite")
 
     links: set[Ref] = set()
     for ref in brief.visuals:
@@ -382,6 +426,9 @@ def build_write_input(
         for ref in view.protected
         if ref.kind in CITED_KINDS and ref in citable and ref not in brief.others_cite
     )
+    # A protected source a repair has to cite is one the write has to cite,
+    # as a source only this unit carries is.
+    sole = (*sole, *(ref for ref in required if ref not in sole))
 
     def neighbour(unit: Neighbour | None) -> dict | None:
         if unit is None:
@@ -443,6 +490,8 @@ def build_write_input(
             for unit in brief.written_before
         ],
     }
+    if told:
+        data["review_issues"] = list(told)
     user = _dumps(data)
     if len(user) > budget:
         raise _refused({"unit_ref": str(brief.ref), "characters": len(user), "bound": budget})
@@ -459,12 +508,14 @@ def build_write_input(
         prompt_version=prompt_version(),
         schema_digest=digest(SCHEMA),
         input_hash=_sha256(user),
+        issues=told,
     )
 
 
 __all__ = [
     "CITED_KINDS",
     "INPUT_CHAR_BUDGET",
+    "ISSUE_FIELDS",
     "LINK_KINDS",
     "MESSAGE",
     "OPERATION",
@@ -477,6 +528,7 @@ __all__ = [
     "WrittenText",
     "WrittenUnit",
     "build_write_input",
+    "citable_of",
     "prompt_version",
     "system_text",
 ]

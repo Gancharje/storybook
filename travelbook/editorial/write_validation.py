@@ -274,6 +274,24 @@ def _length(text: str, spec: Expected, at: str, problems: Problems) -> None:
         problems.add(f"{at}.text", "text", unstorable_message("the text", held))
 
 
+def _repeats_issue(text: str, at: str, source: WriteInput, problems: Problems) -> None:
+    """A repair is told what a review found as a fact to observe. The wording
+    of an issue is never text of the book: a text that repeats four or more
+    words of an explanation or of a suggestion, one after the other, is
+    refused."""
+    said = normalize(text)
+    for issue in source.issues:
+        for field in ("explanation", "suggestion"):
+            wording = normalize(str(issue.get(field) or ""))
+            if count_words(wording) >= 4 and wording in said:
+                problems.add(
+                    f"{at}.text",
+                    "repeats_issue",
+                    "the text repeats the wording of a review issue; an issue is "
+                    "there to be observed, not quoted",
+                )
+
+
 def read_write(response: Mapping, source: WriteInput) -> tuple[list[Problem], ReadWrite]:
     """The problems of a writing against the input it was made from, and the
     writing as it was read: complete only when there are none."""
@@ -336,6 +354,8 @@ def read_write(response: Mapping, source: WriteInput) -> tuple[list[Problem], Re
         visuals = _linked(block["visual_links"], f"{at}.visual_links", source, problems)
         quote_range = _quote(block, spec, sources, at, source, problems)
         _length(block["text"], spec, at, problems)
+        if source.issues:
+            _repeats_issue(block["text"], at, source, problems)
         cited.update(sources)
         by_spec[spec.local_id] = Block(
             spec, block["text"], tuple(sources), tuple(visuals), block["exact_quote"], quote_range
