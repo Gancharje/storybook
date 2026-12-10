@@ -64,6 +64,7 @@ from openai import APITimeoutError as SdkTimeoutError
 from openai import DefaultHttpxClient, OpenAI
 from PIL import Image as PillowImage
 
+from travelbook.gateway import config
 from travelbook.gateway.config import ConfigError
 from travelbook.gateway.interface import Image
 
@@ -715,10 +716,33 @@ def _endpoint_fault(url: str) -> str | None:
     return None
 
 
+def _base_host_fault(url: str) -> str | None:
+    """Why the image road may not post to ``url`` although its own address
+    rule passes it: the road posts to the host of the model snapshot's
+    ``api_base`` and to no other -- one comparison of hosts, with no
+    resolver and no spelling of an address that could pass it (F3). The
+    address rule stays behind it as the second fence. When the snapshot
+    names no readable ``api_base``, the address rule stands alone."""
+    try:
+        base = config.api_base()
+    except ConfigError:
+        return None
+    if not base:
+        return None
+    host = (urllib.parse.urlsplit(url).hostname or "").strip().rstrip(".").lower()
+    named = (urllib.parse.urlsplit(base).hostname or "").strip().rstrip(".").lower()
+    if host != named:
+        return "the image road posts to the host of the model snapshot's api_base and to no other"
+    return None
+
+
 def check_image_endpoint(url: str) -> str:
     """The address of the image road, when it may be posted to. The
-    configuration cannot serve a call to one it may not: ``ConfigError``."""
-    fault = _endpoint_fault(url)
+    configuration cannot serve a call to one it may not: ``ConfigError``.
+    The host must be the host of the snapshot's ``api_base`` -- the one
+    address the snapshot was read for (F3); the address rule stands behind
+    that."""
+    fault = _base_host_fault(url) or _endpoint_fault(url)
     if fault is not None:
         raise ConfigError(f"RUNWARE_BASE_URL: {fault}")
     return url
@@ -756,10 +780,12 @@ def _urllib_post(
     """The HTTP step as the process makes it: one ``POST`` of
     ``urllib.request``, the status and the body of the answer. A status the
     provider answered with -- any status -- is returned, not raised. The
-    step itself refuses an address the process may not post to, before any
-    request is built, and it follows no redirect: every 3xx is one answer
-    to read, opened through the opener that does not build a hop."""
-    fault = _endpoint_fault(url)
+    step itself refuses a host the road may not post to -- the host of the
+    snapshot's ``api_base``, and behind it only https and no local, private
+    or reserved address (F3) -- before any request is built, and it follows
+    no redirect: every 3xx is one answer to read, opened through the opener
+    that does not build a hop."""
+    fault = _base_host_fault(url) or _endpoint_fault(url)
     if fault is not None:
         raise ValueError(fault)
     request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")

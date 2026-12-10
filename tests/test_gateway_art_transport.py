@@ -37,7 +37,10 @@ from travelbook.gateway.transport import (
 
 # A stand-in for the provider credential in tests: constant, uniform, not a key.
 SENTINEL = "sentinel-" + "x" * 16
-BASE = "https://provider.invalid/v1"
+# The address the road posts to (F3): the host of the snapshot's api_base --
+# the one host the road may post to. The HTTP step is a callable the test
+# replaces, so nothing opens a socket to it.
+BASE = "https://api.runware.ai/v1"
 
 FLUX = transport.FLUX_AIR
 QWEN = transport.QWEN_AIR
@@ -688,19 +691,46 @@ def test_without_a_key_the_attempt_is_refused_before_any_request(settings):
         "https://100.64.0.1/v1",
         "https://192.0.2.1/v1",
         "https://224.0.0.1/v1",
+        # The spellings that pass the address rule alone (F3): a name that
+        # resolves into a private range, and the integer and hex spellings of
+        # the loop-back. The road posts to the host of the snapshot's
+        # api_base and to no other.
+        "https://127.0.0.1.nip.io/v1",
+        "https://10.0.0.1.nip.io/v1",
+        "https://127.1/v1",
+        "https://0x7f.0.0.1/v1",
+        "https://2130706433/v1",
     ],
 )
 def test_the_road_posts_now_but_the_documented_address(settings, address):
-    """L4, the rule the process holds wherever it requests a URL: only
-    https, and a host that is no localhost, no loopback and no private or
-    reserved address -- validated before any request is built. The
-    configuration cannot serve such a call."""
+    """L4, the rule the process holds wherever it requests a URL: the host
+    of the snapshot's api_base, and behind it only https and no localhost,
+    loopback, private or reserved address -- validated before any request is
+    built. The configuration cannot serve such a call."""
     settings.RUNWARE_API_KEY = SENTINEL
     settings.RUNWARE_BASE_URL = address
     http = FakeHttp(ok({"data": [answer_of("llll", FLUX_TASK)]}))
     with pytest.raises(ImproperlyConfigured):
         made(http).infer_image(flux_request())
     assert http.calls == []  # nothing was posted, to anything
+
+
+def test_a_foreign_host_is_refused_before_any_request(settings, monkeypatch):
+    """F3: the road posts to the host of the snapshot's api_base and to no
+    other -- one comparison of hosts, no resolver, no spelling of an address
+    that could pass it -- refused before any request is built, in the check
+    the configuration serves and again in the step that posts."""
+    settings.RUNWARE_BASE_URL = BASE
+
+    class NoRequest:
+        def open(self, request, timeout=None):
+            raise AssertionError("the step must refuse before any request is built")
+
+    monkeypatch.setattr(transport, "_opener", NoRequest())
+    with pytest.raises(ImproperlyConfigured, match="api_base"):
+        transport.check_image_endpoint("https://mirror.provider.invalid/v1")
+    with pytest.raises(ValueError, match="api_base"):
+        transport._urllib_post("https://mirror.provider.invalid/v1", {}, b"{}", 1.0)
 
 
 def test_the_http_step_itself_refuses_an_address_of_no_public_https(settings):
