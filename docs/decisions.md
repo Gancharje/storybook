@@ -3435,7 +3435,24 @@ refuses on any refusal-severity finding before bytes are stored, and the
 warnings (the proof profile's `low_ppi`; the print profile's hard gate
 `settings.PREFLIGHT_HARD_PPI` makes it a `ppi_below_min` refusal, spec/04:
 "below 300 warning in proof, configurable hard gate") travel in the render
-manifest. Long words are REFUSED, never shrunk and never clipped ("overflow
+manifest. The effective ppi of a picture is counted over what is drawn --
+after the crop, in the orientation the picture is drawn in, from the
+source pixels the drawn region covers (F5): one function in the renderer,
+called by the preflight and carried in the manifest; F10's resampling does
+not move the figure.
+
+*Named refusals reach the runner* (F7): every render-time refusal -- both
+preflights, the SVG interpreter's, a stored file that cannot be decoded
+(`component_decode`, its own code with the component's id), a crop outside
+its unit (`crop_invalid`) -- is converted in ONE place,
+`service.render_trip`, into the `ApiError` that carries its code, 422, not
+retryable; the runner's verdict for such an error ends the job FAILED with
+the code in its failure, one attempt (`travelbook/jobs/runner.py:296-298`,
+main's code -- it already mapped 422 exactly so, and was NOT edited). The
+leaf modules keep raising their own refusals (`preflight.refuse` raises
+`RenderRefusal`; the renderer and the interpreter raise theirs); the
+conversion is the service's contract, not theirs. Long words are REFUSED,
+never shrunk and never clipped ("overflow
 no shrink", the ruling R1 of PR-25); the measurement is the matcher's own
 discipline (whole words, the no-break space in its word, the 1.02 no-kerning
 margin), so what PR-26 accepted is what PR-28 lays and what the preflight

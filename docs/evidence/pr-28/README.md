@@ -56,7 +56,7 @@ bytes (the renderer is deterministic; `invariant=1`).
 
 ## What proves the card (tests, one pytest process each)
 
-- `tests/test_publishing_renderer.py` — 20 tests: two renders of one plan
+- `tests/test_publishing_renderer.py` — 48 tests: two renders of one plan
   are the same bytes (and a changed text changes them); the page count and
   the 180 x 240 mm proof size read back from the bytes with pypdf; RU and
   EN text extracted from the bytes; every font the pages set text with is
@@ -64,12 +64,17 @@ bytes (the renderer is deterministic; `invariant=1`).
   character the pinned face carries no glyph for), `word_too_wide` and
   `too_many_lines` refuse (never shrink, never clip); a `cover` crop draws
   the placement's cut region, `contain` keeps the whole source, a spread's
-  window shows its region (read back from the PDF image objects); a
-  project SVG draws and its text is extracted; a document that is not the
-  writer's own subset is refused by name (doctype, script element, remote
-  image, wrong geometry); the colophon and padding pages draw the
-  template's own hand (the stamp's word); the label speaks the book's
-  language; no source id is printed on the page.
+  window shows its region (read back from the PDF image objects); a crop
+  outside its unit is `crop_invalid` and draws nothing, a cover crop is
+  recorded in the manifest as centred, and the effective ppi is counted
+  over what is drawn (F4, F5); a project SVG draws and its text is
+  extracted; a document that is not the writer's own subset is refused by
+  name (doctype, script element, remote image, wrong geometry); a
+  finalized plan whose text holds a character the faces lack is answered
+  422 with `missing_glyph` (no row, no file) and the same refusal reaches
+  the runner by name, one attempt (F7); the colophon and padding pages
+  draw the template's own hand (the stamp's word); the label speaks the
+  book's language; no source id is printed on the page.
 - `tests/test_publishing_preflight.py` — 14 tests: one per rule --
   `plan_blocked`, `slot_missing`, `component_missing`, the permitted
   overlap of S03 draws no finding and the same choice without the permit
@@ -79,7 +84,7 @@ bytes (the renderer is deterministic; `invariant=1`).
   dpi draws none, and after the render `page_count_mismatch`,
   `page_size_mismatch`, `unembedded_font`; `refuse` raises on a refusal
   and never on a warning.
-- `tests/test_publishing_render_service.py` — 11 tests over real rows:
+- `tests/test_publishing_render_service.py` — 13 tests over real rows:
   the gate finalizes once (a second ask from the row); a plan with no
   layout, a missing component and a production still owed are named 409
   conflicts; a moved revision refuses the gate (current revision only);
@@ -88,7 +93,8 @@ bytes (the renderer is deterministic; `invariant=1`).
   thumbnail per page, and the manifest (the plan manifest extended, never
   duplicated, with pages, files, hashes, warnings); two renders of one
   plan make two drafts of the same bytes; the registry knows
-  `finalize_plan` and `render`.
+  `finalize_plan` and `render`; a vector stored as pdf is refused at the
+  service by name (`component_format`, 422 -- the F7 contract).
 - `tests/test_publishing_pages.py` — 68 tests: the regression over the
   whole library (AC20, AC21) -- all 31 templates x all 53 declared
   variants render and preflight clean (a spread renders its two pages in
@@ -100,6 +106,16 @@ bytes (the renderer is deterministic; `invariant=1`).
   every socket refused the render completes (no network, no model call).
 
 Counts and exit codes are in `PROGRESS.md`, as the workflow keeps them.
+
+The closing proof run of this round's first half (one pytest process;
+`lanes/t2.sh X28`, `--reuse-db`):
+
+    tests/test_publishing_pages.py tests/test_publishing_preflight.py \
+    tests/test_publishing_renderer.py    ->  130 passed, exit 0
+
+(48 + 14 + 68 = 130 collected; preflight did not change this round.) The
+render-service file (13 of its own) runs green with it, listed in the
+records, but is not part of the brief's named proof.
 
 ## The first review's rulings (this round, lane X28)
 
@@ -177,6 +193,66 @@ truthing of ADR-0059 and PROGRESS is the lane's final move.
   finding) and the helper keeping only page 0's placements (the page-2
   tests: no image on page 2); each restored byte-for-byte, `git diff`
   empty for the file. Green: pages file 68, preflight file 14.
+- F4: a crop outside its unit is refused by NAME, never a bare PIL
+  `ValueError`: the `cut` of a cover draw outside `[0, 1)` and a
+  `source_window` outside `[0, 1]` are `crop_invalid` with the page and
+  the slot, and nothing of the picture is drawn; and the docstring that
+  claimed "the crop the matcher proved keeps every subject" says the
+  truth instead -- the matcher slides the window, the manifest carries no
+  position, the renderer CENTRES (the review's findings (a) and (b)):
+  the render manifest records every cover crop as centred. The window's
+  position and the subject boxes are PR-26/27's, CARRIED to the merge
+  with lane X27 (the Lead's), not built here. Red, the mutation each
+  names: `render.py` cut clamped to `[0, 1]` (the `cut` of 1.2 test drew
+  instead of refusing) and the manifest NEVER carrying `"crop"` (the
+  centred-crop test: `KeyError`). Restored byte-for-byte, `git diff`
+  empty. Tests: `cut` of 1.2 gives `crop_invalid` and draws nothing; a
+  half-red, half-blue source in a square cover slot -- the bytes the
+  renderer embeds, read back as an image, are the centred region and the
+  manifest says so. Green (the closing counts of this round, verified by
+  `--collect-only` on the final head): renderer file 48, preflight 14,
+  render service 13, pages 68 -- one pytest process each; the proof run
+  at the end names the exact numbers.
+- F5: the ppi of a picture is counted over WHAT IS DRAWN, after the
+  crop, in the orientation the picture is drawn in -- one function in the
+  renderer (`render.ppi`) that both the renderer and the preflight call,
+  and the manifest carries that figure. The reviewer's numbers pinned
+  after the lane's own arithmetic: A01 `d1` (70x26 mm) with a 560x420
+  source under `contain` is 410 ppi effective -- no `low_ppi`; S08
+  `context` (132x142 mm) with a 1800x1200 source under a width cut is 215
+  ppi effective -- the warning. Red, the mutation they name (the ppi
+  computed on the un-cropped region against the full slot width,
+  `preflight.py:289-294`): the A01 test read 203 ppi and warned, the S08
+  test read 346 ppi and stayed clean -- exactly the review's two numbers.
+  Tests: A01 no-warning and S08 warning (both ways, RU and EN), plus the
+  manifest carries the effective figure. Green (the closing counts of
+  this round, verified by `--collect-only` on the final head): renderer
+  file 48, preflight 14, render service 13, pages 68 -- one pytest
+  process each; the proof run at the end names the exact numbers.
+- F7: every render-time refusal -- both preflights, the SVG
+  interpreter's (`svgdraw.SvgRefused`), a stored file that cannot be
+  decoded (its own code `component_decode`, with the component's id in
+  the sentence), F4's `crop_invalid` -- reaches the caller and the runner
+  as the `ApiError` that carries its code, 422, NOT retryable. The
+  conversion is in ONE place, `service.render_trip` (`preflight.refuse`
+  still raises `RenderRefusal`; the renderer and the interpreter still
+  raise theirs -- the tests of the leaf modules keep pinning those).
+  `runner.py` is main's code and was NOT edited: its verdict for an
+  `ApiError` of 422 (`runner.py:296-298`) already ends the job FAILED
+  with the code in `error_code` and `retryable` false -- the mapping
+  needed no line. Tests (the review's two): a finalized plan whose text
+  holds `中` (the story component made holding it; a component is written
+  once) -- `render_trip` answers 422 with `missing_glyph`, no
+  `BookRender` row, no stored file; through the runner (`tasks.run` on a
+  real render job) the failure carries the code, `retryable` false, one
+  attempt. Red, natural: before the conversion `render_trip` raised
+  `RenderRefusal` (the runner test: `error_code 'attempt_failed'`,
+  retryable true). The service test of F1c (`a vector stored as pdf is
+  refused by name`) now pins the same contract as F7: `ApiError` 422
+  `component_format`. Green (the closing counts of this round, verified
+  by `--collect-only` on the final head): renderer file 48, preflight 14,
+  render service 13, pages 68 -- one pytest process each; the proof run
+  at the end names the exact numbers.
 
 ## Golden geometry: what the golden set is here
 
@@ -199,6 +275,12 @@ repository; the comparison to it is PR-23's pinned test, not re-done here.
 - The ppi hard gate ships off (`PREFLIGHT_HARD_PPI=false`): below a
   slot's `min_dpi` is a warning in the proof profile; the refusal is the
   print profile's decision.
+- A cover crop's window POSITION is not carried by the plan manifest, and
+  the subject boxes are not passed by `planned_units` (F4(b), the review's
+  finding): the renderer centres every cover crop and the render manifest
+  records it as centred. The window's position and the subject boxes are
+  PR-26/27's -- CARRIED to the merge with lane X27 (the Lead's), not built
+  here.
 - No running head or folio: no record carries the words; the zones stay
   white. The colophon's credits text has no record to print; the page
   carries the template's own hand (rule + stamp). NOT DONE, the template
