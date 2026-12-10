@@ -157,15 +157,18 @@ renumbered. What the reviews' integration lists asked, and what was done:
    still says what the command did not do); the text a form sends is
    stripped of what the session's text rules refuse — the control
    characters (`Cc`) as well now, the tests carry one.
-3. What was left as named, not done: the shared `unstorable()` of
-   `travelbook.contracts.checks` that the second review expected at the
-   rebase is not on this base — the page's local rule stands, its
-   docstring names the session's text rules and no planned replacement.
-   The `"replayed": True` marker of `_replayed` is on the base already;
+3. What was left as named, not done: the shared `unstorable()` that the
+   second review expected the page to use at the rebase is on the base
+   since PR-08 (`travelbook/core/text.py`) but is not the session's rule —
+   it keeps characters the session's text rule refuses (a soft hyphen, a
+   zero-width space among them). The page follows the session with a local
+   rule of its own, and says so; one rule of a storable text for the
+   session, the page and the shared helper is owed (ADR-0041). The
+   `"replayed": True` marker of `_replayed` is on the base already;
    the real module asserts the `Idempotency-Key-Replayed` header of a
    replayed story.
 
-## Commands (final state of the branch)
+## Commands (the integrated head `603102e`, 2026-12-09)
 
 ```
 bash lanes/t.sh E tests/test_web_interview.py tests/test_api_interview.py
@@ -183,8 +186,10 @@ python -I tools/check_engineering_kit.py .                       exit 0
 ```
 
 The files below PR-12 on this head, unchanged and green (byte-identical to
-the base `40b84a9`, one pytest process at a time): PR-10's seven
-`tests/test_l3_*.py` → 257 passed, exit 0; PR-11's nine files
+the base `40b84a9`, one pytest process at a time): PR-10's `tests/test_l3_*.py`
+— the record of that day says seven files, 257 passed, exit 0; the branch
+holds eight `tests/test_l3_*.py`, and the count of that old command is not
+claimed again here: the full suite in CI runs them all; PR-11's nine files
 (`test_interview_kit.py`, records, session, stop, transitions, effects,
 budget, contract, `test_core_refs.py`) and `tests/test_migrations.py` →
 233 passed in 249.5 s, exit 0. The full suite: not run locally, for CI.
@@ -199,6 +204,9 @@ development server of a detached working copy of the committed head, with the
 TEST STAND-IN of the session: the plan and the answers are scripted, so this is
 the page, its styles, its script and the upload of the photos, not a working
 interview. The POSTs are counted in the server's own log, not in the browser.
+This is a pass by hand through a scripted browser, written down afterwards;
+it is not an automated regression — no test of the repository drives a
+browser (a known low, ADR-0041).
 Two passes: the first at `3d07f39` (after the first fix round), the second at
 `d6aaf7d` (after the second), on 2026-12-08.
 
@@ -236,20 +244,28 @@ the fixes:
   being made — check again in a moment.", focused, no answer form and no stop
   form, the links "Вернуться к путешествию" and "Проверить снова".
 
-Not looked at again in the second pass, and unchanged since the first: the Tab
-order and the 3 px outline of every stop. Recorded, not defects of this PR:
-the heading carries its focus outline on every load (a design question for
-PR-29); with the real session of PR-11 the eyebrow of a context-only stage and
-the line next to the photos would say the same words, which the rebase round
-takes (PR-11's review, W8).
+Not looked at again in the second pass, and unchanged since the first: the
+Tab order and the 3 px outline of every stop — looked at once, in the first
+pass at `3d07f39`; no screenshot of it was kept. Recorded, not defects of
+this PR: the heading carries its focus outline on every load (a design
+question for PR-29); with the real session of PR-11 the eyebrow of a
+context-only stage and the line next to the photos would say the same
+words — taken in the integration onto PR-11 (item 2 of the section above).
 
 A third look, on 2026-12-09, at the integrated head `603102e` (this PR on
 PR-11's head `40b84a9`), served from a detached working copy with the test
-stand-in as the two passes above: the START STATE ONLY, at 1280 px in Russian
-and at 360 px in English — the heading with its focus outline, the three
-chips, the two buttons and the story's disclosure in place, and no horizontal
-overflow at 360 px. Nothing else was looked at in that pass; the two
-`integrated-*` files are what it shows.
+stand-in as the two passes above: the start state at 1280 px in Russian and
+at 360 px in English — the heading with its focus outline, the three chips,
+the two buttons and the story's disclosure in place, and no horizontal
+overflow at 360 px (the two `integrated-*` files are what it shows); then
+stop — the stopped screen, "The interview is stopped" — and resume — the
+question returns with the heading focused. The browser's console held one
+line, a 404 of `favicon.ico` (the project has no favicon). Two notes for a
+later pull request of the interface, not defects of this one: the orange
+focus ring on the question heading is loud on every load and is clipped at
+the right edge at 360 px; there is no favicon. This paragraph first said
+"the start state only"; the Lead's notes of that evening record the stop and
+the resume too, and the paragraph is trued here (2026-12-10).
 
 The screenshots are in `browser/` beside this file:
 
