@@ -221,7 +221,7 @@ def run(
 
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     calls = runtime.call_rows_of(job.pk)
-    asked = len(calls["calls"]) if made else 0
+    asked = len(calls["calls"]) if made and ran_here else 0
     # The grouping of THIS run's calls, if any: the one whose calls are
     # contained in the call rows of this run's job and whose row was made by
     # this job or after it -- chosen by that overlap, never by "latest",

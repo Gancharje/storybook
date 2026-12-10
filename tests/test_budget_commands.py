@@ -2232,6 +2232,7 @@ def test_a_job_another_worker_took_is_said_and_exits_at_one(
 
     document = json.loads(out)
     assert document["ran_here"] is False
+    assert document["asked_in_this_run"] == 0  # the other worker's calls are never this run's
     assert document["job"]["status"] == "succeeded"  # the stand-in worker's run
     assert document["grouping"]["status"] == "accepted"
     assert document["grouping"]["accepted_in_this_run"] is False
