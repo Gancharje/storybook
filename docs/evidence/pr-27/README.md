@@ -68,6 +68,52 @@ settings-name set gained `MAX_ART_ATTEMPTS`. `tests/handoff.py`: the plain
 `_answer` lookup of the earlier lanes kept beside the wrapping resolver.
 Everything else of the five PRs' test files stands as merged.
 
+## Second round, first part — the rulings M1-M4 (2026-12-10)
+
+One commit per ruling on `tb/pr-27-page-planner`, from `e4ae6e3` to `67d50bc`.
+
+- M1 `55e3321` — only the requests in force are pooled and ready means a
+  component in force: `service.planned_units` asks the catalog's refs
+  whether a request is in force before pooling it, and
+  `lifecycle.component_in_force` before marking a candidate ready (the
+  interrupted edit of the earlier engineer finished, its `IndentationError`
+  at `service.py:83` repaired; the dead `components` dict removed). Test
+  `test_an_excluded_request_and_a_switched_off_component_are_neither_pooled_nor_ready`
+  — RED under the pre-M1 mutation at `tests/test_publishing_service.py:500`
+  (the excluded request remained pooled); GREEN 1 passed.
+- M2 `07f6545` — one production order per candidate per layout, sized by
+  the window the slot asks: `planner._order_for` divides the slot's pixels
+  at its dpi by the `source_window` shares, the produce loop dedupes per
+  candidate and skips text and vector fills. Test
+  `test_one_panorama_is_one_order_at_the_size_its_window_implies`
+  (a not-ready V07 on P05) — RED at `tests/test_publishing_planner.py:376`
+  (two orders at 1796×1276, an aspect V07 refuses); GREEN 1 passed, the
+  manifest-orders and spread tests beside it.
+- M3 `f6238f1` — an optional unit with no candidate content is OMITTED and
+  the omission recorded; a unit with content no choice can place BLOCKS
+  (`plan_book` no longer keeps the failure of an empty unit as a block).
+  Tests `test_an_optional_unit_with_no_candidate_content_is_omitted_and_recorded`
+  — RED under the pre-M3 mutation at `tests/test_publishing_planner.py:268`
+  (`no_fit:slot_unfillable` blocked the book); GREEN; and
+  `test_a_unit_with_content_no_choice_can_place_blocks` — GREEN both ways
+  (a pin). The planner docstring, ADR-0058, this README and the PROGRESS
+  row say exactly that (the round's only decisions/PROGRESS edits).
+- M4 `67d50bc` — a ready component's size is its own geometry:
+  `_pixel_size` reads `lifecycle.component_of(request).geometry`, not the
+  source photo (the `core_refs` read goes away). Test
+  `test_a_ready_raster_candidate_is_sized_by_the_components_own_geometry`
+  (the crop) — RED at `tests/test_publishing_service.py:382` (3000×2000
+  from the source, expected the crop's 1800×1200); GREEN.
+
+Commands, one pytest process each (`bash lanes/t2.sh X27 <selection> -q`):
+M1 — 1 passed exit 0, RED 1 failed exit 1 under the mutation, restored
+1 passed exit 0; M2 — RED 1 failed exit 1, GREEN 3 passed exit 0 with the
+produce/spread neighbours; M3 — GREEN 2 passed exit 0, RED 1 failed exit 1
+under the mutation, the whole `tests/test_publishing_planner.py` green
+17 passed exit 0; M4 — RED 1 failed exit 1, GREEN 3 passed exit 0 with the
+ready/pixels neighbours. The final proof and the static checks are run
+after this section's commit.
+
 ## Not done / blocked
 
 - The nine editorial tests above are BLOCKED on PR-17/18's recorded
