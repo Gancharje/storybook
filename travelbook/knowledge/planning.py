@@ -420,8 +420,16 @@ def _claim_problems(
     reader.ref(draft.get("scope_ref"), SCOPE_KINDS, f"{at}.scope_ref")
     for name in ("subject_ref", "scope_ref"):
         text = draft.get(name)
-        if isinstance(text, str) and text in barred:
-            problems.add(f"{at}.{name}", "ref", f"{text} is a record the person excluded")
+        if not isinstance(text, str):
+            continue
+        try:
+            ref = Ref.parse(text)
+        except ValueError:
+            continue  # written wrongly: the envelope says so
+        # The reference the reader returns, not the raw text (F3): an id
+        # spelled upper-cased or unhyphenated names the record all the same.
+        if str(ref) in barred:
+            problems.add(f"{at}.{name}", "ref", f"{ref} is a record the person excluded")
 
 
 def _local(order: Sequence) -> list[str]:

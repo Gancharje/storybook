@@ -21,11 +21,13 @@ from tests.l3 import visual
 from tests.test_interview_kit import (
     MEMORY,
     P01,
+    P02,
     PHOTOS,
     TOPIC,
     Book,
     counts,
     current,
+    new_key,
     option,
     refused,
     say,
@@ -553,3 +555,45 @@ def test_what_an_earlier_draft_made_is_taken_back_when_a_later_one_is_refused(bo
     # The claim was made first and went with the refusal: nothing is stored.
     assert counts(book.trip) == before
     assert not Claim.objects.filter(trip=book.trip).exists()
+
+
+def test_a_draft_whose_reference_is_spelled_otherwise_is_refused_all_the_same(book):
+    """A draft of an option names the records the book may still use, by the
+    reference the reader returns (F3): the claim draft whose subject spells
+    the id of the excluded photo upper-cased is refused as the canonical
+    spelling is."""
+    from travelbook.knowledge import corrections
+
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    error = refused(
+        lambda: staged(
+            book,
+            visual("n", book.aliases[TOPIC], [book.aliases[P02]]),
+            {
+                "id": "m_upper",
+                "label": "О дороге",
+                "status": "answered",
+                "claim_drafts": [
+                    {
+                        "subject_ref": f"asset:{book.aliases[P01].split(':')[1].upper()}",
+                        "scope_ref": book.aliases[TOPIC],
+                        "predicate": "about",
+                        "value": True,
+                    }
+                ],
+                "request_drafts": [],
+            },
+        ),
+        "invalid_contract",
+        422,
+    )
+    assert error.details["problems"][0]["path"] == (
+        "$.funnels[0].steps[0].variants[0].options[0].claim_drafts[0].subject_ref"
+    )
+    assert error.details["problems"][0]["code"] == "ref"
