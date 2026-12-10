@@ -31,10 +31,10 @@ from tests.l1 import Photos, Upload, add_photos, for_photo, move_on
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
 from tests.test_gateway_completer import (
     GOOD,
-    Guard,
     L1_TEXT,
     NOT_JSON,
     SNAPSHOT,
+    Guard,
     review,
     rows,
     vision,
@@ -1650,9 +1650,7 @@ def test_a_budget_refusal_over_an_older_accepted_row_exits_at_one(
     )
 
     with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
-        out, code = the_probe_printed(
-            "--offline", "--trip", str(trip.id), "--asset", "asset:p01"
-        )
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
 
     document = json.loads(out)
     assert document["job"]["status"] == "paused"
