@@ -8,8 +8,10 @@ Nothing here contains secrets, credentials or personal paths.
 
 ## 1. Environment
 
-No dependency changed, no live model call was made: L2 is written and tested
-offline against the contracts of PR-03, the runtime prompts of the baseline,
+No dependency changed. The module was built offline; the live gate of
+2026-12-10 made 19 paid calls, recorded in section 9 and in the ledger
+(`docs/budget-ledger.json`, stage PR-09). L2 is written and tested offline
+against the contracts of PR-03, the runtime prompts of the baseline,
 and stand-ins for the assets service and the gateway (`tests/l1`,
 `tests/l2`) — except two tests that drive the seam with PR-04 on real
 uploaded rows (`tests/test_l2_with_photos.py`). The runtime prompts are the
@@ -21,7 +23,8 @@ Every command below runs from the repository through the lane wrapper,
 against the lane's own database. One pytest process at a time; the full
 suite is not run locally, for CI.
 
-## 2. Targeted tests (final head, one process per command)
+## 2. Targeted tests (one process per command; the code head of the merge-gate
+round is `2a414ade` and the records commit follows it)
 
 ```
 bash lanes/t.sh B tests/test_l2_grouping.py …
@@ -147,8 +150,9 @@ kept line breaks and format characters, and `named`).
   derived from the same estimator the plan uses, so the chunking tests prove
   the splitting logic, not the real token bounds; the measured numbers come
   with the live gate of PR-32.
-- Offline only: the live gate of PR-32 has not been run; no token of a
-  provider was spent on this pull request.
+- Offline only: the live gate of PR-32 has not been run; the live gate of
+  2026-12-10 made 19 paid calls on this pull request, recorded in section 9
+  and in the ledger (`docs/budget-ledger.json`, stage PR-09).
 - The full suite runs in CI on the head the Lead pushes; the targeted set
   above is what the development machine ran.
 
@@ -269,9 +273,9 @@ message: '--trip names no active trip'` — the probe ran past the unknown
 label), the offline-in-live refusal (`Actual message: 'AssertionError:
 offline: an HTTP client or a socket was made'` — the naive
 `completer_of_mode` built the paid client). Green at the end of the round:
-the nine probe tests of the new block in `tests/test_budget_commands.py`
-(7 in the first green run, the stage and the refusal after their fixes), the
-kit self-tests 37 OK. The wider files and the full suite: CI.
+the probe tests of the new block in `tests/test_budget_commands.py`
+(7 in the first green run, the stage and the refusal after their fixes —
+fifteen at this head), the kit self-tests 37 OK. The wider files and the full suite: CI.
 
 ## 9. The live gate (2026-12-10, 02:47-03:15 MSK, head f7e7fd2)
 
@@ -299,12 +303,15 @@ L2 (`deepseek:v4@flash`, the product's own default):
   no model-call row.
 - The third run (30 000) ended UNKNOWN `timeout` after the transport's 60 s:
   model call `6ea1dd81-ec6b-4bd8-9d46-154453bd9ea0`, its row estimates
-  0.00404978 USD, and the gateway's budget ledger HOLDS 0.00506223 USD for it
-  (entry `L-0041`, state unknown). NOT resolved — that is the person's
-  decision (`budget_resolve`).
+  0.00404978 USD (the row's `input_bound`: 16 000 × 0.153/M + 21 076 ×
+  0.076/M — one of the gate's two attempts, cut by its own bound), and the
+  gateway's budget ledger HOLDS 0.00506223 USD for it (entry `L-0041`, state
+  unknown). NOT resolved — that is the person's decision (`budget_resolve`).
 - The fourth run (a scratch 240 s timeout) ended `rate_limited` after about
   4 minutes and was not charged (entry `L-0042`, settled at 0.00000000; the
-  row's estimate was 0.00430742). The attempts were exhausted.
+  row's estimate was 0.00430742, its `input_bound`: 16 000 × 0.153/M +
+  24 466 × 0.076/M — the gate's other attempt, cut by its own bound). The
+  attempts were exhausted.
 - A fifth run on gemma was refused at start-up: the snapshot pins L2 to
   `deepseek:v4@flash`.
 
@@ -325,7 +332,12 @@ Where each finding landed:
   read by `travelbook/gateway/transport.py` at its start, refused at start-up
   when not a positive number) and `l2`'s output bound is sized to the answer
   a chunk needs (`L2_OUTPUT_TOKENS`, default 6000) — this round, commit
-  `c019f11`.
+  `c019f11`; what R2 changed for L2 the merge-gate round brought back: the
+  bound STAYS 16 000 (`L2_OUTPUT_TOKENS` 16 000, `OUTPUT_TOKENS["l2"]`
+  8 000) — one call may carry the whole corpus (200 photos, about 5 000
+  estimated tokens of ids alone), so the reserve is sized for the largest
+  answer, not for a chunk of thirty; the number is an estimate the live gate
+  did not measure (two calls, no answer); PR-32 calibrates it.
 - R5: the probe of l2 reaches the trip through its own module's accessor
   `analysis.trip_of` — this round, commit `db4c65c`.
 
@@ -370,6 +382,13 @@ python -X utf8 -I tools/test_check_engineering_kit.py    37 OK       exit 0
 python -X utf8 -I tools/check_engineering_kit.py .   "engineering kit: PASS"  exit 0
 ```
 
+Ruling M2 of the merge-gate round: the bound STAYS 16 000
+(`L2_OUTPUT_TOKENS` 16 000, `OUTPUT_TOKENS["l2"]` 8 000); what R2 changed for
+L2 is the reason it is 16 000 — one call may carry the whole corpus (200
+photos, about 5 000 estimated tokens of ids alone), so the reserve is sized
+for the largest answer, not for a chunk of thirty; the number is an estimate
+the live gate did not measure (two calls, no answer); PR-32 calibrates it.
+
 The ledger entries `L-0024` … `L-0042` were generated from the 19 model-call
 rows (read-read-only, then printed by a scratch snippet; no amount computed
 by hand): the 17 L1 rows settled at their actual amounts (sum 0.00569880),
@@ -380,3 +399,100 @@ ledger, "not charged" in its observed, rather than only in this README).
 `stages["PR-09"]`: settled 0.00569880, unknown 0.00506223, cap 0.10.
 `totals`: settled_actual 0.01071475, estimated 0.00050, unknown 0.00506223,
 spent 0.01627698, remaining 4.98372302 — each checked against the kit.
+
+## 11. The merge-gate round (2026-12-10)
+
+One commit per ruling; each new or rewritten test was seen red on the code
+before its change, then green.
+
+- **M2 `7ff54635`** — the bound of the `l2` call is 16 000 again:
+  `travelbook/settings/base.py` (`L2_OUTPUT_TOKENS` default 16 000),
+  `travelbook/gateway/config.py` (`OUTPUT_TOKENS["l2"]` 8 000; the comments
+  say why), pins in `tests/test_settings.py` and `tests/test_l2_prompt.py`
+  (16 000 / 8 000), and the R2 test rewritten in `tests/test_l2_job.py` as
+  `test_the_bound_of_l2_holds_the_answer_of_a_whole_corpus`: a `plan` of 200
+  photos with canonical ids makes ONE call, and the bound is at least the
+  4 999 estimated tokens of those ids plus 8 000. RED against the untouched
+  6 000 default: `assert 6000 >= (4999 + 8000)` failed (that run: 5 failed,
+  59 passed). GREEN — its count not recorded.
+- **M1 `d37575da`** — `travelbook/gateway/runtime.py` (`call_ids_of`, the
+  call rows of this process),
+  `travelbook/knowledge/management/commands/l2_probe.py`,
+  `tests/test_budget_commands.py`: `test_an_older_grouping_is_not_this_runs_proof`.
+  RED under the mutation: `assert 'accepted' is None` failed (the exit stayed
+  0). The kept grouping is chosen by `model_call_ids__contained_by` (jsonb
+  containment: the grouping's ids are all among this run's call rows) — the
+  coding agent's reading of "chosen by that overlap", named here as such.
+  GREEN: `tests/test_budget_commands.py` 64 passed.
+- **L1 `fbe7282c`** — `travelbook/jobs/services.py` (`_queued` writes
+  `waits=0` when a job is queued for a new series),
+  `tests/test_jobs_worker.py`:
+  `test_a_job_that_paused_for_waits_counts_anew_when_it_is_resumed`. RED:
+  `tests/test_jobs_worker.py:1117` `assert row.waits == 0` — after the
+  resume the row still read `MAX_WAITS` and the run paused again (21 →
+  pause). GREEN: 1 passed.
+- **L2 `42fe03c4`** — the docstrings of `travelbook/jobs/runner.py`
+  (`_verdict`) and of `test_a_rate_limited_call_waits_and_then_succeeds_untouched`
+  say a wait on a job's first delivery leaves `attempts` 1 because
+  `jobs_job_attempts` forbids 0. No behaviour change; the file: 64 passed.
+- **L3 `7ffd9117`** — `tests/test_architecture.py`,
+  `test_the_module_of_l2_reaches_the_model_only_through_the_interfaces`:
+  the assertion stands on the pairs the import collector makes (`l2` and
+  `grouping` never import `("travelbook.jobs", "registry" | "services")`;
+  `l2_job` imports `registry` at its top and `services` inside `register()`
+  and nothing else of `travelbook.jobs`). RED: a scratch mutation (never
+  committed, restored byte-for-byte) adding `from travelbook.jobs import
+  runner` as the first line of `register()` of
+  `travelbook/knowledge/l2_job.py` — `tests/test_architecture.py:820`
+  `assert inside == {"services"}` got `{'runner', 'services'}`. GREEN:
+  1 passed.
+- **L4 `0a819dab`** — `l2_probe.py`: the stage check runs only for a stage
+  the run names, as `l1_probe` does; test
+  `test_the_offline_rehearsal_needs_no_stage_under_stage_caps`. RED:
+  `CommandError` was raised (`assert code is None, out` failed). GREEN:
+  `tests/test_budget_commands.py` 64 passed.
+- **L5 `b14f0f32`** — `l2_probe.py`: the catch-all prints the kind of an
+  unexpected error alone; test
+  `test_the_l2_probe_prints_the_kind_of_an_unexpected_error_alone`. RED:
+  `assert code is None, out` failed (a traceback was printed). GREEN:
+  `tests/test_budget_commands.py` 64 passed.
+- **L6 `dcb71280`** — `l2_probe.py`: `ran_here` — whether THIS process
+  claimed and ran the job; an accepted grouping is this run's proof only
+  then, else the document says so and the command exits 1; test
+  `test_a_job_another_worker_took_is_said_and_exits_at_one`. RED: four
+  untouched tests saw the code become 1. GREEN:
+  `tests/test_budget_commands.py` 64 passed.
+- **L7 `7266a46a`** — `l2_probe.py`: `accepted_analyses` counts photos with
+  an accepted analysis under the versions in force (the docstring says what
+  the model answered reaches the document); test
+  `test_accepted_analyses_count_photos_not_rows_of_every_generation`. RED:
+  `assert 3 == 4`. GREEN: `tests/test_budget_commands.py` 64 passed.
+- **L8 `a3fc2b0f`** — `travelbook/gateway/budget.py` (`worker_window()`;
+  `TRANSPORT_TIMEOUT_SECONDS = worker_window()`; `budget_resolve` calls the
+  function), `travelbook/gateway/management/commands/budget_reconcile.py`
+  (`_classify` calls `budget.worker_window()`), `tests/test_budget_guard.py`:
+  `test_a_prepared_row_within_the_window_is_still_with_its_worker_under_a_raised_timeout`.
+  RED: `tests/test_budget_guard.py:1195` — "DID NOT RAISE LookupError" (the
+  window was the constant 90; a row started 100 s ago was ended). GREEN:
+  1 passed. The default window is 120 s (max(60, 90) + 30; was 90).
+- **L9 `199dd40a`** — `travelbook/gateway/config.py` (`problems()`: the
+  timeout check runs whatever the snapshot says),
+  `tests/test_gateway_config.py`:
+  `test_an_unreadable_snapshot_does_not_swallow_a_bad_timeout`. RED:
+  `tests/test_gateway_config.py:529` — only `['MODEL_CONFIG_PATH: cannot be
+  read']` was named. GREEN: 2 passed.
+
+The proof of the round, as the two coding reports recorded it:
+
+- Part A (lane B)'s four-file run (`tests/test_budget_commands.py
+  tests/test_settings.py tests/test_l2_prompt.py tests/test_l2_job.py`):
+  259 passed, 1 skipped.
+- Part B (lane B9)'s five-file run (`tests/test_jobs_worker.py
+  tests/test_jobs_services.py tests/test_architecture.py
+  tests/test_budget_guard.py tests/test_gateway_config.py`): 311 passed.
+- The two halves joined in `2a414ade` (a merge, no conflict).
+- The five static commands of each part green.
+- CI: not claimed here — the Lead pushes the head and reads CI.
+
+Open item (decided in this round): no photo cap per chunk and no per-call
+derivation of the bound — PR-32's calibration may build it.

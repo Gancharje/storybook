@@ -1921,11 +1921,14 @@ promised without one.
    gate of PR-32. The default of the reserve is sized to the answer one call
    of the grouping needs — the themes of the chunk with their member ids,
    their relations, and the montage and group requests, under the caps the
-   contract sets (the final round of 2026-12-10: `OUTPUT_TOKENS["l2"]` and
-   the `L2_OUTPUT_TOKENS` setting stand at 6000; on the layer's estimator a
-   chunk of 30 photos under ten themes with three relations and two requests
-   is about 4500 estimated tokens, and an answer that runs past the bound is
-   refused and mended by the one repair). The operator may choose another
+   contract sets. (The merge-gate round of 2026-12-10: the bound stays
+   16 000 — `L2_OUTPUT_TOKENS` 16 000 and `OUTPUT_TOKENS["l2"]` 8 000 — one
+   call may carry the whole corpus (200 photos, about 5 000 estimated tokens
+   of the ids alone), so the reserve is sized for the largest answer, not
+   for a chunk of thirty. The number is an estimate the live gate did not
+   measure (two calls, no answer); PR-32 calibrates it, and an answer that
+   runs past the bound is refused and mended by the one repair.) The
+   operator may choose another
    reserve; the gateway binds its maximum output for a call of `l2` to it.
 2. One transaction under the trip row lock. `grouping.apply` reads the
    corpus again from the trip — nothing a caller says it showed the model is
@@ -2091,7 +2094,7 @@ the module map.**
   actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
   verified live: two calls, no answer. Job 1 paused at the barrier
   `analysis_incomplete` (one photo had no accepted analysis at that moment);
-  job 2's thirds and fourth runs — the third ended UNKNOWN `timeout` at the
+  job 2's the third and the fourth run — the third ended UNKNOWN `timeout` at the
   transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
   call, whose row estimates 0.00404978: the hold adds the reserve of a
   quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
@@ -2112,3 +2115,16 @@ the module map.**
   a trip without an analysis of L1: give their photos their analyses first."
   (R5; the module map of spec/09 keeps the models of a module reachable
   through its own services only).
+
+**The merge-gate round (2026-12-10).**
+
+- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
+  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
+  the kept grouping's `model_call_ids` are this run's call rows; otherwise
+  it says which state the job ended in and exits 1 (M1).
+- A job queued again counts its waits anew: `waits = 0` where the job is
+  queued for a new series (L1).
+- The guard's "still with its worker" window is
+  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
+  read in ONE function (`gateway.budget.worker_window()`); the default
+  window is 120 s, was the constant 90 (L8).
