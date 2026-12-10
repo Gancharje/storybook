@@ -212,6 +212,39 @@ def test_a_required_unit_whose_hero_is_taken_blocks():
     assert book.produce == ()
 
 
+def test_a_taken_subject_is_omitted_not_lost():
+    """The pool of a later unit loses every candidate whose subject an
+    earlier unit placed -- protected or not -- and each loss is recorded:
+    the omission names the candidate and the key that took it (spec/01:
+    "record omissions + reasons"; nothing is lost silently)."""
+    hero_a = a_candidate("hero-a", "V01", "hero", subject="asset:hero", protected=True)
+    hero_b = a_candidate("hero-b", "V01", "hero", subject="asset:hero")
+    first = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-first", kind="topic"),
+        candidates=(hero_a, hero_b, *pool_for(library.template("A04"))[2:]),
+    )
+    second_pool = [
+        pool_for(library.template("A04"))[0],
+        hero_a,
+        hero_b,
+        *pool_for(library.template("A04"))[2:],
+    ]
+    second = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-second", kind="topic"),
+        candidates=tuple(second_pool),
+    )
+    book = planner.plan_book(
+        [the_book()[0], first, second, the_book()[-1]], cap=80, profile=PROFILE
+    )
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    losses = {
+        (omission.ref, omission.reason)
+        for omission in book.omissions
+        if omission.reason.startswith("exact_used_elsewhere:")
+    }
+    assert ("hero-b", "exact_used_elsewhere:asset:hero") in losses
+
+
 def test_a_search_limit_is_named_apart_from_no_fit():
     """AC18: the node cap stops a search and the planner names it
     ``search_limit``, never ``no_fit``."""

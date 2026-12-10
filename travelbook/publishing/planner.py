@@ -19,7 +19,9 @@ the whole book allows:
   the book exactly once: the unit whose plan carries it places it (L5's
   order says which unit that is), and any later choice that would place it
   again is passed over; a choice the book's exactness refuses is recorded
-  as an omission of that choice, never as a loss of the content;
+  as an omission of that choice, never as a loss of the content, and so is
+  every candidate a later unit's pool loses because its subject was placed
+  already;
 * a ``search_limit`` -- the matcher's node cap, distinct from ``no_fit`` --
   passes the choice over too: the recovery of a bounded search is this
   planner's, and a unit whose every choice hit the cap is blocked with
@@ -432,9 +434,15 @@ def plan_book(
         # The heroes the book already placed are out of every later unit's
         # pool: a protected source appears in the book exactly once (spec/04
         # line 36), and the matcher of the later unit chooses among what is
-        # still free -- never the taken hero again. A must-use that is gone
-        # is no candidate of this unit any more: the unit is required (its
-        # plan carries it) and the book is blocked, with the name.
+        # still free -- never the taken hero again. Each candidate the pool
+        # loses is recorded as an omission, with the key that took it:
+        # nothing is lost silently (spec/01). A must-use that is gone is no
+        # candidate of this unit any more: the unit is required (its plan
+        # carries it) and the book is blocked, with the name.
+        for candidate in planned.candidates:
+            key = exact_key(candidate)
+            if key in state.used_exact:
+                omissions.append(Omission(candidate.id, f"exact_used_elsewhere:{key}"))
         available = tuple(
             candidate
             for candidate in planned.candidates
