@@ -1261,6 +1261,9 @@ def test_the_refusal_names_the_unknown_heroes_bounded(book):
     assert [hero[: planning.HERO_NAMED_MAX_LENGTH] for hero in heroes[: planning.HEROES_NAMED]] == (
         listed
     )
+    # A literal ceiling besides the constants (N3): the message is bounded
+    # for whoever reads it, whatever the module says of its parts.
+    assert len(caught.value.message) <= 500
 
 
 def test_a_call_about_a_branch_names_its_scope_and_the_plan_it_hangs_on(book):
