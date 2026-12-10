@@ -243,10 +243,20 @@ PR-29); with the real session of PR-11 the eyebrow of a context-only stage and
 the line next to the photos would say the same words, which the rebase round
 takes (PR-11's review, W8).
 
+A third look, on 2026-12-09, at the integrated head `603102e` (this PR on
+PR-11's head `40b84a9`), served from a detached working copy with the test
+stand-in as the two passes above: the START STATE ONLY, at 1280 px in Russian
+and at 360 px in English — the heading with its focus outline, the three
+chips, the two buttons and the story's disclosure in place, and no horizontal
+overflow at 360 px. Nothing else was looked at in that pass; the two
+`integrated-*` files are what it shows.
+
 The screenshots are in `browser/` beside this file:
 
 | File | What it shows |
 |---|---|
+| `integrated-ru-1280-start.png` | the start state at 1280 px on the integrated head `603102e`, Russian |
+| `integrated-en-360-start.png` | the start state at 360 px on the integrated head `603102e`, English |
 | `ru-1280-dropped-notice.png` | "История сохранена." with the dropped press said below it |
 | `ru-1280-stopped.png` | the stopped screen |
 | `en-360-start.png` | the first stage at 360 px, English |
