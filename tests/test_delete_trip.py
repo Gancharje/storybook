@@ -19,6 +19,7 @@ from decimal import Decimal
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.test import Client
 
 from tests import test_jobs_support as support
@@ -277,6 +278,88 @@ def test_an_upload_that_runs_after_the_deletion_stores_nothing_and_leaves_no_fil
     assert not worker.is_alive()
     outcome = worker.outcome
     assert isinstance(outcome, services.ApiError) and outcome.status == 404
+    assert Trip.objects.get(pk=trip.pk).active is False
+    assert Asset.objects.count() == 0
+    assert stored(private_media) == []
+
+
+def test_a_file_a_handler_writes_after_the_collection_is_removed(
+    trip, private_media, broker, handlers
+):
+    """The rows are fenced, files are not: a handler runs outside any
+    transaction, and a file it writes after the deletion collected its keys is
+    in no list. The rule the ADR states for handlers: write, then commit
+    through ``revision_in_force``, and remove the file when the commit is
+    refused. A handler that follows it leaves nothing behind — the tombstone
+    makes whatever it wrote unreachable, and the sweep of part two will find
+    nothing of the kind."""
+    storage = LocalStorage(private_media)
+    started = threading.Event()
+    release = threading.Event()
+    state: dict = {}
+
+    def mid_run(job):
+        started.set()
+        release.wait(timeout=30)
+        # The deletion has committed by now; its collection never saw this
+        # file, and its sweep has run. The handler commits its records first —
+        # and removes the file when the commit is refused.
+        state["key"] = storage.save(job.trip_id, "derivative", b"a handler's file", "jpg")
+        try:
+            services.revision_in_force(job.trip, expected_revision=job.revision)
+        except services.ApiError:
+            storage.delete(state["key"])
+            raise
+
+    operation = handlers(mid_run)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    assert started.wait(timeout=30)
+    answer = services.delete_trip(trip.owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.body["jobs_canceled"] == 1
+    release.set()
+    worker.join(60)
+    assert not worker.is_alive()
+    assert worker.outcome == runner.FENCED
+    assert Trip.objects.get(pk=trip.pk).active is False
+    assert stored(private_media) == []
+
+
+def test_an_upload_inside_its_transaction_makes_the_deletion_wait_and_is_swept(
+    trip, private_media
+):
+    """The other order of the race: the upload holds the trip's row inside its
+    transaction, so the deletion waits on the lock and collects only after the
+    upload committed. The late photo's rows and its files are swept with the
+    rest — whatever arrived first, nothing of the trip is left."""
+    locked = threading.Event()
+    proceed = threading.Event()
+
+    def uploading():
+        with transaction.atomic():
+            Trip.objects.select_for_update().get(pk=trip.pk)  # the upload holds the lock
+            locked.set()
+            proceed.wait(timeout=30)
+            return services.add_assets(
+                trip.owner,
+                trip.id,
+                [_File("late.jpg", m.fixture("landscape.jpg"))],
+                idempotency_key=str(uuid.uuid4()),
+            )
+
+    worker = support.in_background(uploading)
+    assert locked.wait(timeout=30)
+    deleter = support.in_background(
+        lambda: services.delete_trip(trip.owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    )
+    proceed.set()
+    worker.join(60)
+    deleter.join(60)
+    assert not worker.is_alive() and not deleter.is_alive()
+    answer = worker.outcome
+    deletion = deleter.outcome
+    assert isinstance(answer, services.Answer) and answer.status == 201
+    assert isinstance(deletion, services.Answer) and deletion.status == 200
     assert Trip.objects.get(pk=trip.pk).active is False
     assert Asset.objects.count() == 0
     assert stored(private_media) == []
