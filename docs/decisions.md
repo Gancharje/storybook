@@ -1962,7 +1962,7 @@ of `zcode-env/reviews/pr-15-review-v5.md`).**
    `covered_refs(trip, named_refs)` out of the comprehension that counted the
    waiting answers, which asked the two queries of the read once per answer
    named -- a full interview cost on the order of a hundred queries. The
-   count of the read is the same for one answer and for five.
+   count of the read is the same for one answer and for six.
 2. An excluded memory is extended by no reader (L1): `existing_ref` is
    refused for a memory the person excluded -- the refusal the photos of a
    memory already get --, and `merge_memory` does not extend one (the store

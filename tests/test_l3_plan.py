@@ -1206,7 +1206,8 @@ def test_the_input_names_the_heroes_chosen_so_far_and_the_budget_that_remains(bo
 def test_a_hero_the_person_excluded_later_is_a_named_refusal(book):
     """A hero the person excluded after it was chosen is no asset of the input
     (L6): the refusal is the named ``plan_input``, not retryable -- what the
-    runner answers by planning again, not by asking the same input twice."""
+    runner answers is FAILED with ``retryable: False``: the interview has no
+    path that plans again, it refuses through ``planning.barrier``."""
     from travelbook.knowledge import corrections
 
     found = planning.snapshot(

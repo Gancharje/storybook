@@ -655,7 +655,7 @@ def test_an_answer_a_correction_covers_is_not_counted_as_waiting(book):
 def test_the_state_costs_the_same_whatever_the_boundary_named(book):
     """The covered set is read once, whatever the boundary named (M1): the
     count of queries ``extraction_state`` makes is the same for a boundary
-    that named one answer and for one that named the five the trip holds --
+    that named one answer and for one that named the six the trip holds --
     the page does not ask per answer."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
