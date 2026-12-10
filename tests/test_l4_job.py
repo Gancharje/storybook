@@ -857,18 +857,18 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book, brok
     lease = now + timezone.timedelta(seconds=60)
 
     def row(**given):
-        fields = dict(
-            trip=book.trip,
-            revision=book.trip.current_revision,
-            operation="l4",
-            input_hash=uuid.uuid4().hex * 2,
-            payload={},
-            max_attempts=1,
-            attempts=1,
-            status=Status.RUNNING,
-            lease_owner="worker-of-the-test",
-            lease_expires_at=lease,
-        )
+        fields = {
+            "trip": book.trip,
+            "revision": book.trip.current_revision,
+            "operation": "l4",
+            "input_hash": uuid.uuid4().hex * 2,
+            "payload": {},
+            "max_attempts": 1,
+            "attempts": 1,
+            "status": Status.RUNNING,
+            "lease_owner": "worker-of-the-test",
+            "lease_expires_at": lease,
+        }
         return Job.objects.create(**{**fields, **given})
 
     row(status=Status.SUCCEEDED, lease_owner="", lease_expires_at=None, finished_at=now)

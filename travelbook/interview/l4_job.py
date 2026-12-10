@@ -86,7 +86,8 @@ from travelbook.interview.models import Session
 # The seam test of ``tests/test_l3_architecture`` allows exactly these five
 # names.
 from travelbook.jobs.interface import Handler, Job
-from travelbook.jobs.models import Job as JobRow, Status
+from travelbook.jobs.models import Job as JobRow
+from travelbook.jobs.models import Status
 from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.jobs.services import enqueue
 from travelbook.trips import services as trips
