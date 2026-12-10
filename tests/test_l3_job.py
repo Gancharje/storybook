@@ -727,6 +727,53 @@ def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(book, m
     assert gateway.calls == 1  # the second run asked nothing again
 
 
+def test_an_answer_kept_under_another_model_is_not_kept(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(M1 of review v7, the twin of L2's binding test) The checkpoint of a
+    paid call is bound to the model, the prompt version and the configuration
+    (``_prompt_key``): the model changed between two attempts, so what the
+    first attempt paid for under model A is not kept for the second, which
+    asks again under model B -- the plan is never stamped with model B over
+    an answer model A gave."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    first = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(first, model_id="model-a", checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The model changed under the same job: nothing of model A is kept.
+    second = Model(about)
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(second, model_id="model-b", checkpoint=services.checkpoint), "l3")
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    assert len(second.asked) == 1  # the kept answer of model A was not reused
+    plan = kept_plan(trip)
+    assert plan.model_id == "model-b"
+    assert plan.model_call_ids == [str(second.answers[0].model_call_id)]
+
+
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
     """A wide plan that is wrong in every funnel: the failure kept names
     twenty problems, as a failure of L2 does."""
