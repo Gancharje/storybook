@@ -161,7 +161,11 @@ def run(
                 f"no fixture answers at {directory}: pass --fixtures <directory> "
                 "(a directory of synthetic answers)."
             )
-    _stage_is_known(stage)
+    if stage is not None:
+        # A typo must not pause a job mid-run as stage_unknown: the label is
+        # refused here, with the known ones named. A run that names no stage
+        # is not refused for one it never named (L4, as ``l1_probe`` does).
+        _stage_is_known(stage)
     anchor, revision = _anchor(trip_id)
     photos = _corpus_of(anchor)
     try:

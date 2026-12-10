@@ -2085,6 +2085,32 @@ def test_the_l2_probe_says_the_stages_the_process_knows(caps, tmp_path, monkeypa
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_offline_rehearsal_needs_no_stage_under_stage_caps(
+    caps, tmp_path, world, trip, private_media, monkeypatch
+):
+    """(L4 of the gate round) The stage check is only for a stage the run
+    names: ``--offline`` with no ``--stage`` runs all the same when the
+    process carries stage caps (``--live`` names the stage; a rehearsal is
+    not a paid run and none is named). The gate used to refuse the run for
+    the stage it never named -- as if a typo had."""
+    no_network(monkeypatch)
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(
+        tmp_path / "l2.json", stages={"PR-08": "0.10", "PR-09": "0.10"}
+    )
+    caps.LLM_MODE = "offline"
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    ):
+        out, code = the_l2_probe_printed("--offline", "--trip", str(trip.id))
+
+    assert code is None
+    document = json.loads(out)
+    assert document["grouping"]["accepted_in_this_run"] is True
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_offline_rehearsal_of_the_l2_gate_builds_no_paid_client(
     caps, tmp_path, world, trip, private_media, monkeypatch
 ):
