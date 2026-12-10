@@ -275,7 +275,8 @@ offline: an HTTP client or a socket was made'` — the naive
 `completer_of_mode` built the paid client). Green at the end of the round:
 the probe tests of the new block in `tests/test_budget_commands.py`
 (7 in the first green run, the stage and the refusal after their fixes —
-fifteen at this head), the kit self-tests 37 OK. The wider files and the full suite: CI.
+fifteen at the head of that round, eighteen at the head that merges), the
+kit self-tests 37 OK. The wider files and the full suite: CI.
 
 ## 9. The live gate (2026-12-10, 02:47-03:15 MSK, head f7e7fd2)
 
@@ -385,7 +386,7 @@ python -X utf8 -I tools/check_engineering_kit.py .   "engineering kit: PASS"  ex
 Ruling M2 of the merge-gate round: the bound STAYS 16 000
 (`L2_OUTPUT_TOKENS` 16 000, `OUTPUT_TOKENS["l2"]` 8 000); what R2 changed for
 L2 is the reason it is 16 000 — one call may carry the whole corpus (200
-photos, about 5 000 estimated tokens of ids alone), so the reserve is sized
+photos, about 5 600 estimated tokens of ids alone), so the reserve is sized
 for the largest answer, not for a chunk of thirty; the number is an estimate
 the live gate did not measure (two calls, no answer); PR-32 calibrates it.
 
@@ -512,7 +513,8 @@ before its change, then green.
     `assert document["grouping"]["status"] is None` — actual `'failed'`.
   - N2, M1's second miss `843ce9cc` — the status read pinned:
     `test_a_stale_job_is_said_and_proves_nothing` (the grouping is applied,
-    the job ends STALE before `finish`; the document says so,
+    the job is moved on before `finish` runs, so `finish` writes STALE; the
+    document says so,
     `accepted_in_this_run` false, exit 1). RED with the status clause
     deleted (a scratch edit, restored): `assert True is False`.
   - N3, a weakened assertion `47e6e944` — `tests/test_architecture.py`: the
@@ -534,7 +536,9 @@ before its change, then green.
   - LOW 3 `890dad41` — `l2_probe.py`: the build catches
     `(ValueError, ImproperlyConfigured)`, so a cap that cannot be read is
     named; test `test_the_l2_probe_says_why_a_cap_cannot_be_read`. RED with
-    the old clause: the message was `'ConfigError'`.
+    the old clause: the message was `'ConfigError'`. After the last re-check
+    the test also forbids the network (`no_network`) and asserts that no job
+    and no call row was written.
   - LOW 4 `b4e0faeb` — `asked_in_this_run` is 0 unless the job was made AND
     ran here; the L6 test asserts the 0 beside `ran_here: false`. RED:
     `assert 1 == 0`.
@@ -569,3 +573,10 @@ Open items (decided in this round):
   is paid; and the outer `job.result` is read outside any guard (unreachable
   through the runner's own writers). Both close together in a shared helper
   for L2 and L3 — a follow-up from main.
+- Found by the last re-check (MERGE, no new blocker): a FAILED grouping with
+  no calls, written by a LATER job of the same trip while this run is still
+  going, would still be printed under `grouping` (the exit stays 1) —
+  `revision=job.revision` in the kept filter would remove it; and the import
+  rule of L2 refuses the dotted names of `travelbook.jobs` but not the
+  package itself (`import travelbook.jobs`). Both are older than this round
+  and wait for the same follow-up.
