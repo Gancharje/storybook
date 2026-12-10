@@ -1998,9 +1998,10 @@ may have queued a task, so a retry is never safe on its own.
    without key, budget and stage cap. The gate stores what it accepts, as
    the caller it is, and it stops at the first smoke that ends of unknown
    fate (`outcome_unknown`), at a refusal of the credentials
-   (`provider_refused`), of the budget, or of a disabled road; an overload
-   or a rate limit ran nothing, and its smoke is recorded while the gate
-   goes on.
+   (`provider_refused`), at a picture this build refused after it was paid
+   for (`invalid_output`), of the budget, or of a disabled road; an
+   overload or a rate limit ran nothing, and its smoke is recorded while
+   the gate goes on.
 10. **No redirect is followed (F2).** The HTTP step opens with one opener
    of the module, built with a redirect handler that answers `None` for
    every 3xx: no hop is built, whatever host the answer names — a redirect
