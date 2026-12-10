@@ -253,6 +253,12 @@ def test_a_ready_callout_without_text_is_refused_at_the_gate():
         matcher.Candidate(id="call", type="I05", role="callout", ready=True)
 
 
+@pytest.mark.parametrize("text", ["", "   ", "\n"])
+def test_a_ready_callout_with_an_empty_text_is_refused_at_the_gate(text):
+    with pytest.raises(matcher.MatcherError):
+        matcher.Candidate(id="x", type="I05", role="callout", ready=True, text=text)
+
+
 def test_the_callout_budget_is_pinned_against_the_renderer_itself():
     """What the matcher takes from the renderer is pinned against the
     renderer's drawing at the authored size: a note of the budget the

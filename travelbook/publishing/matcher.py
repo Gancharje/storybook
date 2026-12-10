@@ -23,8 +23,9 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
   the crop keeps every subject box the candidate carries -- a crop that loses
   a subject is no fit, never a smaller image, and a text that does not fit is
   no fit at the slot's one size, never a shrunken one ("overflow no shrink",
-  the ruling R1 of PR-25). A ready callout (I05) carries its text -- a
-  textless one is refused at the candidate gate -- and the text is judged by
+the ruling R1 of PR-25). A ready callout (I05) carries its text -- a
+    textless one, or one whose text is empty or blank, is refused at the
+    candidate gate -- and the text is judged by
   the renderer's own estimate at the slot's size, two lines of 22 characters
   at the authored 100 x 24, and by the renderer's word rule beside it: a
   word longer than a line never fits (the renderer refuses a word it cannot
@@ -211,7 +212,7 @@ class Candidate:
             )
         if self.ready and rule.production == "text" and not (self.text or "").strip():
             raise MatcherError(f"the ready text candidate {self.id!r} carries no text")
-        if self.ready and self.type == "I05" and self.text is None:
+        if self.ready and self.type == "I05" and not (self.text or "").strip():
             # The callout is drawn from its note: the renderer lays the text
             # in its box, and the catalogue's contract has no textless callout.
             raise MatcherError(f"the ready callout candidate {self.id!r} carries no text")
