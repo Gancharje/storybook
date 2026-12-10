@@ -2,13 +2,14 @@
 the cancellation of its jobs, and the cleanup of its private files — and the
 races of a deletion with what is still running.
 
-The order is the contract's: the jobs of the trip that have not ended are
-stopped first (a queued one never runs, a running one is fenced, its worker
-keeps nothing), then the trip is tombstoned and is out of every answer — for
-its owner as well — and once the deletion is committed, its files go, the
-photos' and whatever a collector of a later pull request lists. What the
-ledger recorded stays. The trips of the same person and of everybody else are
-untouched, and a second owner can delete and stop nothing of the first.
+The order is the contract's (spec/02: tombstone, cancel, cleanup): the trip
+is tombstoned and is out of every answer — for its owner as well — its jobs
+that have not ended are stopped (a queued one never runs, a running one is
+fenced, its worker keeps nothing), and once the deletion is committed, its
+files go, the photos' and whatever a collector of a later pull request
+lists. What the ledger recorded stays. The trips of the same person and of
+everybody else are untouched, and a second owner can delete and stop nothing
+of the first.
 """
 
 import logging
@@ -101,6 +102,7 @@ def test_the_owner_deletes_the_trip_and_nothing_of_it_answers_anymore(trip, priv
     photo(owner, trip, "landscape.jpg")
     photo(owner, trip, "portrait.png")
     assert len(stored(private_media)) == 6  # two photos, three files each
+    key_of = Asset.objects.filter(trip=trip).first().thumbnail_key
     client = api(owner)
     csrf = token(client)
     response = client.delete(
@@ -119,11 +121,11 @@ def test_the_owner_deletes_the_trip_and_nothing_of_it_answers_anymore(trip, priv
     assert client.get(f"/api/v1/trips/{trip.id}/assets").status_code == 404
     assert client.get(f"/api/v1/trips/{trip.id}/jobs").status_code == 404
     assert client.get(f"/trips/{trip.id}/").status_code == 404
-    key_of = Asset.objects.filter(trip=trip).first().thumbnail_key
     assert client.get(f"/trips/{trip.id}/files/{key_of}").status_code == 404
 
-    # The photos are rows beside the tombstone; their files are gone.
-    assert Asset.objects.filter(trip=trip).count() == 2
+    # The photos went with the deletion: their rows are taken away, and their
+    # files were taken from the storage at the commit.
+    assert Asset.objects.filter(trip=trip).count() == 0
     assert stored(private_media) == []
 
 
@@ -180,7 +182,7 @@ def test_the_deletion_is_answered_once_and_a_second_ask_is_404(trip):
     assert again.json() == other_key.json()
 
 
-# --- The jobs of the trip are stopped first ---------------------------------------------
+# --- The jobs of the trip are stopped ------------------------------------------------------
 
 
 def test_the_deletion_stops_the_jobs_of_the_trip_whatever_their_state(

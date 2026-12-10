@@ -871,21 +871,22 @@ DELETION_MESSAGE = "The trip was deleted and is gone for everybody, including yo
 
 
 def _deleted(trip: Trip) -> Answer:
-    """The change of a deletion: the jobs of the trip are stopped first and
-    blanked of what they held, then the keys of its private files are
-    collected while its row is still locked, then the trip is tombstoned and
-    its rows of story — the photo rows and the answers of its requests — are
-    taken away. Runs inside the transaction of ``answer_request``, under the
-    lock of the trip: an upload or another change either came before it and
-    is swept with the rest, or waits and then finds the trip gone."""
-    stopped = jobs.cancel_all(trip)
-    jobs.forget(trip)
-    keys = cleanup.files_of(trip.pk)
+    """The change of a deletion, in the order the contract words it (spec/02:
+    tombstone, cancel, cleanup): the trip is tombstoned — without its name —
+    first, then the jobs it left are stopped and blanked of what they held,
+    then the keys of its private files are collected and its rows of story —
+    the photo rows and the answers of its requests — are taken away. One
+    transaction under the lock of the trip: what it is made of is committed
+    at once, and an upload or another change either came before it and is
+    swept with the rest, or waits and then finds the trip gone."""
     now = timezone.now()
     trip.active = False
     trip.deleted_at = now
     trip.name = ""
     trip.save(update_fields=["active", "deleted_at", "name", "updated_at"])
+    stopped = jobs.cancel_all(trip)
+    jobs.forget(trip)
+    keys = cleanup.files_of(trip.pk)
     cleanup.purge_rows_of(trip.pk)
     transaction.on_commit(
         lambda: cleanup.take_down(LocalStorage(settings.MEDIA_ROOT_PRIVATE), trip.pk, keys)
@@ -897,15 +898,16 @@ def delete_trip(user, trip_id, *, idempotency_key) -> Answer:
     """Delete the caller's trip (spec/02: ``DELETE /trips/{id}`` — tombstone,
     cancel, cleanup).
 
-    Its jobs that have not ended are stopped first: a queued one never runs,
-    a paused one stays stopped, a running one is fenced — its worker's
-    checkpoints and its finish are refused from the moment of the deletion,
-    and its result, if any comes, is not kept. Every job of the trip is then
-    blanked of what it held, the checkpoint of a paid call included: the rows
-    stay as the tombstone's history and hold nothing of the story. The
-    answers of the trip's requests and its photo rows are taken away, and the
-    trip is tombstoned without its name: out of every answer from that
-    moment, for its owner as well. The specification asks for nothing of what
+    The deletion is the contract's, in its order: the trip is tombstoned
+    first — out of every answer from that moment, for its owner as well, and
+    without its name — then its jobs that have not ended are stopped (a
+    queued one never runs, a paused one stays stopped, a running one is
+    fenced — its worker's checkpoints and its finish are refused from the
+    moment of the deletion, and its result, if any comes, is not kept), and
+    every job of the trip is blanked of what it held, the checkpoint of a
+    paid call included: the rows stay as the tombstone's history and hold
+    nothing of the story. The answers of the trip's requests and its photo
+    rows are taken away with it. The specification asks for nothing of what
     a deletion removes (spec/06); what the rows of the modules of PR-09 to
     PR-29 still hold is part two of this work, taken away module by module.
     The files the rows and every registered collector of another module
