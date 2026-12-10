@@ -497,6 +497,28 @@ def test_polls_that_never_connect_end_in_the_last_category(live_settings):
     assert ended.value.category == "timeout"
 
 
+def test_the_poll_asks_with_the_time_it_has_left(live_settings):
+    """L1: one bound. A poll takes at most what is left of the deadline --
+    not its own timeout -- so an attempt runs no longer than the submit and
+    the deadline the limiter and the recovery count."""
+    http = FakeHttp(ok(acknowledged()), ok({"data": [answer_of("hhhh", FLUX_TASK)]}))
+    made_ = made(http, poll_timeout=100.0, poll_deadline=5.0, poll_interval=0.01)
+    made_.infer_image(flux_request())
+    _submit, poll = http.calls
+    assert 0 < poll["timeout"] <= 5.0
+
+
+def test_the_poll_makes_no_call_past_its_deadline(live_settings):
+    """L1: the deadline is checked before any wait and before any request --
+    a poll past it is never built."""
+    http = FakeHttp(ok(acknowledged()))
+    made_ = made(http, poll_deadline=0.0, poll_interval=0.01)
+    with pytest.raises(TransportError) as ended:
+        made_.infer_image(flux_request())
+    assert ended.value.category == "timeout"
+    assert len(http.calls) == 1  # the submit alone; no poll past the deadline
+
+
 def test_the_deadline_ends_the_polling_even_when_the_polls_keep_failing(live_settings):
     """L4: the failures of the polls do not outlive the deadline of the
     attempt. The waits of this test pass in no time, so the deadline given

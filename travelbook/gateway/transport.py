@@ -1136,16 +1136,30 @@ class RunwareTransport:
         delay = self.poll_interval
         failures = 0
         while True:
+            # (L1) The one bound: every wait and every request takes at most
+            # what is left of the deadline, so the polling never runs past
+            # it -- the time the limiter and the recovery count is the time
+            # the attempt takes.
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                # The deadline has passed with the task unfinished: the fate
+                # of the generation is left unknown, never resubmitted.
+                raise TransportError(TIMEOUT) from None
             # The jitter of a wait comes from the runner's source, so that
             # two workers do not poll in one rhythm.
-            time.sleep(clock.uniform(delay * 2 / 3, delay * 4 / 3))
+            time.sleep(min(clock.uniform(delay * 2 / 3, delay * 4 / 3), remaining))
             delay = min(delay * 2, IMAGE_POLL_INTERVAL_MAX_SECONDS)
             body = json.dumps([{"taskType": "getResponse", "taskUUID": task_uuid}]).encode("utf-8")
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TransportError(TIMEOUT) from None
             try:
                 # Only a poll that fails as a request is retried; an answer
                 # of the body -- a task that failed, a form not documented --
                 # is what the task said, and is never retried.
-                status, payload = _post(self._http, url, headers, body, self.poll_timeout)
+                status, payload = _post(
+                    self._http, url, headers, body, min(self.poll_timeout, left)
+                )
                 document = _document(status, payload)
             except TransportError:
                 failures += 1
@@ -1160,12 +1174,9 @@ class RunwareTransport:
             entry, _what = _entry_of(document, task_uuid)
             if entry is not None:
                 return entry
-            if time.monotonic() >= deadline:
-                # The deadline has passed with the task unfinished: the fate
-                # of the generation is left unknown, never resubmitted.
-                raise TransportError(TIMEOUT)
             # Nothing about this task yet, or the conflict of a submit that
-            # was answered: both are answered by the next poll.
+            # was answered: both are answered by the next poll, bounded by
+            # what is left of the deadline.
 
     def poll_image(self, task_uuid: UUID | str) -> Response:
         """The answer of a task that was submitted already, polled under the
