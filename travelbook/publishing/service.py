@@ -50,11 +50,12 @@ from travelbook.catalog import refs as catalog_refs
 from travelbook.catalog import services as catalog
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import Ref
-from travelbook.editorial import manuscript, services as editorial
+from travelbook.editorial import manuscript
+from travelbook.editorial import services as editorial
 from travelbook.jobs.interface import Job
-from travelbook.trips import services as trips
 from travelbook.publishing import matcher, planner
 from travelbook.publishing.models import BookPlan
+from travelbook.trips import services as trips
 
 OPERATION = "prepare_layout"
 
@@ -161,9 +162,7 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
                     kind=unit.kind,
                     script=script,
                     must_use=must_use,
-                    preference=_REPRESENTATION_TEMPLATES.get(
-                        unit.representation_preference, ()
-                    ),
+                    preference=_REPRESENTATION_TEMPLATES.get(unit.representation_preference, ()),
                 ),
                 candidates=tuple(candidates),
                 exact=frozenset(must_use),

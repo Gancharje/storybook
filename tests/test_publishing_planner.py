@@ -199,7 +199,9 @@ def test_input_hash_covers_the_profile_and_every_parameter():
     base = planner.plan_book(units, cap=80, profile=PROFILE)
     assert base.input_hash
     assert planner.plan_book(units, cap=79, profile=PROFILE).input_hash != base.input_hash
-    assert planner.plan_book(units, cap=80, profile=Profile(("text",))).input_hash != base.input_hash
+    assert (
+        planner.plan_book(units, cap=80, profile=Profile(("text",))).input_hash != base.input_hash
+    )
     assert (
         planner.plan_book(units, cap=80, profile=PROFILE, even_pages=False).input_hash
         != base.input_hash
@@ -269,9 +271,7 @@ def test_the_manifest_repeats_in_other_processes():
     in any process -- the planner, run in two processes whose hash seeds
     differ, prints the one literal manifest hash."""
     code = textwrap.dedent(_DETERMINISM_CODE)
-    first = last_line(
-        run_process("travelbook.settings.test", {"PYTHONHASHSEED": "0"}, "-c", code)
-    )
+    first = last_line(run_process("travelbook.settings.test", {"PYTHONHASHSEED": "0"}, "-c", code))
     second = last_line(
         run_process("travelbook.settings.test", {"PYTHONHASHSEED": "314159"}, "-c", code)
     )

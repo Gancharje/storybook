@@ -610,7 +610,7 @@ def test_the_profile_of_the_layout_is_not_the_segmentation_cache(written_book, m
 
     asks = []
     monkeypatch.setattr(segmentation, "available", lambda: asks.append(1) or True)
-    row = service.prepare_layout(written_book.trip)
+    service.prepare_layout(written_book.trip)
     assert asks == [], "the layout's profile must not read the machine's cache"
 
 
