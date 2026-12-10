@@ -460,3 +460,43 @@ def test_the_requests_of_the_units_are_read_from_the_catalog(world, trip):
     candidate = pool[f"request:{request.id}"]
     assert (candidate.type, candidate.role) == ("V01", "hero")
     assert candidate.ready is False  # nothing produced it yet
+
+
+def test_an_excluded_request_and_a_switched_off_component_are_neither_pooled_nor_ready(
+    world, trip, layout_book
+):
+    """Only the requests in force are pooled, and only a component in force
+    makes a candidate ready: the request the person excluded is no candidate
+    of its unit at all, and the candidate whose component was switched off
+    plans as producible, never as ready."""
+    import hashlib
+
+    from travelbook.catalog import lifecycle
+    from travelbook.catalog.models import Component, ComponentRequest, Origin
+
+    world.add("asset", "p01", trip, width=3000, height=2000)
+    hero = ComponentRequest.objects.get(trip=trip, type="V01")
+    header = ComponentRequest.objects.get(trip=trip, type="V06")
+    lifecycle.exclude(trip, header)
+    # The hero is made ready, and its component is switched off after: what
+    # the review refused is not what the book shows.
+    lifecycle.approve(trip, hero)
+    component = Component.objects.create(
+        request=hero,
+        type="V01",
+        role="hero",
+        subject_ref=hero.subject_ref,
+        origin=Origin.PHOTO_CROP,
+        file_key=f"art/{hero.id}.png",
+        content_hash=hashlib.sha256(b"the picture the request stands for").hexdigest(),
+        geometry={"width": 3000, "height": 2000},
+        provenance={},
+        review_status="pending",
+    )
+    ComponentRequest.objects.filter(pk=hero.pk).update(status="ready")
+    Component.objects.filter(pk=component.pk).update(active=False)
+    units = {u.unit.id: u for u in service.planned_units(editorial.current_plan(trip))}
+    topic = next(unit for ident, unit in units.items() if unit.unit.kind == "topic")
+    assert f"request:{header.id}" not in {c.id for c in topic.candidates}
+    hero_candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
+    assert hero_candidate.ready is False

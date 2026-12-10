@@ -44,6 +44,8 @@ from django.conf import settings
 from django.db import transaction
 
 from travelbook.artwork import capabilities
+from travelbook.catalog import lifecycle
+from travelbook.catalog import refs as catalog_refs
 from travelbook.catalog import services as catalog
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError, conflict
@@ -75,13 +77,13 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
     candidate carries is the caller's block (``_unmet_protection``).
     """
     ordered = editorial.ordered_units(plan)
-    requests = {
-        str(row.id): row for row in catalog.requests_of_revision(plan.trip_id, plan.revision_id)
-    }
-    components = {
-        row.request_id: row
-        for row in catalog.components_of_revision(plan.trip_id, plan.revision_id)
-    }
+    # Only the requests in force are pooled: a request the person excluded
+    # is no candidate of any unit (the catalog's own answer, ``catalog.refs``).
+    requests = {}
+    for row in catalog.requests_of_revision(plan.trip_id, plan.revision_id):
+        target = catalog_refs.request(plan.trip_id, str(row.pk))
+        if target is not None and target.active:
+            requests[str(row.id)] = row
     written = editorial.written_blocks(plan)
     planned: list[planner.PlannedUnit] = []
     for unit in ordered:
@@ -91,8 +93,10 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
             row = requests.get(_ident_of(ref_text))
             if row is None:
                 continue
-            component = components.get(row.id)
-            ready = component is not None
+            # A candidate is ready only when a component in force stands
+            # behind its request: not switched off, not refused by the
+            # review, its request not excluded (``catalog.lifecycle``).
+            ready = lifecycle.component_in_force(row)
             width = height = None
             if ready and _is_raster(row.type):
                 width, height = _pixel_size(row)
@@ -100,7 +104,6 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
                     # A raster whose source size nothing can say is planned
                     # as producible, never as ready with a guessed size.
                     ready = False
-                    component = None
             candidates.append(
                 matcher.Candidate(
                     id=ref_text,
