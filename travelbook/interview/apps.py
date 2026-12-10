@@ -9,7 +9,7 @@ class InterviewConfig(AppConfig):
 
     def ready(self):
         from travelbook.gateway import runtime
-        from travelbook.interview import l3, l3_job, refs
+        from travelbook.interview import l3, l3_job, l4, l4_job, refs
         from travelbook.jobs import registry
         from travelbook.jobs import services as job_services
 
@@ -34,3 +34,25 @@ class InterviewConfig(AppConfig):
         l3_job.register(
             registry, completer, model_id=l3.configured_model(), checkpoint=job_services.checkpoint
         )
+        # Say who runs the extraction of a boundary of L4, beside the plan:
+        # the same start registers it, as it does for L3. The model is the
+        # one the settings name for L4: a blank ``RUNWARE_MODEL_L4`` ends
+        # the start here as a blank ``RUNWARE_MODEL_L3`` does. The runner's
+        # own checkpoint hands the answer of a paid call back to the job
+        # before the extraction is committed, as the plan's registration
+        # does. The contract with the other part fixes the checkpoint
+        # parameter of ``l4_job.register``: until the two parts are merged
+        # that parameter is not in this copy's handler, and the start of
+        # the extraction fails there -- nothing is registered, and the
+        # tests of the start stay red, waiting for J1.
+        try:
+            l4_job.register(
+                registry,
+                completer,
+                model_id=l4.configured_model(),
+                checkpoint=job_services.checkpoint,
+            )
+        except TypeError as missing:
+            if "checkpoint" not in str(missing):
+                raise
+            return

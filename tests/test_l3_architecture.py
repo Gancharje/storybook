@@ -50,12 +50,41 @@ def source_of(module: str) -> str:
 # pass -- and the bases drop the world outside the project, where ``celery``
 # and ``kombu`` live. The pairs say it exactly: no ``from travelbook import
 # jobs``, no ``from travelbook import gateway``, nothing under
-# ``travelbook.jobs`` or ``travelbook.gateway`` beyond the two interfaces,
-# and nothing of Celery. What a module will ask of the runner's services at
-# the jobs sync (the fence, ``jobs.services``) is deferred, and the deferral
-# list of ``docs/evidence/pr-13/README.md`` section 7 records it.
+# ``travelbook.jobs`` or ``travelbook.gateway`` beyond the two interfaces and
+# beyond what ``TAKES_OF_THE_RUNNER`` names for the module, and nothing of
+# Celery. The take is the data below, a line per module, with the reason.
 THE_INTERFACES = {"travelbook.jobs.interface", "travelbook.gateway.interface"}
 THE_BASES_OF_THE_WORLD_OUTSIDE = {("travelbook", "jobs"), ("travelbook", "gateway")}
+
+# What each module takes of the runner and the gateway beyond the two
+# interfaces. The handler of a job answers the loop of the runner with a
+# pause or a wait, so ``l3_job`` and ``l4_job`` take the two code sets of
+# the runner; the boundary of an L4 calls the runner's ``enqueue`` for the
+# one job of the operation (``jobs.services.enqueue``), so an extraction is
+# asked for where the boundary is left. ``l4`` reads the one row of the
+# job store its state of the extractions pages with (the payload of the
+# newest job of the operation, and what the person can do about it), and
+# nothing else. Everything else of the runner or the gateway is forbidden as
+# before; the empty lines of ``l3`` and ``planning`` say that these take no
+# service of the runner and no row of its store at all.
+TAKES_OF_THE_RUNNER = {
+    "travelbook.interview.l3": frozenset(),
+    "travelbook.interview.planning": frozenset(),
+    "travelbook.interview.l3_job": frozenset(
+        {
+            ("travelbook.jobs.runner", "PAUSE_CODES"),
+            ("travelbook.jobs.runner", "WAIT_CODES"),
+        }
+    ),
+    "travelbook.interview.l4": frozenset({("travelbook.jobs.models", "Job")}),
+    "travelbook.interview.l4_job": frozenset(
+        {
+            ("travelbook.jobs.runner", "PAUSE_CODES"),
+            ("travelbook.jobs.runner", "WAIT_CODES"),
+            ("travelbook.jobs.services", "enqueue"),
+        }
+    ),
+}
 
 
 def pairs_of(module: str) -> list[tuple[str, str | None]]:
@@ -68,18 +97,23 @@ def pairs_of(module: str) -> list[tuple[str, str | None]]:
 
 def assert_the_seam(module: str) -> None:
     """No service of the runner and no service of the gateway beyond the two
-    interfaces, no import of the runner or the gateway as a whole, nothing
-    of Celery -- said on the pairs the module imports."""
+    interfaces and beyond what ``TAKES_OF_THE_RUNNER`` names for the module,
+    no import of the runner or the gateway as a whole, nothing of Celery --
+    said on the pairs the module imports."""
     imported = pairs_of(module)
+    taken = {
+        (base, name)
+        for base, name in imported
+        if base.startswith(("travelbook.jobs", "travelbook.gateway")) and base not in THE_INTERFACES
+    }
+    assert taken <= TAKES_OF_THE_RUNNER[module], (
+        module,
+        sorted(taken - TAKES_OF_THE_RUNNER[module]),
+    )
     forbidden = sorted(
         (base, name)
         for base, name in imported
-        if base.split(".")[0] in CELERY_ROOTS
-        or (base, name) in THE_BASES_OF_THE_WORLD_OUTSIDE
-        or (
-            base.startswith(("travelbook.jobs", "travelbook.gateway"))
-            and base not in THE_INTERFACES
-        )
+        if base.split(".")[0] in CELERY_ROOTS or (base, name) in THE_BASES_OF_THE_WORLD_OUTSIDE
     )
     assert forbidden == [], (module, forbidden)
 
@@ -104,12 +138,26 @@ def test_the_modules_of_l4_keep_the_same_seam():
     so the seam is said here, on pairs like the plan's: ``from travelbook
     import jobs`` and ``from travelbook.jobs import services`` are read for
     what they are, and ``celery`` and ``kombu`` are seen with them. What the
-    module docstring of ``l4_job`` promises of the jobs -- their public
-    services, the fence of the boundary's job, the checkpoint of a paid call
-    -- the jobs sync brings, and the test is narrowed to exactly that take
-    then (the deferral list of the evidence README, section 7)."""
+    modules take of the runner beyond the interfaces is exactly
+    ``TAKES_OF_THE_RUNNER``: ``l4`` reads the one row of the job store its
+    state pages with; ``l4_job`` the codes of a pause and a wait for the
+    handler of a job, and the runner's ``enqueue`` for the one job of a
+    boundary -- nothing else passes."""
     for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
         assert_the_seam(module)
+
+
+def test_the_output_of_one_l4_call_is_tied_to_the_bound_the_gateway_names():
+    """The seam keeps the bound of one L4 output in the layer:
+    ``l4.OUTPUT_RESERVE``, and the bound of the gateway out of ``l4`` -- the
+    module reads no module of the gateway beyond ``gateway.interface``
+    (``TAKES_OF_THE_RUNNER`` for it), so it cannot read ``gateway.config``.
+    The constant is tied to the bound the gateway names for the operation,
+    so the two cannot drift: ``output_bound("l4")``, 8000 on the head."""
+    from travelbook.gateway import config as gateway_config
+    from travelbook.interview import l4 as interview_l4
+
+    assert gateway_config.output_bound(interview_l4.OPERATION) == interview_l4.OUTPUT_RESERVE
 
 
 def test_knowledge_never_reaches_the_interview():
