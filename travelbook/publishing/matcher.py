@@ -48,9 +48,10 @@ the ruling R1 of PR-25). A ready callout (I05) carries its text -- a
 * obligations -- every slot of the chosen variant is filled (a variant is a
   whole layout; there is no blank region), a slot that carries the template's
   own words (a ``label``) takes no component, and every ``must_use`` id of the
-  unit is placed: the protected hero is used for its slot and nothing else
-  takes it -- a protected candidate is tried first everywhere it fits. A
-  template that declares unit kinds takes no unit of another kind (P01
+  unit is placed: a must-use leads the candidates of any slot it may fill,
+  and the protected hero is used for its slot and nothing else takes it --
+  after the must-uses, a protected candidate is tried first. A template
+  that declares unit kinds takes no unit of another kind (P01
   ``opening``, P02 ``closing``, one unit of each, by kind; P03 and P04
   declare none), and on a spread no slot of the choice may reach into the
   14 mm of paper the binding eats on either side of the fold -- the zone is
@@ -432,11 +433,12 @@ def text_fits(slot: library.Slot, token: str, text: str) -> tuple[bool, str | No
 # of what the box holds, and the matcher takes it whole -- no second copy
 # of the renderer's numbers stands here (the ruling of PR-21's review v2,
 # item 2). It is consulted before a ready callout is scheduled, with the
-# renderer's own word rule beside it: a word longer than a line stands alone
-# on its line and is refused there (``does_not_fit`` -- the final renderer
-# checks its box; the K7 6 finding is superseded by PR-25's catch-up), so a
-# text the matcher accepts is a text the renderer lays. The matcher's tests
-# pin the taken numbers against the renderer's drawing itself.
+# renderer's own word rule beside it: a word longer than a line stands
+# alone on its line and is refused there (``does_not_fit`` -- the final
+# renderer checks its box; the K7 6 finding is superseded by PR-25's
+# catch-up). The matcher counts characters against the renderer's prose
+# unit; the renderer measures real widths at the drawing, so the tests
+# pin the taken numbers against the drawing itself.
 
 
 def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
