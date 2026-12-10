@@ -179,8 +179,10 @@ class Block:
     ``no_fit`` (the search found no layout), ``search_limit`` (the node cap
     stopped it, named apart from no fit), ``book_refused`` (layouts existed,
     the book's own rules refused each), ``book_cap``, ``opening_missing``,
-    ``closing_missing``, ``produce_refused`` (the layout's caller recorded a
-    production the artwork's door would not take)."""
+    ``closing_missing``, ``protected_missing`` (the layout's caller recorded
+    a protected reference no candidate carries), ``produce_refused`` (the
+    layout's caller recorded a production the artwork's door would not
+    take)."""
 
     unit_id: str | None
     reason: str

@@ -67,7 +67,12 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
     simply no candidate -- its absence is a fact of the records, and the
     unit plans from what exists) and the written texts of the manuscript
     (ready components). A candidate the plan protects is marked protected:
-    tried first everywhere it fits, exact across the book.
+    tried first everywhere it fits, exact across the book. The plan's
+    protected references name records (``asset:``, ``memory:``, ``claim:``,
+    ``request:``, ``component:``), not candidate ids: a candidate carries a
+    protected reference when the record it is about is the one the plan
+    protects, or when its own reference is named. A protected reference no
+    candidate carries is the caller's block (``_unmet_protection``).
     """
     ordered = editorial.ordered_units(plan)
     requests = {
@@ -106,7 +111,7 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
                     story=story,
                     ready=ready,
                     priority=_PRIORITY.get(row.priority, 1),
-                    protected=ref_text in unit.protected_refs,
+                    protected=_carries_protection(unit, ref_text, row.subject_ref),
                     width_px=width,
                     height_px=height,
                 )
@@ -122,7 +127,9 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
                     story=story,
                     ready=True,
                     text=component.text,
-                    protected=f"component:{component.id}" in unit.protected_refs,
+                    protected=_carries_protection(
+                        unit, f"component:{component.id}", request.subject_ref
+                    ),
                 )
             )
         must_use = tuple(candidate.id for candidate in candidates if candidate.protected)
@@ -139,6 +146,36 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
             )
         )
     return tuple(planned)
+
+
+def _carries_protection(unit, *refs: str | None) -> bool:
+    """Whether the plan protects what this candidate is: its own reference
+    (a protected request or component), or the record it is about -- the
+    subject the plan's protected references name."""
+    return any(ref is not None and ref in unit.protected_refs for ref in refs)
+
+
+def _unmet_protection(plan, units: tuple[planner.PlannedUnit, ...]) -> tuple[planner.Block, ...]:
+    """The plan's protected references that no candidate of their unit
+    carries: the plan protects a record the layout has no candidate for --
+    a request the catalog does not hold, a record nothing written or asked
+    for is about. The book cannot be built past a protection unmet, and the
+    block names the reference the replan has to answer for."""
+    blocks: list[planner.Block] = []
+    for unit, planned in zip(editorial.ordered_units(plan), units):
+        carried = {candidate.id for candidate in planned.candidates} | {
+            candidate.subject for candidate in planned.candidates if candidate.subject
+        }
+        for ref in unit.protected_refs:
+            if ref not in carried:
+                blocks.append(
+                    planner.Block(
+                        f"unit:{unit.id}",
+                        "protected_missing",
+                        f"{ref} is protected, and no candidate of the unit carries it",
+                    )
+                )
+    return tuple(blocks)
 
 
 def _ident_of(ref_text: str) -> str:
@@ -226,6 +263,9 @@ def prepare_layout(
         profile=capabilities.current(),
         even_pages=even_pages,
     )
+    missing = _unmet_protection(plan, units)
+    if missing:
+        book = replace(book, blocks=(*book.blocks, *missing))
     if not book.blocked:
         refusals = _schedule_produce(trip, plan, book)
         if refusals:

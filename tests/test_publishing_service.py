@@ -347,6 +347,57 @@ def test_a_ready_raster_request_plans_with_the_pixels_of_its_asset(world, trip, 
     assert (candidate.width_px, candidate.height_px) == (3000, 2000)
 
 
+def test_the_plan_protects_the_subject_its_requests_are_about(layout_book):
+    """The plan's protected references name records (``asset:``, ``memory:``),
+    not candidate ids: the layout maps each protected ref onto the candidates
+    that carry it -- the ones whose subject it is, or whose own reference is
+    named. The topic protects the hero photo, and the hero request is of
+    that subject: it is the unit's must-use, exact across the book."""
+    from travelbook.catalog.models import ComponentRequest
+
+    trip = layout_book.trip
+    plan = editorial.current_plan(trip)
+    units = {u.unit.id: u for u in service.planned_units(plan)}
+    topic = next(unit for ident, unit in units.items() if unit.unit.kind == "topic")
+    hero = ComponentRequest.objects.get(trip=trip, type="V01")
+    candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
+    assert candidate.protected is True
+    assert topic.unit.must_use == (f"request:{hero.id}",)
+    assert "asset:p01" in topic.exact_keys
+
+
+def test_a_protected_ref_no_candidate_carries_blocks_the_plan(world, trip):
+    """A plan that protects a record none of the unit's candidates carries
+    cannot be built past it: the plan is blocked, the block names the
+    reference, and nothing is scheduled for it. The topic protects its
+    header request, and the catalog holds no row for it -- the request the
+    plan names is dropped from the unit's pool, and the protection stands
+    unmet."""
+    from travelbook.jobs.models import Job
+
+    from travelbook.catalog import services as catalog_services
+
+    handoff.context(world, trip)
+    hero = catalog_services.create_request(trip, a_hero_request(), producer="L3")
+    plan = copy.deepcopy(written.sparse_plan())
+    plan["units"][0]["visual_request_refs"] = [f"request:{hero.id}", "request:header"]
+    plan["units"][0]["protected_refs"] = ["asset:p01", "request:header"]
+    snapshot = written.a_sparse_snapshot()
+    for entry in snapshot["available_component_requests"]:
+        if entry["request_ref"] == "request:hero":
+            entry["request_ref"] = f"request:{hero.id}"
+    # The user protected the header request too: the plan may name it
+    # must-use (the plan contract checks the protections of the snapshot).
+    snapshot["protected_refs"] = [*snapshot["protected_refs"], "request:header"]
+    book = written.Book(world, trip, plan, snapshot)
+    write_the(book)
+    row = service.prepare_layout(trip)
+    assert row.blocked is True
+    blocks = [block for block in row.manifest["blocks"] if block["reason"] == "protected_missing"]
+    assert blocks and "request:header" in blocks[0]["detail"]
+    assert not Job.objects.filter(trip_id=trip.pk, operation="produce_component").exists()
+
+
 def test_the_requests_of_the_units_are_read_from_the_catalog(world, trip):
     """The candidates of a unit come from the catalog's rows: a request the
     plan names, present in the catalog, lands in its unit's pool with the
