@@ -92,7 +92,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
@@ -193,7 +193,9 @@ class Candidate:
     protected: bool = False
     width_px: int | None = None
     height_px: int | None = None
-    text: str | None = None
+    # The text stays out of the repr: a person's words must not reach a log
+    # by accident.
+    text: str | None = field(default=None, repr=False)
     subject_boxes: tuple[Box, ...] = ()
 
     def __post_init__(self) -> None:

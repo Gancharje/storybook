@@ -202,6 +202,17 @@ def test_a_missing_font_is_the_named_refusal_never_a_fallback(tmp_path, monkeypa
         matcher.text_fits(slot, "title", "Зима")
 
 
+def test_a_candidate_repr_carries_no_text():
+    """The candidate's ``repr`` names the id, the type and the role -- never
+    the text: a person's words must not reach a log by accident. The field
+    itself keeps its value."""
+    candidate = matcher.Candidate(
+        id="cap", type="T03", role="caption", ready=True, text="Личная заметка путешественника"
+    )
+    assert "Личная заметка путешественника" not in repr(candidate)
+    assert candidate.text == "Личная заметка путешественника"
+
+
 def test_the_pinned_face_is_measured_without_the_name_registry(monkeypatch):
     """The metrics go through ReportLab's own ``TTFont`` objects of the
     pinned files: the name registry of ReportLab is never touched."""
