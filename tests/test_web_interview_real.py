@@ -35,6 +35,9 @@ from tests.test_web_interview import (
     screen,
     send,
 )
+from travelbook.core.errors import ApiError
+from travelbook.interview import services
+from travelbook.interview.models import Answer, Session
 from travelbook.trips import services as trips
 
 PHRASE = "a passphrase chosen for a test account"
@@ -147,6 +150,7 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
     screen is the complete one, with what was answered counted."""
     client = page_client(spicy.trip.owner)
     asked = []
+    hero = ""
     while True:
         page = screen(spicy.trip, client)
         if not page.asking():
@@ -160,8 +164,12 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
             assert [radio["value"] for radio in photos] == [
                 photo["ref"] for photo in shown["photos"]
             ]
+            # The hero is answered with the second radio the stage shows.
+            hero = photos[1]["value"]
         asked.append(fields)
-        response = send(client, spicy.trip, "answer", **first_choice(page))
+        response = send(
+            client, spicy.trip, "answer", **({"asset": hero} if photos else first_choice(page))
+        )
         assert response.status_code == 302
         client.get(response.url)
     assert len(asked) == 4
@@ -171,6 +179,12 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
     assert final.said("Отвечено 4 · Осталось 0", "p", **{"class": "iv-progress"})
     assert not final.has("stop") and not final.has("resume")
     assert final.story() == "open"
+    # The hero the walk chose is read back: the reference of the second
+    # radio of the leading-photo stage is the one hero stored, and an answer
+    # to a stage that asked no photo carries none.
+    assert hero and [
+        row.hero_ref for row in Answer.objects.filter(trip=spicy.trip).order_by("created_at")
+    ] == ["", "", hero, ""]
 
 
 def test_a_trip_that_changed_is_the_waiting_screen_and_a_new_plan_takes_its_place(spicy):
