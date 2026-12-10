@@ -221,9 +221,11 @@ class Versions:
 
 # The output of one call of L4 and of its one repair, in estimated tokens:
 # the bound the gateway configures for the operation (``gateway.config``,
-# PR-06: 8000 for ``l4``). Until the gateway is in this base the bound stands
-# here as a constant, and the setting is re-tuned at the gateway's
-# integration. The provider reads input and output out of one context window.
+# PR-06: 8000 for ``l4``). The layer reads no module of the gateway beyond
+# ``gateway.interface``, so the bound of a call stands here, in the layer,
+# and a test ties it to the bound the gateway names for ``l4``
+# (``tests/test_l3_architecture.py``), so the two cannot drift. The
+# provider reads input and output out of one context window.
 OUTPUT_RESERVE = 8000
 
 

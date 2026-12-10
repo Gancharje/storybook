@@ -146,6 +146,19 @@ def test_the_modules_of_l4_keep_the_same_seam():
         assert_the_seam(module)
 
 
+def test_the_output_of_one_l4_call_is_tied_to_the_bound_the_gateway_names():
+    """The seam keeps the bound of one L4 output in the layer:
+    ``l4.OUTPUT_RESERVE``, and the bound of the gateway out of ``l4`` -- the
+    module reads no module of the gateway beyond ``gateway.interface``
+    (``TAKES_OF_THE_RUNNER`` for it), so it cannot read ``gateway.config``.
+    The constant is tied to the bound the gateway names for the operation,
+    so the two cannot drift: ``output_bound("l4")``, 8000 on the head."""
+    from travelbook.gateway import config as gateway_config
+    from travelbook.interview import l4 as interview_l4
+
+    assert interview_l4.OUTPUT_RESERVE == gateway_config.output_bound(interview_l4.OPERATION)
+
+
 def test_knowledge_never_reaches_the_interview():
     """The plan moved into the interview (the agreed layout): no module of
     ``knowledge`` imports it. What the plan is given of the claims, the
