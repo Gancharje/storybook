@@ -15,7 +15,7 @@ how, is the contract's list:
   ``interaction`` alone, never from ``state``: of the mode
   (``Session(barrier=...)``), or because the interview never began (an empty
   plan). ``answer`` raises the barrier too, after the stopped one and
-  before the stale one, as the real session does;
+  after the stale one, as the real session does;
 * 400 ``invalid`` — a member of the wrong type, or no usable idempotency
   key (the member is named; the key names ``Idempotency-Key``);
 * 422 ``invalid_input`` — a choice the interaction does not offer, text
@@ -50,7 +50,7 @@ import copy
 import uuid
 
 from travelbook.core.errors import ApiError, conflict, invalid, unprocessable
-from travelbook.interview import services
+from travelbook.interview import rules, services
 from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
 SKIPS = ("skip", "unknown", "declined", "not_tried", "not_applicable")
@@ -95,6 +95,14 @@ def _integer(value, name):
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise invalid(MALFORMED, {name: [NOT_AN_INTEGER]})
     return value
+
+
+def _revision(value):
+    """The revision the caller saw, as a number; None when the caller names
+    none -- an empty text names none, as the real session reads it too."""
+    if value is None or value == "":
+        return None
+    return _integer(value, "expected_revision")
 
 
 def _ids(value, name):
@@ -190,7 +198,6 @@ PLAN = (
         "version": 1,
         "stage": 3,
         "kind": "hero",
-        "context_only": True,
         "label": _en_ru(en="A photo in its context", ru="Фотография в контексте"),
         "progress": _en_ru(en="Theme 1 of 1 · stage 3 of 4", ru="Тема 1 из 1 · этап 3 из 4"),
         "question": _en_ru(
@@ -358,7 +365,7 @@ class Session:
             "asset_id": _string(asset_id, "asset_id"),
             "text": _string(text, "text"),
             "status": _string(status, "status"),
-            "expected_revision": _integer(expected_revision, "expected_revision"),
+            "expected_revision": _revision(expected_revision),
         }
         if command["interaction_id"] is None:
             raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
@@ -374,12 +381,11 @@ class Session:
         repeated = self._repeated(trip, "answer", command, key)
         if repeated is not None:
             return repeated
-        # The barrier of a plan that is not in force: of the mode, or of an
-        # interview that never began — before the stale one, as the real
-        # session raises it.
+        # The stale revision is refused before the barrier of a plan that is
+        # not in force, as the real session answers it.
+        self._in_revision(trip, command["expected_revision"])
         if self.barrier or not self.steps:
             raise ApiError(self.barrier or "analysis_incomplete", NOT_READY, 409)
-        self._in_revision(trip, command["expected_revision"])
         if self.finished:
             # No interaction is current — the interview is finished — so the
             # one sent is not the current one.
@@ -408,10 +414,17 @@ class Session:
             "function": "answer",
             "answer_id": result["answer_id"],
             "idempotency_key": key,
-            # A photo chosen on a context-only stage is a context choice.
+            **command,
+            # A photo chosen on a context-only stage is a context choice,
+            # and a skip is stored as the session stores it
+            # (``interview.rules.STATUS_OF_SKIP``): ``skipped`` is the word
+            # of spec/02 for a stage that was passed over.
             "context_only": bool(step.get("context_only")),
+            "status": (
+                rules.STATUS_OF_SKIP[command["status"]] if command["status"] is not None else None
+            ),
         }
-        self.stored.append({**stored, **command})
+        self.stored.append(stored)
         self._keep(trip, "answer", command, key, result)
         return result
 
@@ -429,7 +442,7 @@ class Session:
             "text": _string(text, "text"),
             "topic_ref": _string(topic_ref, "topic_ref"),
             "memory_ref": _string(memory_ref, "memory_ref"),
-            "expected_revision": _integer(expected_revision, "expected_revision"),
+            "expected_revision": _revision(expected_revision),
         }
         if command["text"] is None:
             raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
@@ -454,7 +467,7 @@ class Session:
         """The contract gives ``stop`` no idempotency key: a stop that comes
         again finds the interview stopped and changes nothing, and a finished
         interview is not stopped at all."""
-        command = {"expected_revision": _integer(expected_revision, "expected_revision")}
+        command = {"expected_revision": _revision(expected_revision)}
         self.calls.append(("stop", {"trip": trip.pk, **command}))
 
         self._in_revision(trip, command["expected_revision"])
@@ -466,7 +479,7 @@ class Session:
         """No idempotency key here either: a resume that comes again finds the
         interview running and is refused, changing nothing. A finished
         interview is not stopped, so it is refused as not stopped."""
-        command = {"expected_revision": _integer(expected_revision, "expected_revision")}
+        command = {"expected_revision": _revision(expected_revision)}
         self.calls.append(("resume", {"trip": trip.pk, **command}))
 
         self._in_revision(trip, command["expected_revision"])
@@ -508,7 +521,7 @@ class Session:
                 for photo in step["photos"]
             ],
             "multiple": bool(step.get("multiple")),
-            "skip": step.get("skip"),
+            "skip": "skip",
             "free_text": bool(step.get("free_text")),
             "context_only": bool(step.get("context_only")),
             "progress": {
