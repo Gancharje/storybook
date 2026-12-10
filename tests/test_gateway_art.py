@@ -1365,9 +1365,7 @@ def test_a_delivery_of_a_job_whose_revision_moved_pays_nothing(settings, tmp_pat
     assert budget.unended() == []
 
 
-def test_still_held_runs_without_a_job_and_a_refusal_pays_nothing(
-    settings, tmp_path, trip, guard
-):
+def test_still_held_runs_without_a_job_and_a_refusal_pays_nothing(settings, tmp_path, trip, guard):
     """L3: the caller's ``still_held`` check runs whenever one is given,
     with a job or without one, as the completer's does -- a refusal of it
     with ``job=None`` makes no request and writes no row and holds

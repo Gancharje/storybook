@@ -856,9 +856,7 @@ def test_the_fence_fails_closed_when_the_snapshot_names_no_api_base(
         transport._urllib_post(settings.RUNWARE_BASE_URL, {}, b"{}", 1.0)
 
 
-def test_a_forbidden_snapshot_base_is_still_refused_by_the_address_fence(
-    settings, monkeypatch
-):
+def test_a_forbidden_snapshot_base_is_still_refused_by_the_address_fence(settings, monkeypatch):
     """M1 (c): the host fence agrees when the snapshot's own ``api_base``
     names the forbidden address itself -- and the address fence refuses it
     behind it: the one host the snapshot names is still asked the rule the
