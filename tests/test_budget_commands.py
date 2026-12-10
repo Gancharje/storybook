@@ -1913,6 +1913,61 @@ def test_an_older_grouping_is_not_this_runs_proof(caps, world, trip, private_med
 
 
 @pytest.mark.django_db(transaction=True)
+def test_an_older_failed_grouping_is_not_this_runs_proof(
+    caps, world, trip, private_media, monkeypatch
+):
+    """(N1 of the gate round) A trip that already holds an OLDER FAILED
+    grouping -- the row a failure leaves, with no calls, whose empty set is
+    contained by any set -- and whose revision then advances: the new job's
+    only call is refused, no grouping is written, and the older failed row
+    must not be printed as this run's. The document's grouping is none, an
+    older grouping of the trip stands, and the gate exits at 1."""
+    from tests.l2 import cover
+    from travelbook.knowledge.models import Grouping
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    # An older FAILED row of the trip: a failed attempt records no id of its
+    # own (the call that failed answered nothing), so its calls are empty --
+    # and an empty set is contained by any set.
+    Grouping.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        input_hash="3" * 64,
+        status=Grouping.Status.FAILED,
+        model_call_ids=[],
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        failure={"code": "no_fixture", "message": "no fixture answer"},
+    )
+    move_on(trip)  # the revision advances: the new job is of a later revision
+
+    script = Scripted(
+        answer(
+            json.dumps(cover([f"asset:a{number:03d}" for number in range(3)])),
+            usage=Usage(1000, 100),
+        )
+    )
+    monkeypatch.setattr(
+        runtime,
+        "fixture_completer",
+        lambda directory: make_completer(transport=script, guard=Guard(refuse={1})),
+    )
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    ):
+        out, code = the_l2_probe_printed("--offline", "--trip", str(trip.id))
+
+    document = json.loads(out)
+    assert document["job"]["status"] == "paused"
+    assert document["grouping"]["status"] is None  # no grouping of this run's calls
+    assert document["grouping"]["older"] is True
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_prints_the_reason_of_a_paused_job(
     caps, world, trip, private_media, monkeypatch
 ):
