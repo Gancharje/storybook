@@ -273,6 +273,13 @@ def trip_state(trip_id) -> tuple[int, bool] | None:
 RECORD_OPERATION = "probe"
 
 
+def constraint_of(error: IntegrityError) -> str | None:
+    """The name of the constraint the database refused, as the driver
+    (psycopg 3) exposes it on the error the ``django.db`` wrapper carries as
+    its cause; ``None`` when it names none."""
+    return getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
+
+
 def record(trip_id, *, input_hash: str) -> Job:
     """A job that is a record, not work: the row a call that is made in this
     very process -- the paid gate of PR-07 -- leaves with, ended at once, so
@@ -321,8 +328,7 @@ def record(trip_id, *, input_hash: str) -> Job:
         # error the ``django.db`` wrapper carries as its cause: a violation
         # of any other constraint -- a check, a not-null, a foreign key -- is
         # the database's own and is raised as it is.
-        cause = error.__cause__
-        constraint = getattr(getattr(cause, "diag", None), "constraint_name", None)
+        constraint = constraint_of(error)
         if constraint == "jobs_job_key":
             raise LookupError(
                 "A record of this key already exists for the trip and its revision: "

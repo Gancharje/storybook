@@ -287,11 +287,11 @@ def _probe_job(trip_id: Any, selector: str, model: str, run_id: str) -> Any:
 
 
 def _constraint(error: IntegrityError) -> str:
-    """The name of the constraint the database refused, as the driver exposes
-    it on the error the ``django.db`` wrapper carries as its cause (the way
-    ``jobs.services.record`` reads it); ``unknown`` when there is no such
-    name."""
-    return getattr(getattr(error.__cause__, "diag", None), "constraint_name", None) or "unknown"
+    """The constraint of a refused record, as ``jobs.services.constraint_of``
+    reads it off the error's cause; ``unknown`` when the driver names none."""
+    from travelbook.jobs import services as jobs_services
+
+    return jobs_services.constraint_of(error) or "unknown"
 
 
 def run(
