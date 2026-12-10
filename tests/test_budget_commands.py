@@ -2217,6 +2217,50 @@ def test_a_job_another_worker_took_is_said_and_exits_at_one(
     assert code == 1
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_stale_job_is_said_and_proves_nothing(
+    caps, world, trip, private_media, monkeypatch, tmp_path
+):
+    """(N2 of the gate round) The grouping is applied under this job's calls,
+    and the trip moves on before the end of the job is written: the job ends
+    STALE, the document says the job's own state, nothing is accepted in this
+    run, and the gate exits at 1. The status the job's own row reads is what
+    the gate stands on -- the M1 test's planted row passed with that clause
+    deleted, so the STALE road pins it."""
+    from tests.l2 import cover
+    from travelbook.jobs import runner
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    every = [f"asset:a{number:03d}" for number in range(3)]
+    directory = l2_probe_fixtures(tmp_path / "whole", {"corpus": cover(every)})
+
+    real_finish = runner.finish
+
+    def finish_later(record, outcome, *, now=None):
+        # The trip moved on after the grouping was applied, before the end
+        # of the job was written: the job is a stale writer.
+        move_on(record.trip)
+        return real_finish(record, outcome, now=now)
+
+    monkeypatch.setattr(runner, "finish", finish_later)
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT,
+        RUNWARE_MODEL_L1=GEMMA,
+        RUNWARE_MODEL_L2=GEMMA,
+    ):
+        out, code = the_l2_probe_printed(
+            "--offline", "--trip", str(trip.id), "--fixtures", str(directory)
+        )
+
+    document = json.loads(out)
+    assert document["ran_here"] is True
+    assert document["job"]["status"] == "stale"  # the job's own state
+    assert document["grouping"]["status"] == "accepted"  # applied under this job's calls
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert code == 1
+
+
 def test_the_l2_probe_says_the_stages_the_process_knows(caps, tmp_path, monkeypatch):
     """(G3) A typo of the stage is refused before anything runs, with the
     labels the process knows -- it used to be refused by the guard only at
