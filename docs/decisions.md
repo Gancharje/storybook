@@ -2674,9 +2674,10 @@ parallel; L4 and the adaptive branches come later.
     Left open: what item 17 left open -- the replan payment of PR-14, the
     phase check of a resume and the one-record idempotency (item 16).
 19. The final move (2026-12-10), on the merged head `de98b42f` — PR-11's own
-    code and tests stand on PR-10's final head `1523004a` by the Lead's merge
+    code and tests stand on PR-10's head `1523004a` by the Lead's merge
     (the conflicts in `travelbook/interview/apps.py`, `tests/l3.py` and
-    `tests/test_architecture.py` resolved by hand) — recorded, no code: the
+    `tests/test_architecture.py` resolved by hand), and then on main
+    `87b76d8c`, the squash of PR-10 (`3b46ab63`) — recorded, no code: the
     rulings of item 18 hold on the moved head unchanged, each verified with
     its test green; L1's order (the place of the funnel is asked before the
     session changes) and L8's pin (an explicit `initial = True` only where no

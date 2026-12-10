@@ -437,8 +437,11 @@ handler at the same start. The eight files of PR-11 ran green in one command
 before any change was considered: 199 passed in 248.38s, exit 0 — the red
 setup errors and the adaptation commit of section 10 were not needed again; no
 test file changed in this move. The code head of this round is `de98b42f`
-("the head before the records commit"); the Lead's merge of main follows and
-is named in the pull request.
+("the head before the records commit"). After the round the Lead merged
+PR-10's head that merges, `2973fa19` (`557f91cd`), and then main `87b76d8c`
+— the squash of PR-10 (`3b46ab63`: five files that conflicted were kept as
+the lane had them, since the lane already carried PR-10; the tree equals the
+tree of `557f91cd`). The head that merges is named in the pull request.
 
 Step 0's check, ruling by ruling. Each ruling was already built by the lows
 round — the commit that built it is named — and verified on this head with its
