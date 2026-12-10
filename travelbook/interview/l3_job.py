@@ -290,6 +290,13 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     carried.context, assets=call.shown.assets, memories=call.shown.memories
                 ),
             )
+            def still_held(job: Job) -> None:
+                # Run by the completer before every attempt, the repair
+                # included: the same read the call is opened with, so that a
+                # trip edited while a refused attempt was on its way pays for
+                # no repair (M1, as the base's L1 and L2 hold their own).
+                trips.revision_in_force(trip, expected_revision=job.revision)
+
             # The gateway's own frame for the output format, as L1 and L2 ask
             # their own: every attempt of this logical call -- the repair
             # included -- asks for bare JSON.
@@ -300,6 +307,7 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     job=job,
                     schema=l3.SCHEMA,
                     validate=make_validator(trip, revision.number, call.shown),
+                    still_held=still_held,
                 )
             calls.append(answer.model_call_id)
             applied = planning.apply(

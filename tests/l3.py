@@ -430,7 +430,9 @@ class Repairing(Gateway):
         super().__init__(*outputs)
         self.repairs: list[list[dict]] = []
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None) -> Answer:
+    def __call__(
+        self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None
+    ) -> Answer:
         self.schemas.append(schema)
         output = self._ask(prompt)
         found = self.read(output(prompt) if callable(output) else output)
@@ -443,6 +445,8 @@ class Repairing(Gateway):
             problems = list(validate(found)) if validate is not None else []
         if problems:
             raise refusal(problems)
+        if still_held is not None and job is not None:
+            still_held(job)
         answer = Answer(
             data=found,
             model_call_id=uuid.uuid4(),

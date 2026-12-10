@@ -620,6 +620,62 @@ def test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt(book):
     assert counts(book.trip)[:2] == (1, 0)
 
 
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
+    world, trip, photos
+):
+    """(M1 of review v6, the twin of the base's tests of L1 and L2) The
+    ``still_held`` the handler hands the real completer is the same read of
+    the revision in force as the one the call is opened with, run before
+    every paid attempt -- the repair included. The first answer is not one
+    JSON object; while the repair is prepared the revision moves on: the
+    repair asks nothing -- one request, one row of the call, 409, and no
+    plan stored."""
+    import json
+
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    class MovesRevision(Scripted):
+        """A scripted transport that moves the trip on while it serves its
+        answer: the revision the job was made for is no longer in force by
+        the time the call's repair is prepared."""
+
+        def __init__(self, *script, trip):
+            super().__init__(*script)
+            self._trip = trip
+
+        def complete(self, request):
+            move_on(self._trip)
+            return super().complete(request)
+
+    book = Grouped(world, trip, photos)
+    transport = MovesRevision(
+        answer(NOT_JSON),
+        answer(json.dumps(about_prompt_of(book)), usage=Usage(100, 20)),
+        trip=trip,
+    )
+    handler = l3_job.make_handler(make_completer(transport=transport))
+    job = JobRow.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        handler(job)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The repair was never asked: the revision moved on before it was paid.
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.count() == 1
+    assert counts(trip)[:2] == (0, 0)
+
+
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
     """A wide plan that is wrong in every funnel: the failure kept names
     twenty problems, as a failure of L2 does."""
