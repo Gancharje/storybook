@@ -21,12 +21,14 @@ reads. What is pinned here:
   twice is answered from the row.
 """
 
+import copy
 import uuid
 
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 
+from tests import handoff
 from tests import jobs_standin
 from tests import test_editorial_written as written
 from tests.test_editorial_review import write_the
@@ -43,6 +45,159 @@ def written_book(world, trip):
     """The sparse book with both units written through the writer's road."""
     book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
     write_the(book)
+    return book
+
+
+def the_opening() -> dict:
+    """The book's opening unit as the rich plan of the handoff shapes it: a
+    title of the book, cited from the answers the snapshot holds."""
+    return {
+        "local_id": "opening",
+        "kind": "opening",
+        "scope_ref": "funnel:trip_context",
+        "source_refs": ["answer:a01"],
+        "visual_request_refs": [],
+        "protected_refs": [],
+        "representation_preference": "literary",
+        "intent": "Короткое начало без дат, только заданная поездкой рамка",
+        "texts": [
+            {
+                "local_id": "book_title",
+                "type": "T10",
+                "role": "title",
+                "subject_ref": "funnel:trip_context",
+                "scope_ref": "funnel:trip_context",
+                "source_refs": ["answer:a01"],
+                "word_band": "micro",
+                "purpose": "Название книги",
+            }
+        ],
+    }
+
+
+def the_closing() -> dict:
+    """The book's closing unit: one quiet line, no output of its own."""
+    return {
+        "local_id": "closing",
+        "kind": "closing",
+        "scope_ref": "funnel:trip_context",
+        "source_refs": ["answer:a05"],
+        "visual_request_refs": [],
+        "protected_refs": [],
+        "representation_preference": "literary",
+        "intent": "Тихое завершение без итогового вывода",
+        "texts": [
+            {
+                "local_id": "closing_line",
+                "type": "T10",
+                "role": "pull",
+                "subject_ref": "funnel:trip_context",
+                "scope_ref": "funnel:trip_context",
+                "source_refs": ["answer:a05"],
+                "word_band": "micro",
+                "purpose": "Завершающая фраза",
+            }
+        ],
+    }
+
+
+def a_layout_plan(hero_id: str, header_id: str) -> dict:
+    """The sparse plan with the book's own two units added, first and last,
+    and the topic's visual requests named as the catalog rows this fixture
+    made: the units the layout needs to place the opening and the closing."""
+    plan = copy.deepcopy(written.sparse_plan())
+    plan["units"][0]["visual_request_refs"] = [f"request:{hero_id}", f"request:{header_id}"]
+    plan["units"] = [the_opening(), *plan["units"], the_closing()]
+    return plan
+
+
+def the_opening_writing() -> dict:
+    return {
+        "unit_ref": "unit:opening",
+        "blocks": [
+            {
+                "spec_local_id": "book_title",
+                "text": "Две недели в городе",
+                "source_refs": ["answer:a01"],
+                "visual_links": [],
+                "exact_quote": False,
+            }
+        ],
+    }
+
+
+def the_closing_writing() -> dict:
+    return {
+        "unit_ref": "unit:closing",
+        "blocks": [
+            {
+                "spec_local_id": "closing_line",
+                "text": "Блинчик остался в памяти",
+                "source_refs": ["answer:a05"],
+                "visual_links": [],
+                "exact_quote": False,
+            }
+        ],
+    }
+
+
+def a_hero_request() -> dict:
+    """The topic's hero, as the snapshot's own request names it: the photo
+    the plan protects, cited from the answer that shows it."""
+    return {
+        "local_id": "hero",
+        "type": "V01",
+        "role": "hero",
+        "subject_ref": "asset:p01",
+        "scope_ref": "topic:food",
+        "source_refs": ["answer:a03"],
+        "description": "Чашка кофе: фото, выбранное пользователем",
+        "visual_constraints": [],
+        "priority": "normal",
+        "payload": {"asset_id": "asset:p01"},
+    }
+
+
+def a_header_request() -> dict:
+    """The topic's header art: a montage of the two photos of the example."""
+    return {
+        "local_id": "header",
+        "type": "V06",
+        "role": "header_art",
+        "subject_ref": "topic:food",
+        "scope_ref": "topic:food",
+        "source_refs": ["asset:p01", "asset:p02"],
+        "description": "Коллаж из двух исходных фото",
+        "visual_constraints": [],
+        "priority": "normal",
+        "payload": {
+            "asset_ids": ["asset:p01", "asset:p02"],
+            "topic_ref": "topic:food",
+            "description": "Коллаж из двух исходных фото",
+        },
+    }
+
+
+@pytest.fixture
+def layout_book(world, trip):
+    """A written book that can be built: the plan's own opening and closing
+    are units of it, and every unit is written through the writer's road.
+    The topic's visual requests are rows of the catalog, made as L3 makes
+    them, and no components stand behind them: the hero is produced on
+    schedule, the header no choice took."""
+    from travelbook.catalog import services as catalog
+
+    handoff.context(world, trip)
+    hero = catalog.create_request(trip, a_hero_request(), producer="L3")
+    header = catalog.create_request(trip, a_header_request(), producer="L3")
+    snapshot = written.a_sparse_snapshot()
+    for entry in snapshot["available_component_requests"]:
+        if entry["request_ref"] == "request:hero":
+            entry["request_ref"] = f"request:{hero.id}"
+        elif entry["request_ref"] == "request:header":
+            entry["request_ref"] = f"request:{header.id}"
+    book = written.Book(world, trip, a_layout_plan(hero.id, header.id), snapshot)
+    write_the(book, opening=the_opening_writing(), closing=the_closing_writing())
     return book
 
 
@@ -121,6 +276,41 @@ def test_the_operation_is_registered_at_start_up():
     ``prepare_layout`` and gets this service's."""
     assert "prepare_layout" in job_registry.registered()
     assert job_registry.handler_for(service.OPERATION) is service.handle
+
+
+def test_a_non_blocked_plan_reaches_the_production_door(layout_book):
+    """The scheduling of a plan that can be built: every chosen not-ready
+    request is approved and enqueued -- one ``produce_component`` job for it
+    -- and a visual request no choice took is asked for nothing. The hero of
+    the topic is the one not-ready request the layout chose; the header and
+    the scene stay unchosen."""
+    trip = layout_book.trip
+    row = service.prepare_layout(trip)
+    assert row.blocked is False, [block["reason"] for block in row.manifest["blocks"]]
+    from travelbook.jobs.models import Job
+
+    asked = {
+        service._ident_of(order["candidate"]): order["candidate"]
+        for order in row.manifest["produce"]
+    }
+    jobs = Job.objects.filter(trip_id=trip.pk, operation="produce_component")
+    assert len(asked) == 1, "the layout chose the hero alone"
+    assert {job.payload["request"] for job in jobs} == set(asked)
+    assert jobs.count() == len(asked)
+    # the requests of the plan no choice took are asked for nothing
+    unchosen = {
+        ref
+        for unit in editorial.ordered_units(editorial.current_plan(trip))
+        for ref in unit.visual_request_refs
+    } - {f"request:{ident}" for ident in asked}
+    assert unchosen, "the plan named visual requests the layout did not choose"
+    for ref in unchosen:
+        assert not jobs.filter(payload__contains={"request": ref.partition(":")[2]}).exists()
+    # the chosen request was taken into the book and scheduled
+    from travelbook.catalog.models import ComponentRequest
+
+    hero = ComponentRequest.objects.get(pk=next(iter(asked)))
+    assert hero.status == "queued"
 
 
 def test_the_requests_of_the_units_are_read_from_the_catalog(world, trip):

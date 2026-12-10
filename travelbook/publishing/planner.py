@@ -175,10 +175,12 @@ class Omission:
 class Block:
     """One failure the book cannot build past: a required unit whose every
     choice failed, a cap no choice stays under, a missing opening or
-    closing. ``reason`` is stable: ``no_fit`` (the search found no layout),
-    ``search_limit`` (the node cap stopped it, named apart from no fit),
-    ``book_refused`` (layouts existed, the book's own rules refused each),
-    ``book_cap``, ``opening_missing``, ``closing_missing``."""
+    closing, a production order the door refused. ``reason`` is stable:
+    ``no_fit`` (the search found no layout), ``search_limit`` (the node cap
+    stopped it, named apart from no fit), ``book_refused`` (layouts existed,
+    the book's own rules refused each), ``book_cap``, ``opening_missing``,
+    ``closing_missing``, ``produce_refused`` (the layout's caller recorded a
+    production the artwork's door would not take)."""
 
     unit_id: str | None
     reason: str

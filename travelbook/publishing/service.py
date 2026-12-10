@@ -11,15 +11,18 @@ planning again.
 
 What is produced is decided here and only here: for every placement the
 chosen layout asks for and no component fills, the production of the
-component is scheduled through the artwork's own door
-(``artwork.production.schedule``), at the target pixels the slot's rect and
-its ``min_dpi`` give. A blocked plan schedules nothing: a layout no output
-can satisfy is a fact before a paid call, not after (check first, pay
-second). A blocked plan is what a bounded L5 replan repairs -- and the
-budget of the replans is enforced here: the specification allows one global
-replan per revision (``settings.L5_MAX_REPLANS``), so a plan numbered past
-the first plus the replans is refused the layout, with the conflict named,
-not silently replanned again.
+component is asked for through the artwork's own door -- the request is
+approved (the plan in force is the authority the lifecycle gives L5) and
+``artwork.production.enqueue`` schedules it, at the target pixels the
+slot's rect and its ``min_dpi`` give. A blocked plan schedules nothing: a
+layout no output can satisfy is a fact before a paid call, not after
+(check first, pay second). An order the door refuses is a block of the
+plan, recorded, never an exception -- and nothing is scheduled while one
+order is refused. A blocked plan is what a bounded L5 replan repairs -- and
+the budget of the replans is enforced here: the specification allows one
+global replan per revision (``settings.L5_MAX_REPLANS``), so a plan
+numbered past the first plus the replans is refused the layout, with the
+conflict named, not silently replanned again.
 
 The unit's candidates that the layout leaves out are recorded in the
 manifest's omissions -- an omitted optional item is a recorded fact, never
@@ -34,6 +37,7 @@ language plumbing of the flow is the integration round's to wire.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from django.conf import settings
@@ -207,9 +211,10 @@ def prepare_layout(
     even_pages: bool = True,
     job_id=None,
 ) -> BookPlan:
-    """The layout of the plan in force, stored once. The row is made before
-    any production is scheduled: the manifest is the record of what was
-    chosen, and the jobs go out at its commit."""
+    """The layout of the plan in force, stored once. The production of the
+    not-ready placements is asked for in the same transaction, before the
+    row is written: the manifest records what was chosen and what the door
+    refused, and the jobs go out at the commit that made them."""
     plan = editorial.current_plan(trip)
     if plan is None:
         raise ApiError(
@@ -242,6 +247,10 @@ def prepare_layout(
         profile=capabilities.current(),
         even_pages=even_pages,
     )
+    if not book.blocked:
+        refusals = _schedule_produce(trip, plan, book)
+        if refusals:
+            book = replace(book, blocks=(*book.blocks, *refusals))
     manifest = book.as_manifest()
     row = BookPlan.objects.create(
         trip=trip,
@@ -254,26 +263,54 @@ def prepare_layout(
         manifest_hash=manifest["manifest_hash"],
         manifest=manifest,
     )
-    if not book.blocked:
-        _schedule_produce(trip, plan, book)
     return row
 
 
-def _schedule_produce(trip, plan, book: planner.BookPlan) -> None:
+def _schedule_produce(trip, plan, book: planner.BookPlan) -> tuple[planner.Block, ...]:
     """The production of every not-ready placement, through the artwork's
     own door. The requests are read again by id: the manifest names what
-    was chosen, the catalog holds the rows."""
+    was chosen, the catalog holds the rows. Every order is approved first
+    (the plan in force is the authority the lifecycle gives L5) and enqueued
+    then; while one order is refused, nothing is scheduled -- a blocked plan
+    schedules nothing, and the refusal is the block the replan repairs."""
     from travelbook.artwork import production
+    from travelbook.catalog import lifecycle
 
     rows = {
         str(row.id): row
         for row in ComponentRequest.objects.filter(trip_id=trip.pk, revision=plan.revision)
     }
+    blocks: list[planner.Block] = []
     for order in book.produce:
         row = rows.get(_ident_of(order.candidate_id))
         if row is None:
+            blocks.append(
+                planner.Block(
+                    order.unit_id,
+                    "produce_refused",
+                    f"{order.candidate_id} is no request of this revision",
+                )
+            )
             continue
-        production.schedule(trip, row, (order.width_px, order.height_px))
+        try:
+            lifecycle.approve(trip, row)
+        except ApiError as refused:
+            blocks.append(
+                planner.Block(order.unit_id, "produce_refused", f"request {row.id}: {refused.code}")
+            )
+    if blocks:
+        return tuple(blocks)
+    for order in book.produce:
+        row = rows[_ident_of(order.candidate_id)]
+        try:
+            production.enqueue(trip, row, (order.width_px, order.height_px))
+        except ApiError as refused:
+            # The request is approved and stays approved: a later layout asks
+            # again. The plan carries the refusal as its block.
+            blocks.append(
+                planner.Block(order.unit_id, "produce_refused", f"request {row.id}: {refused.code}")
+            )
+    return tuple(blocks)
 
 
 def handle(job: Job) -> dict[str, Any]:
