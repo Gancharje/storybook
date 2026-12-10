@@ -1,21 +1,24 @@
 # PR-13 evidence
 
-Commands run on the development machine (Windows x64) on 2026-12-08 and
-2026-12-09 against the lane's own database (`lane_b13`, PostgreSQL 16 on
-`127.0.0.1:5433`), through the lane wrapper. Nothing here contains secrets,
-server addresses or personal paths. No live model call was made: the gateway
-is stood in for by `tests.l1.Gateway` and `tests.l2.Model`, which run the
-validators the layer gave them, exactly as `gateway.complete` would.
+Commands run on the development machine (Windows x64) on 2026-12-08,
+2026-12-09 and 2026-12-10 against the lane's own databases (`lane_b13`, and
+`lane_b13m` for section 10; PostgreSQL 16 on `127.0.0.1:5433`), through the
+lane wrapper. Nothing here contains secrets, server addresses or personal
+paths. No live model call was made: the gateway is stood in for by
+`tests.l1.Gateway` and `tests.l2.Model`, which run the validators the layer
+gave them, exactly as `gateway.complete` would.
 
 Sections 1–6 are the pre-integration lane, and the commit hashes they name
 (`9a36e45` … `9c77e32`, `d5b3cc7` … `68f945c`, and `68f945c` before them) are
 that lane's, preserved on `tb/backup-pr-13-pre-integration`. The sentence
-that the base carried PR-05, PR-06 and PR-07 as their contracts only is true
-of the base of THIS head (`40b84a9`, section 7) -- so the runner, the gateway
-and the budget those sections speak of are not on this head --, not of that
-lane: its base had the gateway and the budget merged in (the lane's entry in
-PROGRESS.md), and its section 4 runs the jobs files. The passage at the end
--- section 7, the integration onto PR-11's head -- is what holds on this head.
+that the base carried PR-05, PR-06 and PR-07 as their contracts only was
+true of the base the lane had when those sections were written -- not of
+this head: the runner, the gateway and the budget are on this head, as real
+commits of `main`, and what those sections defer "to the jobs sync" is built
+(section 10). Sections 7 and 9 are two moves that happened -- onto PR-11's
+head, onto PR-12's head --, kept as they happened. Section 10, the move onto
+`main` and the jobs sync, is what holds on this head: where an earlier
+section and it differ, section 10 is the truth.
 
 The code of the four fix rounds stands in the commits up to `68f945c` (the
 third round runs `9a36e45` … `9c77e32`: one commit per ruling N1–N14 of the
@@ -49,6 +52,12 @@ which still passes. One database migration:
 dependency was removed in the second round).
 
 ## 2. The tests of this pull request (this head)
+
+(The count and the two commands below are the truthing round's head, before
+the moves: the lane's answer then. The tests of the head this pull request
+is merged from, their count and their run, are in section 10; what the
+paragraph "What they prove" lists still holds of the validator and the
+records, and its last sentences say where the rest went.)
 
 ```
 bash lanes/t2.sh B13 tests/test_l4_job.py tests/test_l4_validate.py \
@@ -110,13 +119,13 @@ revision 409 and keeps nothing; the handler using the completer it was
 given and keeping the calls' ids, a refused call keeping the id the gateway
 answered (X1); `extraction_state` truthful -- pending, failed, the last
 row -- read in three queries, its newest-row reads ordering by created_at
-with the pk tie-break, so two rows of one moment are broken by the id; the
-maker building the completer once, lazily. What moved to the jobs sync is
-not claimed
-here: the job asking at boundaries, the checkpoint of a paid call, the
-lease, the deferral, the stale and newest-job reads, the runner-section
-ends -- their tests run there (section 7 carries the exact list). Full
-suite: not run locally, for CI.
+with the pk tie-break, so two rows of one moment are broken by the id. (The
+maker is gone on this head: the start hands the handler `_LazyCompleter`,
+as it does the plan -- section 10.) What that round moved to the jobs sync
+-- the job asking at boundaries, the checkpoint of a paid call, one road of
+the extraction for a trip, the newest-job read of the state, the
+runner-section ends -- is built on this head, and its tests are counted in
+section 10. Full suite: not run locally, for CI.
 
 ## 3. The cases of the handoff's evals (A6)
 
@@ -175,14 +184,13 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
 
 ## 6. Known limitations (stated, not hidden)
 
-Told of this head.
+Told of this head (trued at the jobs sync; what the pre-integration lane
+told of a runner "not in this base" is history in sections 1–5).
 
-- The pending count of `extraction_state` is read from the store alone:
-  every answer of the trip no applied extraction lists, whatever asked for
-  it. What the newest boundary named narrows the count, and the job's own
-  state is answered with it, when the runner is here -- the narrowing is
-  the jobs sync's (ADR-0043's integration passage). An answer stored after
-  the last boundary is counted at the boundary that ends its stage.
+- The pending count of `extraction_state` counts what the newest boundary
+  named: an answer stored after the last boundary is not counted until the
+  boundary that ends its stage names it. A trip whose boundary asked for no
+  job yet is counted from the store alone.
 - A response whose request cannot be stored refuses the whole output (the
   answers stay uncovered for the next boundary) -- the same rule PR-11
   applies to a chosen option, not a partial application.
@@ -190,20 +198,26 @@ Told of this head.
   built here: it stays with QA, recorded in the fixtures' README and in
   ADR-0043. The host refuses what it can prove (a photo that is not of the
   trip, an overlap with the held context photos).
-- The action is stored, never dispatched (PR-14). Nothing registers a
-  handler of this app yet: `l4`'s registration hands the registry a maker
-  at the jobs sync (the app config names it, and `register_maker` stands
-  ready), and the handlers of L1, L2 and L3 are not registered either.
-  No model is called on this head: the gateway is stood in for by the
-  tests' stand-ins, which run the validators the layer gave them.
+- The action is stored, never dispatched (PR-14). The handler of `l4` is
+  registered at the start beside the plan's; no model is called by the
+  tests -- the gateway is stood in for by the tests' stand-ins, which run
+  the validators the layer gave them.
 - What is still paid for twice, told plainly (N5, told in ADR-0043 as
   well): a death while the call runs, or between its return and the
-  checkpoint, pays the chunk again on the redelivery; the checkpoint is
-  kept with the job, so a chunk a cancelled or terminal job paid for is
-  paid again by the next boundary. Only a provider-side key for the same
-  answers closes this. The checkpoint and the lease that bound these
-  windows are the jobs sync's (section 7); on this head nothing is paid,
-  and the design is recorded, not running.
+  checkpoint, pays the chunk again on the redelivery; and the checkpoint
+  belongs to the job that paid for it, so a chunk a cancelled or terminal
+  job paid for is paid again by the next boundary. Only a provider-side key
+  for the same answers closes this.
+- Two boundaries of one trip delivered to two workers at once: the job
+  claimed later waits fifteen seconds and asks nothing (one road of the
+  extraction for a trip); a job that waits twenty times is paused with a
+  reason the runner wrote for the gateway's waits -- "The gateway answered
+  'busy' …" is true of the wait and not quite of its cause. The sentence is
+  the jobs' to true from `main`: a small follow-up, named in ADR-0043.
+- A job that ends `stale` (the trip moved on to another revision) loses the
+  answers it checkpointed: the runner clears the result of a stale job.
+  Right for a result, and for a checkpoint with it; the next boundary of
+  the new revision pays for those answers again.
 
 ## 7. The integration onto PR-11's head (2026-12-09)
 

@@ -3050,11 +3050,12 @@ The tests of the tool are `tests/tools/test_ci_test_shards.py`.
 
 *Status: accepted (PR-13)*
 
-Read this record in two parts: items 1–9 and the passages between are the
-pre-integration lane -- items 1, 3, 8 and 9 trued to the present tense of
-this head at the truthing round of 2026-12-10 --; the passage at the end --
-the integration onto PR-11's head -- is what holds on this head.
-
+Read this record in three parts. Items 1–9 and the passages between them
+are the pre-integration lane, its items trued to the present tense of this
+head; "The integration onto PR-11's head" is the round of 2026-12-09, kept
+as it happened; and the last passage -- the move onto `main` and the jobs
+sync, 2026-12-10 -- is what holds on this head. Where an earlier passage
+and the last one differ, the last one is the truth.
 **Context.** The interview stores every answer with its original text
 (ADR-0040), but nothing yet reads what a person said. Spec/01 and spec/03
 give L4 the boundary: `L4 called on new narrative, out-of-plan answers or
@@ -3075,10 +3076,10 @@ boundary happens.
    (`story()`). A structured click alone -- an option chosen, a photo
    picked -- starts nothing: its answers are covered by the boundary that
    ends their funnel, or by this one when words came with it. The run is the
-   durable operation `l4`. The job asked for inside that transaction, its
-   message leaving at the commit as PR-05's does, is the jobs sync's: on
-   this head `interview.l4_job.boundary` answers the state alone and asks
-   for nothing (the integration passage below carries the list).
+   durable operation `l4`. `interview.l4_job.boundary` asks the runner for
+   that one job inside the transaction, through `jobs.services.enqueue`,
+   and still answers the state; the message leaves at the commit, as
+   PR-05's does (the jobs sync, the last passage).
 2. What a run covers. Every answer the trip holds that no applied extraction
    lists. The boundary names references only -- `answer:<id>`, and the
    funnel and stage each was asked in -- in the payload of the job, hashed
@@ -3188,13 +3189,18 @@ boundary happens.
    text; PR-14 validates and dispatches them. No funnel is created, no
    prompt is shown, the session is not moved.
 8. The state a page shows. `interview.l4.extraction_state(trip)` answers
-   `{pending, failed, last}`: how many answers wait for an extraction -- on
-   this head every answer of the trip no applied extraction lists, read
-   from the store alone; when the runner is here, what the newest `l4` job
-   named narrows the count and the job's own state is answered with it, the
-   newest row read once -- that narrowing is the jobs sync's --, how many
-   wait behind a failed run that is still the newest thing that happened,
-   and the state of the last run. A job of a revision the trip left stands
+   `{pending, failed, last, job}`. How many answers wait for an extraction:
+   the answers the newest job of the operation `l4` named in its payload
+   that no applied extraction lists -- the newest job is one row, read once,
+   and the job's own state is answered with it (its id, its status, whether
+   it is retryable, the retry the runner put on the clock, the runner's
+   reason). An answer stored after the last boundary is not counted until
+   the boundary that ends its stage names it. A trip whose boundary asked
+   for no job yet has no newest job: the state then reads the store alone,
+   every uncovered answer, and answers `job` `None`. How many wait behind a
+   failed run: only while the failed run is the newest thing that happened
+   and no retry is on the clock -- a retry the runner has put on the clock
+   keeps them merely waiting. A job of a revision the trip left stands
    `stale` with no retry on the clock: what it named waits behind the
    failure that stands, and nothing runs for it again. The claims of the
    memories in force are read in one query, whatever how many memories the
@@ -3206,79 +3212,94 @@ boundary happens.
    members.
 9. Spending. One logical call per chunk, through the completer the handler
    is given; nothing here builds a transport or holds a key. The road of a
-   trip's extraction is held by the attempt that runs, whichever job was
-   made first: a job delivered while another of the same trip and operation
-   is running under an unexpired lease says "not now" -- the attempt that
-   started running first holds the road, the handler asks before anything is
-   paid, the runner queues the job again and the attempt is not consumed
-   (`job_deferred`, the named outcome of `jobs.interface`); when the
-   deferred job runs, its pending set is read again, so the answers both
-   boundaries named are paid for once. The outcome is raised by a handler
-   that has seen another attempt of the same work running -- a handler that
-   raised it always would loop without spending: the runner queues the job
-   again, the reconciler hands it over, and nothing caps the loop (pinned
-   by the tests of the jobs sync, recorded here, not changed). The answer
-   of a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
-   applied: a worker that dies between the call and the write is followed
-   by a redelivery that reads the checkpoint and pays nothing again. The
-   lease is honoured before every call and before every write -- the
-   checkpointed answer, the rows of a refused group, the row of a failure
-   -- lost, the run stops, nothing more is paid, nothing is written by the
-   worker that lost it. Of all this road, the call, the write and the
-   failure row stand on this head; the lease, the checkpoint, the deferral
-   and `job_deferred` are the jobs sync's, not here yet (the integration
-   passage below carries the list), and their tests run there. What is
+   trip's extraction is held by one attempt at a time: a job that finds
+   another job of the same trip and the same operation `running` under a
+   lease that has not run out -- read in its first short transaction, before
+   anything is asked -- raises the gateway's own `busy` wait with
+   `retry_after_seconds` of fifteen and asks nothing. The runner gives that
+   attempt back, counts a wait, and asks the job again at the wait; after
+   twenty waits (`MAX_WAITS`, a bound of the runner) it pauses the job with
+   its own reason for a person. Why it holds: a job is `running` from its
+   claim to its end and a claim that came before the handler's read is seen
+   by it, so of two jobs delivered at once the later-claimed waits (when
+   both see each other, both wait once, and the runner's jitter of `busy`
+   parts them); a job whose worker died stops holding the road when its
+   lease runs out; and the job asked again reads its uncovered answers
+   anew, so what the first applied it does not pay for. The answer of a
+   chunk is kept with the job the moment it is paid
+   (`jobs.services.checkpoint`, under `result["l4_answers"]`, by the input
+   hash of the chunk), before the write that uses it: a worker that dies
+   between the call and the write is followed by a redelivery that reads the
+   checkpoint and pays nothing again. The lease is the runner's -- the
+   handler runs outside any transaction, the heartbeat holds the lease while
+   it runs, and the finish is fenced to its token -- and so are the attempts
+   ending and the redelivery of one job delivered twice
+   (`tests/test_jobs_worker.py`, `tests/test_jobs_services.py`). What is
    still paid for twice, told plainly: a death while the call runs, or
    between its return and the checkpoint, pays the chunk again on the
-   redelivery; the checkpoint is kept with the job, so a chunk a cancelled
-   or terminal job paid for is paid again by the next boundary. Only a
-   provider-side key for the same answers closes this. A refused call --
-   the budget and the attempts of the runner among the causes -- leaves the
-   answers uncovered and the reason on the row, and the next boundary
-   covers them. A group of answers that fits no call is refused
+   redelivery; and the checkpoint belongs to the job that paid for it, so a
+   chunk a cancelled or terminal job paid for is paid again by the next
+   boundary. Only a provider-side key for the same answers closes this. A
+   refused call leaves the answers uncovered and the reason on the row, and
+   the error goes on to the runner -- except that a conflict, a refusal of
+   the runner's `PAUSE_CODES` (the budget has no room, spending is frozen,
+   an answer was accepted: the runner pauses the job with the reason) and a
+   wait of `WAIT_CODES` keep no failure row. The next boundary covers the
+   answers. A group of answers that fits no call is refused
    `context_exceeded` before any call and recorded once, so that it is not
    asked for again under the same versions; the other groups proceed.
-   `interview/apps.py` names the maker the registration hands the registry
-   (`register_maker`, restored): the completer is built once, lazily, at
-   the first job -- never in a web process. Offline it answers from
-   fixtures. Nothing registers `l4` yet -- the registration is the jobs
-   sync's -- and the handlers of L1, L2 and L3 are not registered either.
-
+   `interview/apps.py` registers the handler at the start, beside the
+   plan's: offline the completer of the mode, live `_LazyCompleter` resolved
+   at the first job; the model is the one `RUNWARE_MODEL_L4` names, and a
+   blank one ends the start as a blank `RUNWARE_MODEL_L3` does; and the
+   registration hands the handler the runner's own checkpoint.
 **Consequences.** The answers of a stage are extracted once, whatever asked
 for them; nothing said is lost to a failed call or a stopped interview, and
 the only chunks paid for twice are the ones the spending item tells: a death
 while the call runs or between its return and the checkpoint, and a chunk a
-cancelled or terminal job paid for. The plan in force is read (`planning.in_force`)
-and the answers are read through the reference registry, so this module
-imports no record of the interview; the pending count therefore counts what
-the newest boundary named, and an answer given after it is not counted until
-the boundary that ends its stage. Which claims contradict which is decided
-by code only where code can see it -- the same subject, scope and predicate
--- and nowhere else. What is PR-14's: the dispatch of the stored actions,
-the branches, and the counters the budget holds for them. The reads
-`jobs.latest_of` and `jobs.payload_of_latest` name no production caller on
-this branch -- `extraction_state` reads through `latest_with_payload`, and
-the tests reach `payload_of_latest` alone: they are PR-05's public surface
-on main, no card of this pull request removes them, and their tidy-up
-belongs to the jobs from main.
-
-**Recorded for later (the round of the third review).** What this pull
-request leaves to the rounds it waits for, none of it this branch's to
-change: the interface's `Job` carries no `lease_owner` and the jobs services
-read it through `getattr` -- the field joins the jobs sync; a failed or
-paused job keeps the raw validated answer in `jobs_job.result` (PR-05's
-runner clears it on a non-retryable failure), and the real-clock heartbeat
-test of the jobs joins the integration list with it: the jobs sync after
-PR-07 and a small fix pull request from main. The jobs services the
-knowledge app now reads -- `older_running` and `latest_with_payload`, beside
-`checkpoint` and `lease_is_ours` -- join the jobs sync list as well. In
-`jobs/reconcile.py` (`_lost_workers`, the stale branch) a job of a revision
-the trip left is not queued again and not ended failed -- nobody ran it --
-and the few words of the comment there are all that says why; more words are
-the jobs sync's to give.
-
-**The integration onto PR-11's head (the round of 2026-12-09).** The lane's
-40 own commits after the last foreign commit (`8c58134`) were cherry-picked
+cancelled or terminal job paid for. Two boundaries of one trip delivered to
+two workers at once cost the later job one wait, and nothing twice. The
+plan in force is read (`planning.in_force`) and the answers are read through
+the reference registry, so this module imports no record of the interview;
+the pending count counts what the newest boundary named, and an answer
+given after it is not counted until the boundary that ends its stage. Which
+claims contradict which is decided by code only where code can see it -- the
+same subject, scope and predicate -- and nowhere else. What is PR-14's: the
+dispatch of the stored actions, the branches, and the counters the budget
+holds for them. What the layer takes of the runner is said on imported
+pairs, in the table `TAKES_OF_THE_RUNNER` of `tests/test_l3_architecture.py`:
+for the job of L4 the two code sets, the runner's `enqueue`, and the job row
+with its status -- to know whether another extraction of the trip is in
+flight; for the state the job row alone; everything else of the runner and
+of the gateway is forbidden there, as it is for the plan. One low, told:
+the reason the runner writes on a job paused after twenty waits names the
+gateway ("The gateway answered 'busy' …"), and a job of this layer that
+waited for the road of its trip shares it -- true of the wait, not quite of
+its cause; the sentence is the jobs' to true from `main`, a small
+follow-up.
+**Recorded for later (trued to `main`, 2026-12-10).** What earlier rounds
+of this lane recorded as owed to the jobs sync, as it stands on `main`. The
+interface's `Job` carries `lease_owner`; one read of the jobs services still
+takes it through `getattr` (`jobs.services`, the fence of a checkpoint) --
+the jobs' to tidy from `main`. The runner keeps the result of a job that
+failed or paused -- a checkpointed answer stands on its row -- and clears
+it when the job ends `stale`: a result never outlives the revision it was
+made for, which is right for a checkpoint too. The heartbeat is tested
+(`tests/test_jobs_worker.py`: the lease kept while the handler runs, the
+worker told when the lease can no longer be extended). The reconciler's
+module docstring says, in words, why a job of a revision the trip left is
+made `stale` and never sent. The reads that lane named -- `older_running`,
+`latest_with_payload`, `lease_is_ours`, `latest_of`, `payload_of_latest` --
+are not on `main` and are not missed: the state reads the newest job row
+itself, and the handler takes `enqueue`, `checkpoint` and the two code
+sets. Open, and the jobs' from `main`: the reason of a pause after twenty
+waits (the consequences above).
+**The integration onto PR-11's head (the round of 2026-12-09).** Kept as
+it happened: its "this base" and "this head" are PR-11's head `40b84a9`
+and the lanes after it, never the head of this pull request -- what the
+jobs sync brought back, and what stands now, is in the last passage. The
+lane's 40 own commits after the last foreign commit (`8c58134`) were
+cherry-picked
 onto `40b84a9`, the head PR-11 had when the round began: 39 of 40 applied,
 one -- `d4a1cd95`, the lint of the fourth round, whose only file is one of
 the jobs files the base does not carry -- became empty and holds nothing
