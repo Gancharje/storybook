@@ -131,27 +131,31 @@ def boundary(trip, session) -> dict[str, Any]:
     """One boundary of the interview: called inside the transaction that
     stored an answer that ended a stage or the interview, or a voluntary
     story. Every answer the trip holds is named -- its reference and the
-    funnel and stage it was asked in, never its text -- and what the state
-    of the extractions is at this moment is answered, for the answer the
-    person sees.
+    funnel and stage it was asked in, never its text -- and the one job of
+    the operation ``l4`` is asked for through the runner's enqueue
+    (``jobs.services.enqueue``), inside this transaction; the runner's
+    message leaves at the commit, and a boundary that names the same answers
+    twice is one job. What the state of the extractions is at this moment is
+    answered, for the answer the person sees.
 
     Nothing here raises: the answer this transaction stored stands whatever
     the configuration says. Without a model configured for L4 no job is
     asked for, and the state answers why -- the raw answer is kept, and the
-    boundary is extracted when the configuration is put right. The one job
-    of the operation ``l4`` is the jobs sync's to add: when the runner of
-    PR-05 is in this base, the boundary asks for it here, for the revision
-    in force -- the runner's message leaves at the commit, and a boundary
-    that names the same answers twice is one job; until then the state
-    alone is answered here."""
+    boundary is extracted when the configuration is put right."""
     try:
         l4.Versions.current()
     except ValueError as error:
         return {**l4.extraction_state(trip), "reason": str(error)}
-    # The one job of the operation is asked for here when the runner is in
-    # this base, with ``payload_of(session)`` for its payload; the message
-    # leaves at the commit, and a boundary that names the same answers twice
-    # is one job.
+    # The one job of the operation, with ``payload_of(session)`` for its
+    # payload: what a boundary names of the answers the session holds, and
+    # the session's budget and stop state. The revision is the one in force,
+    # read by the enqueue under the trip's row, which this transaction
+    # already holds.
+    jobs.enqueue(
+        trip,
+        operation=OPERATION,
+        payload=payload_of(session),
+    )
     return l4.extraction_state(trip)
 
 

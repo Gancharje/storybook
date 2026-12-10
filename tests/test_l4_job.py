@@ -594,6 +594,40 @@ def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
     assert asked["n"] == 1
 
 
+# --- The jobs sync: a boundary asks ----------------------------------------------
+
+
+def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book, broker):
+    """The boundary asks for the one job of the operation ``l4`` inside the
+    transaction that stored the answer (J1-3); a structured click alone --
+    an option chosen, a photo picked -- enqueues none. The same answers
+    named again are the same job, and a story is a boundary of its own."""
+    shown = current(book)
+    answered = say(book, shown, option_ids=["s1_taste"])
+    assert answered["job_state"] is None
+    assert not Job.objects.filter(trip=book.trip, operation="l4").exists()
+    # The choice of the second stage, and the photo picked at the third, are
+    # structured clicks too: no boundary of their own, and none asked for.
+    say(book, current(book), option_ids=["s2_spicy"])
+    assert not Job.objects.filter(trip=book.trip, operation="l4").exists()
+    say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
+    assert not Job.objects.filter(trip=book.trip, operation="l4").exists()
+    # The words of the fourth stage end the funnel: one boundary, one job.
+    ended = say(book, current(book), text=CUE)
+    assert ended["job_state"]["pending"] == 4
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert (job.status, job.payload["finished"]) == (Status.QUEUED, True)
+    assert [entry["stage"] for entry in job.payload["answers"]] == [1, 2, 3, 4]
+    # The same answers named again are the same job.
+    state = mine.boundary(book)
+    assert state["pending"] == 4
+    assert Job.objects.filter(trip=book.trip, operation="l4").count() == 1
+    # A story is a boundary of its own: it names every answer, and the job is
+    # another one.
+    services.story(book.trip, text=STORY, idempotency_key=new_key())
+    assert Job.objects.filter(trip=book.trip, operation="l4").count() == 2
+
+
 # --- The checkpoint of a paid call (J1-1) -------------------------------------------
 
 
