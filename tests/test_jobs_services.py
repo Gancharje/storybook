@@ -571,25 +571,17 @@ def test_a_synthetic_integrity_error_is_raised_as_it_is(trip, monkeypatch):
 
 
 def test_a_refused_record_leaves_the_transaction_of_its_caller_usable(
-    trip, broker, handlers, monkeypatch
+    trip, broker, handlers
 ):
     """(fix round) A record refused inside a transaction of the caller does
     not end that transaction: the caller goes on writing in it and the
-    commit carries what it wrote -- no row of the refused record stands."""
-    real_create = Job.objects.create
-    broken = IntegrityError("the database refused: not the key of a record")
-
-    def refuse_the_record(**kwargs):
-        if kwargs.get("operation") == services.RECORD_OPERATION:
-            raise broken
-        return real_create(**kwargs)
-
-    monkeypatch.setattr(Job.objects, "create", refuse_the_record)
+    commit carries what it wrote -- no row of the refused record stands.
+    The refusal is the database's own: sixty-four characters that are no
+    hash, refused by the model's own check, which names its constraint."""
     operation = handlers(support.ok)
     with transaction.atomic():  # a caller's own transaction
-        with pytest.raises(IntegrityError) as raised:
-            services.record(trip.id, input_hash="c" * 64)
-        assert raised.value is broken
+        with pytest.raises(IntegrityError, match="jobs_job_input_hash"):
+            services.record(trip.id, input_hash="z" * 64)
         job, made = services.enqueue(trip, operation=operation)  # the caller goes on
         assert made
     assert broker == [str(job.pk)]  # the transaction committed, message and all
