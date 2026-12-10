@@ -250,8 +250,10 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
 - the maker's lazy build, with its test
   (`test_the_maker_builds_the_completer_once_lazily`) -- `register_maker`
   itself is restored on this head (the app config points at it again, and
-  the seam test of the round of 2026-12-10 covers the import), the test of
-  the behaviour runs with the jobs sync's;
+  the seam test of the round of 2026-12-10 covers the import), and the test
+  of the behaviour stands beside it since the re-check round of 2026-12-10:
+  it needs only what this head has -- a local `Registry` stand-in,
+  `Gateway(mine.response())`, `mine.Job`, the `book` fixture;
 - the fence `l4_job` itself takes of the runner: when the jobs sync lands,
   the handler asks `jobs.services` -- `lease_is_ours` before a call,
   `checkpoint` before the write -- and the seam tests of
@@ -260,12 +262,16 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
   at the same move.
 
 14 tests of `tests/test_l4_job.py` were dropped at the move -- not 12 and
-not 18: the 16 that survive, with the 21 of `test_l4_validate.py` and the 34
-of `test_l4_records.py`, are the 71 this section ran. (One test was not
-dropped but rewritten: the enqueuing boundary became the naming one, the
-first bullet above. The checkpoint and the lease share one test, which is
-why the subjects count 3 and 4 over 13 distinct tests.) What the fifth round
--- the code items of review v4, 2026-12-10 -- changed on top is told in
+not 18: 13 subject tests + the maker's lazy-build test = 14 (the maker's is
+back on this head since the re-check round of 2026-12-10, the bullet above;
+the checkpoint and the lease share one test, which is why the subjects count
+3 and 4 over 13 distinct tests). The files hold 17 + 21 + 35 = 73 without
+it -- 16 survivors + the rewritten boundary test (the enqueuing boundary
+became the naming one, the first bullet above) in `test_l4_job.py`, the 21
+of `test_l4_validate.py`, and the 35 of `test_l4_records.py` (one records
+test added by review v4 over the 34 of the move); 74 with the maker's back.
+The 71 this section ran were the files of the move. What the fifth round --
+the code items of review v4, 2026-12-10 -- changed on top is told in
 `PROGRESS.md`.
 
 The round's runs, one pytest process at a time, from the working copy:

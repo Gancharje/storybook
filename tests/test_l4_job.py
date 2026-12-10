@@ -391,6 +391,39 @@ def test_a_boundary_without_a_model_stores_the_answers_and_says_why(book, settin
     assert state["pending"] == 5
 
 
+def test_the_maker_builds_the_completer_once_lazily(book):
+    """The registry is given a maker: the completer is built at the first job
+    and once -- nothing of the gateway exists before a job asks for it."""
+
+    class Registry:
+        """The registry of the runner, as its docstring has it."""
+
+        def __init__(self):
+            self.handlers = {}
+
+        def register(self, operation, handler):
+            self.handlers[operation] = handler
+
+        def handler_for(self, operation):
+            return self.handlers[operation]
+
+    registry = Registry()
+    made = []
+
+    def make():
+        made.append(1)
+        return Gateway(mine.response())
+
+    l4_job.register_maker(registry, make, model_id=mine.MODEL)
+    assert made == [], "nothing is built at the registration"
+    handler = registry.handler_for("l4")
+    empty = {"answers": [], "spent_steps": 0, "stopped": False, "finished": True}
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
+    assert len(made) == 1
+
+
 def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
     mine.walked(book)
     payload = mine.payload_of(book)
