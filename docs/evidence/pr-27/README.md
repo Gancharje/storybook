@@ -21,6 +21,9 @@ exits 0 for all five (b2a94ad, the PR-26 head, included).
   required case blocks); `search_limit` named apart from `no_fit` (AC18);
   the optional scene falls to the literary page and is recorded in the
   omissions, the comic without confirmed panels plans as literary (AC19);
+  an optional unit with NO candidate content is omitted with the reason
+  recorded, and a unit with content that no choice can place blocks the
+  book (AC18, no hidden loss of a story);
   same input repeatability (the same manifest and hashes); the manifest
   carries pages, slots, candidate ids, produce orders with the target
   pixels the slot's rect at its `min_dpi` gives.

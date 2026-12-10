@@ -3435,10 +3435,11 @@ requests of one photo are one hero), the taken heroes are out of every later
 unit's pool, and a required unit (`must_use`) whose hero is gone blocks the
 book (`exact_used_elsewhere`). A `search_limit` passes the choice over like
 any refusal and, when nothing is left, is a block of its own name, apart from
-`no_fit` (AC18). A required unit that places nothing blocks the plan and
-nothing is produced for a blocked plan (check first, pay second); an optional
-unit is omitted with the reason recorded, and the unused candidates of a
-choice are recorded too. The colophon (P03) prints once after the units, the
+`no_fit` (AC18). A unit with content that no choice can place blocks the
+plan -- a story is never lost silently -- and nothing is produced for a
+blocked plan (check first, pay second); an optional unit with NO candidate
+content is omitted with the reason recorded, and the unused candidates of
+a choice are recorded too. The colophon (P03) prints once after the units, the
 padding (P04) closes the book to an even number where the profile wants one,
 and a plan without exactly one opening and one closing unit -- or whose
 opening or closing placed nothing -- is blocked (`opening_missing`,

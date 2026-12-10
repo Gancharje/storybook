@@ -36,14 +36,14 @@ is refused before anything is planned -- the opening and the closing are
 physically included exactly once (spec/04 line 39), and "no duplicate
 opening" is AC20's word.
 
-What fails: a unit whose plan carries must-use content (the protected
-heroes and stories) is required -- no choice that places all of it means
-the book cannot be built, and the plan is blocked, honestly, with the
-reason ("mandatory failed item blocks", AC18; "optional failed scene ->
-literary, required fail blocks"). A unit with nothing must-use is optional
-at the layout: its content is omitted, with the reason recorded, and the
-book continues without it. In both cases no production is scheduled: the
-caller reads ``blocked`` and schedules nothing (check first, pay second).
+What fails: a unit with content that no choice can place blocks the book
+-- a candidate no layout takes is a story that must not vanish, and the
+plan is blocked, honestly, with the reason ("mandatory failed item
+blocks", AC18; "required fail blocks"). An optional unit with NO candidate
+content is omitted: the omission is recorded, with the reason, and the
+book continues without it ("optional failed scene -> literary", no content
+no loss). While the plan is blocked nothing is produced: the caller reads
+``blocked`` and schedules nothing (check first, pay second).
 
 What is produced: only what a chosen placement asks for and no component
 fills yet -- one order per candidate per layout, with the target pixels
@@ -471,13 +471,18 @@ def plan_book(
             max_match_nodes=max_match_nodes,
         )
         if isinstance(found, Block):
-            blocks.append(found)
-            if planned.unit.must_use or planned.exact_keys:
-                # A required unit failed: the book cannot be built past it
-                # (AC18). The units after it are still planned, so the
-                # omissions and the numbers of the replan are complete, but
-                # the plan stays blocked and schedules nothing.
+            if planned.candidates:
+                # A unit with content no choice can place blocks the book:
+                # what exists must not vanish, whatever the plan marked
+                # required (AC18; "required fail blocks"). The units after
+                # it are still planned, so the omissions and the numbers of
+                # the replan are complete, but the plan stays blocked.
+                blocks.append(found)
                 continue
+            # An optional unit with no candidate content is omitted -- its
+            # omission is recorded, with the reason -- and the book
+            # continues without it (AC18; "optional failed scene ->
+            # literary", no content no loss).
             omissions.append(Omission(planned.unit.id, f"unit_omitted:{found.reason}"))
             continue
         layout = found

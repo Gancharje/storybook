@@ -254,6 +254,39 @@ def test_a_search_limit_is_named_apart_from_no_fit():
     assert any(block.reason == "search_limit" for block in book.blocks)
 
 
+def test_an_optional_unit_with_no_candidate_content_is_omitted_and_recorded():
+    """A unit no candidate stands behind and no template can place is
+    omitted: the omission is recorded, with the reason, and the book
+    continues without it -- nothing is lost and nothing is falsely
+    blocked (AC18)."""
+    empty = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:topic-empty", kind="topic"),
+        candidates=(),
+    )
+    units = [the_book()[0], empty, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    recorded = [o for o in book.omissions if o.ref == "unit:topic-empty"]
+    assert recorded and recorded[0].reason.startswith("unit_omitted:")
+    assert not any(block.unit_id == "unit:topic-empty" for block in book.blocks)
+
+
+def test_a_unit_with_content_no_choice_can_place_blocks():
+    """A unit WITH content that no choice can place blocks the book: the
+    story must not vanish -- the scene is the unit's only content, and no
+    template of its kind can take it in this build (AC18; "required fail
+    blocks")."""
+    alone = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-alone", kind="episode"),
+        candidates=(matcher.Candidate(id="ep-alone-scene", type="V08", role="scene"),),
+    )
+    units = [the_book()[0], alone, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=Profile(("text", "photo", "montage")))
+    assert book.blocked is True
+    assert any(block.unit_id == "unit:episode-alone" for block in book.blocks)
+    assert book.produce == ()
+
+
 def test_an_optional_scene_falls_to_the_literary_page():
     """AC19: a story without a photo -- its scene request not producible in
     this build -- plans as the literary page, and the scene is recorded as
