@@ -58,7 +58,9 @@ def shown(current: dict | None) -> dict | None:
 
 class InterviewView(ApiView):
     """``GET``: the interaction shown now — or ``null``, with the state that says
-    why none is. A retrieval is idempotent: nothing is answered twice."""
+    why none is. A retrieval is idempotent: nothing is answered twice. The
+    first GET of a trip's interview creates its session and shows its first
+    prompt (``services.interaction``)."""
 
     def get(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
