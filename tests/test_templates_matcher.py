@@ -814,6 +814,133 @@ def test_no_fit_and_search_limit_are_distinct_outcomes():
     assert full.nodes > limited.nodes
 
 
+# -- the guards, the honest warning, and the prepass record ------------------
+
+
+CANDIDATE_CASES = (
+    ("no_id", lambda: matcher.Candidate(id="", type="T03", role="caption")),
+    ("unknown_type", lambda: matcher.Candidate(id="x", type="T99", role="caption")),
+    ("a_role_the_type_does_not_take", lambda: matcher.Candidate(id="x", type="T03", role="title")),
+    (
+        "a_ready_text_without_text",
+        lambda: matcher.Candidate(id="x", type="T03", role="caption", ready=True),
+    ),
+    (
+        "a_ready_callout_without_text",
+        lambda: matcher.Candidate(id="x", type="I05", role="callout", ready=True),
+    ),
+    (
+        "a_ready_raster_without_pixels",
+        lambda: matcher.Candidate(id="x", type="V01", role="hero", ready=True),
+    ),
+    (
+        "a_ready_raster_with_no_area",
+        lambda: matcher.Candidate(
+            id="x", type="V01", role="hero", ready=True, width_px=0, height_px=200
+        ),
+    ),
+    (
+        "a_subject_box_outside_the_source",
+        lambda: matcher.Candidate(
+            id="x",
+            type="V01",
+            role="hero",
+            ready=True,
+            width_px=10,
+            height_px=10,
+            subject_boxes=((0.5, 0.2, 1.2, 0.5),),
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [case for _name, case in CANDIDATE_CASES],
+    ids=[name for name, _case in CANDIDATE_CASES],
+)
+def test_the_candidate_gate_refuses_bad_input(make):
+    """Each guard of the candidate gate is the named ``MatcherError``: ids,
+    types, roles, the ready components' own facts, the subject boxes."""
+    with pytest.raises(matcher.MatcherError):
+        make()
+
+
+UNIT_CASES = (
+    ("no_id", lambda: matcher.Unit(id="", kind="topic")),
+    ("unknown_kind", lambda: matcher.Unit(id="u", kind="episode_group_2")),
+    ("unknown_script", lambda: matcher.Unit(id="u", kind="topic", script="greek")),
+    ("a_must_use_id_twice", lambda: matcher.Unit(id="u", kind="topic", must_use=("a", "a"))),
+)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [case for _name, case in UNIT_CASES],
+    ids=[name for name, _case in UNIT_CASES],
+)
+def test_the_unit_gate_refuses_bad_input(make):
+    """Each guard of the unit gate is the named ``MatcherError``: the id,
+    the plan contract's kind, the script the pinned measurer plans in, the
+    must-use ids once each."""
+    with pytest.raises(matcher.MatcherError):
+        make()
+
+
+def test_match_unit_refuses_its_own_bad_input():
+    """The candidates name an id once, and the node cap is at least one
+    node -- both refusals are the named ``MatcherError``, before any search."""
+    template = library.template("A01")
+    twin = a_candidate("t", "T01", "title")
+    with pytest.raises(matcher.MatcherError):
+        matcher.match_unit(the_unit(template), template, (twin, replace(twin, protected=True)))
+    with pytest.raises(matcher.MatcherError):
+        matcher.match_unit(the_unit(template), template, pool_for(template), max_match_nodes=0)
+
+
+def test_a_resolution_under_min_dpi_is_a_warning_not_a_refusal():
+    """The hard resolution gate is the proof's (PR-28); here an
+    under-resolution fill is matched and named: the kind, the slot and the
+    computed ppi travel on the warning."""
+    template = library.template("A01")
+    pool = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("h", "V06", "header_art"),
+        matcher.Candidate(
+            id="hero", type="V01", role="hero", ready=True, width_px=300, height_px=200
+        ),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("d1", "V01", "detail"),
+        a_candidate("d2", "V10", "detail"),
+        a_candidate("c1", "T03", "caption"),
+        a_candidate("c2", "T04", "caption"),
+    )
+    result = matcher.match_unit(the_unit(template), template, pool)[0]
+    assert matched(result)
+    assert len(result.warnings) == 1
+    warning = result.warnings[0]
+    assert (warning.kind, warning.slot_id) == ("low_dpi", "hero")
+    assert warning.ppi == pytest.approx(50.13, abs=5e-3)
+
+
+def test_seen_carries_the_prepass_counts_of_every_slot():
+    """``seen`` is the prepass's record: for every slot of the choice, how
+    many candidates were feasible for it before the search began."""
+    template = library.template("A01")
+    result = matcher.match_unit(the_unit(template), template, pool_for(template))[0]
+    assert matched(result)
+    assert result.seen == (
+        ("title", 4),
+        ("header", 2),
+        ("hero", 2),
+        ("impression", 4),
+        ("d1", 10),
+        ("d2", 10),
+        ("d1_caption", 6),
+        ("d2_caption", 6),
+    )
+
+
 # -- the fill bound ---------------------------------------------------------
 
 
@@ -973,6 +1100,53 @@ def test_the_unplaced_stamp_names_its_reason_in_the_skipped_result():
     assert stamp.z == DECORS["D05"].z_order
     rule = next(fill for fill in result.decorations if fill.decoration_id == "rule_1")
     assert rule.placed is True and rule.reason is None
+
+
+def test_a_decoration_the_package_cannot_draw_is_no_fit():
+    """A decoration naming a type the package does not know raises the named
+    ``MatcherError`` from the pass, and the choice is an honest ``no_fit`` at
+    zero nodes -- ``decor_unavailable``; the stamp's ``missing_inscription``
+    is the one expected refusal, and it is not raised."""
+    template = library.template("S08")
+    pages = tuple(
+        replace(
+            page,
+            decorations=(
+                replace(page.decorations[0], decor_type="D99"),
+                *page.decorations[1:],
+            ),
+        )
+        if page.index == 0
+        else page
+        for page in template.pages
+    )
+    broken = replace(template, pages=pages)
+    with pytest.raises(matcher.MatcherError):
+        matcher.decor_fills(broken)
+    result = matcher.match_unit(the_unit(broken), broken, pool_for(template))[0]
+    assert (result.status, result.reason, result.nodes) == (
+        matcher.NO_FIT,
+        "decor_unavailable",
+        0,
+    )
+
+
+def test_a_zero_extent_decor_record_is_carried_unplaced():
+    """A typed decoration is an authored box (both extents above zero, the
+    loader's ``decor_needs_box``); a record that slipped past the loader
+    with an empty box is carried ``placed`` False and no reason names it --
+    the loader owns the defect, no refusal code does."""
+    template = library.template("S08")
+    page = template.pages[0]
+    zero = replace(page.decorations[0], rect=replace(page.decorations[0].rect, w=0.0, h=0.0))
+    pages = tuple(
+        replace(p, decorations=(zero, *p.decorations[1:])) if p.index == 0 else p
+        for p in template.pages
+    )
+    fills = matcher.decor_fills(replace(template, pages=pages))
+    rule = next(fill for fill in fills if fill.decoration_id == "rule_1")
+    assert rule.placed is False
+    assert rule.reason is None
 
 
 def test_the_decorations_that_print_in_every_book_are_resolved():
