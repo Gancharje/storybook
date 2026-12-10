@@ -244,6 +244,39 @@ def test_a_claim_naming_an_excluded_record_stands_out_of_the_context(book):
     assert claim_ref not in {row["id"] for row in kept["claims"]}
 
 
+def test_a_story_of_a_memory_the_person_excluded_names_it_no_more(book):
+    """A story may say what memory it is about; excluded before that story's
+    extraction runs, the memory's reference rides in the payload no more
+    (F6): ``entry_of`` drops it, and the input carries what the book may
+    still use. The story itself stays covered no place and is extracted."""
+    from travelbook.knowledge import corrections
+    from travelbook.knowledge import refs as knowledge_refs
+
+    mine.walked(book)
+    memory = mine.remember(book)
+    kept = services.story(
+        book.trip,
+        text="Об этой дороге я помню больше всего.",
+        memory_ref=str(knowledge_refs.memory_ref(memory)),
+        idempotency_key=new_key(),
+    )
+    story_ref = f"answer:{kept['answer_id']}"
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    [entry] = [one for one in found.entries if one.ref == story_ref]
+    assert entry.data()["memory_ref"] == str(knowledge_refs.memory_ref(memory))
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=str(knowledge_refs.memory_ref(memory)),
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    assert story_ref in found.refs()  # the words stand, the memory is barred
+    [entry] = [one for one in found.entries if one.ref == story_ref]
+    assert entry.data()["memory_ref"] is None
+
+
 def test_the_context_reads_the_claims_of_every_memory_once(book):
     """The claims of the standing memories are read in one query, whatever
     their number (L7): the count of queries ``pending`` makes is the same for

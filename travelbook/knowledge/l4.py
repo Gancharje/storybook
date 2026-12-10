@@ -306,12 +306,17 @@ class Entry:
         }
 
 
-def entry_of(record, item: Mapping[str, Any]) -> Entry:
+def entry_of(record, item: Mapping[str, Any], barred: frozenset[str] = frozenset()) -> Entry:
     """The entry of one stored answer, with the funnel and stage the boundary
     named for it. ``record.original()`` is the words as typed, or the labels
-    of the options as they were shown (PR-11)."""
+    of the options as they were shown (PR-11). A memory the person excluded
+    names no entry: ``memory_ref`` is dropped when the memory is barred (F6)
+    -- the input carries what the book may still use."""
     funnel = item.get("funnel")
     stage = item.get("stage")
+    memory_ref = str(getattr(record, "memory_ref", "") or "")
+    if memory_ref in barred:
+        memory_ref = ""
     return Entry(
         ref=f"answer:{record.id}",
         kind=str(record.kind),
@@ -320,7 +325,7 @@ def entry_of(record, item: Mapping[str, Any]) -> Entry:
         funnel=funnel if isinstance(funnel, str) and funnel else None,
         stage=stage if isinstance(stage, int) and not isinstance(stage, bool) else None,
         topic_ref=str(getattr(record, "topic_ref", "") or ""),
-        memory_ref=str(getattr(record, "memory_ref", "") or ""),
+        memory_ref=memory_ref,
     )
 
 
@@ -428,17 +433,18 @@ def pending(trip, payload: Mapping[str, Any], revision: int) -> Read:
     # and no correction of the person names it (W2, F1) -- one helper for the
     # run and for the page (F3).
     covered = covered_refs(trip, [str(ref) for ref, _item in named])
+    barred = corrections.state(trip).excluded
     entries = []
     for ref, item in named:
         if str(ref) in covered:
             continue
         outcome = resolve(trip.id, ref, revision=revision)
         if outcome.ok:
-            entries.append(entry_of(outcome.record, item))
-    return _read(trip, revision, entries, payload)
+            entries.append(entry_of(outcome.record, item, barred))
+    return _read(trip, revision, entries, payload, barred)
 
 
-def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any]) -> Read:
+def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any], barred) -> Read:
     """The context around the entries, read from the store: the topics in
     force with the descriptions their accepted analyses gave -- the photo the
     person excluded stands out of the lists --, the claims in force the input
@@ -446,9 +452,9 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     claims (the excluded ones stand out, as does the excluded photo a memory
     keeps among its own event and context photos, L3 -- the store reads the
     row, which keeps its photos whole), and the funnels of the plan in force.
-    No barrier is raised: a trip whose photos are not grouped as they are now
-    is still extracted from what it holds."""
-    barred = corrections.state(trip).excluded
+    ``barred`` is the exclusion's set the entries were read with. No barrier
+    is raised: a trip whose photos are not grouped as they are now is still
+    extracted from what it holds."""
     kept = analysis.accepted_in_force(trip, analysis.versions_in_force())
     topics: list[dict] = []
     assets: dict[str, dict] = {}
