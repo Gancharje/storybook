@@ -1110,8 +1110,21 @@ class RunwareTransport:
         the address this transport will read exist, and the address is one
         the process may post to. ``ConfigError`` -- the named refusal --
         before any row is written and before anything is held, so a road
-        that cannot be addressed is never an attempt of unknown fate."""
-        self._bearer()
+        that cannot be paid or addressed is never an attempt of unknown
+        fate. A blank key is that named refusal (M2): the key is read once,
+        in ``_bearer``, and the raw refusal of an attempt never leaves this
+        proof."""
+        try:
+            self._bearer()
+        except TransportError as error:
+            # (M2) The one refusal ``_bearer`` can raise is a blank key: a
+            # paid road without a credential is refused by name here, and
+            # inside an attempt the blank key stays what it is.
+            if error.category == REFUSED:
+                raise ConfigError(
+                    "RUNWARE_API_KEY is not set: the image road has no credential"
+                ) from None
+            raise
 
     def infer_image(self, request: ImageRequest) -> Response:
         """One image attempt (spec/07, the graphic transport): one validated

@@ -728,6 +728,20 @@ def test_without_a_key_the_attempt_is_refused_before_any_request(settings):
     assert http.calls == []
 
 
+def test_check_refuses_a_blank_key_by_name(settings):
+    """M2: ``check()`` raises the named refusal -- ``ConfigError``, as its
+    docstring promises -- for a blank key: a road that cannot be paid is
+    refused before anything is held or written. Inside an attempt the blank
+    key stays what it is, a refusal of the transport (the test above)."""
+    settings.RUNWARE_API_KEY = ""
+    settings.RUNWARE_BASE_URL = BASE
+    with pytest.raises(
+        ImproperlyConfigured,
+        match="RUNWARE_API_KEY is not set: the image road has no credential",
+    ):
+        made(FakeHttp()).check()
+
+
 @pytest.mark.parametrize(
     "address",
     [
