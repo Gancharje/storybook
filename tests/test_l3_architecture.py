@@ -59,9 +59,9 @@ THE_BASES_OF_THE_WORLD_OUTSIDE = {("travelbook", "jobs"), ("travelbook", "gatewa
 # What each module takes of the runner and the gateway beyond the two
 # interfaces. The handler of a job answers the loop of the runner with a
 # pause or a wait, so ``l3_job`` and ``l4_job`` take the two code sets of
-# the runner; the handler of an L4 job is handed the runner's own checkpoint
-# of a paid call as well (``jobs.services.checkpoint``), so the charge of an
-# answer is booked where the call is made. ``l4`` reads the one row of the
+# the runner; the boundary of an L4 calls the runner's ``enqueue`` for the
+# one job of the operation (``jobs.services.enqueue``), so an extraction is
+# asked for where the boundary is left. ``l4`` reads the one row of the
 # job store its state of the extractions pages with (the payload of the
 # newest job of the operation, and what the person can do about it), and
 # nothing else. Everything else of the runner or the gateway is forbidden as
@@ -81,7 +81,7 @@ TAKES_OF_THE_RUNNER = {
         {
             ("travelbook.jobs.runner", "PAUSE_CODES"),
             ("travelbook.jobs.runner", "WAIT_CODES"),
-            ("travelbook.jobs.services", "checkpoint"),
+            ("travelbook.jobs.services", "enqueue"),
         }
     ),
 }
@@ -141,8 +141,8 @@ def test_the_modules_of_l4_keep_the_same_seam():
     modules take of the runner beyond the interfaces is exactly
     ``TAKES_OF_THE_RUNNER``: ``l4`` reads the one row of the job store its
     state pages with; ``l4_job`` the codes of a pause and a wait for the
-    handler of a job, and the runner's own checkpoint for the answer of a
-    paid call -- nothing else passes."""
+    handler of a job, and the runner's ``enqueue`` for the one job of a
+    boundary -- nothing else passes."""
     for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
         assert_the_seam(module)
 
