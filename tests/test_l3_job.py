@@ -636,8 +636,6 @@ def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(worl
     JSON object; while the repair is prepared the revision moves on: the
     repair asks nothing -- one request, one row of the call, 409, and no
     plan stored."""
-    import json
-
     from tests.test_gateway_transport import Scripted, answer
     from travelbook.gateway.completer import make_completer
     from travelbook.gateway.models import ModelCall
@@ -675,6 +673,9 @@ def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(worl
     with pytest.raises(ApiError) as caught:
         handler(job)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The 409 is the hook's (L1's assertion): the details name the revision
+    # in force and the one the job was made for.
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
     # The repair was never asked: the revision moved on before it was paid.
     assert len(transport.requests) == 1
     assert ModelCall.objects.count() == 1

@@ -380,7 +380,8 @@ def make_handler(
             # paid, before the plan is committed -- a run that lost the commit
             # after it paid asks nothing again (M2, as L2 keeps a chunk it
             # paid for; PR-07's note (c)).
-            key = _prompt_key(l3.build_prompt(call), versions)
+            prompt = l3.build_prompt(call)
+            key = _prompt_key(prompt, versions)
 
             def paid(answer: Answer, key: str) -> Answer:
                 # One prompt of one job is paid for once: asked here, kept with
@@ -411,7 +412,7 @@ def make_handler(
                 with response_format(JSON_OUTPUT):
                     answer = paid(
                         completer(
-                            l3.build_prompt(call),
+                            prompt,
                             trip=trip,
                             job=job,
                             schema=l3.SCHEMA,
@@ -492,7 +493,11 @@ def _kept_answers(asked: Mapping[str, Answer]) -> dict[str, dict[str, Any]]:
 
 
 def register(
-    registry, completer: Completer, *, model_id: str | None = None, checkpoint=None
+    registry,
+    completer: Completer,
+    *,
+    model_id: str | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> None:
     """Make the handler of L3 the one the runner runs for ``l3``.
 
