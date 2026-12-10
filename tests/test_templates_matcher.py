@@ -1027,3 +1027,33 @@ def test_every_choice_of_the_library_stays_under_the_node_cap():
     for row in worst[:8]:
         print("  ", row)
     assert worst[0][0] < matcher.MAX_MATCH_NODES
+
+
+def test_the_bounded_scenario_pins_its_nodes():
+    """The benchmark's bound scenario: candidates that carry subject, scope
+    and story (the caption bindings hold), and a must-use zz that sorts last
+    of the details. The first descent finishes without zz, the leaf check
+    sends the search back through the caption band, and zz is placed at
+    ``d2``. The node count of that search is pinned -- what the benchmark
+    measures is the bounded backtracking of a binding-constrained choice,
+    and a first descent is not the worst case; the cap stays headroom for
+    the planner's wider pools, which this scenario does not reach."""
+    template = library.template("A01")
+    candidates = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("h", "V06", "header_art"),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("hero", "V01", "hero"),
+        a_candidate("dA", "V01", "detail", subject="S1", scope="s1", story="t1"),
+        a_candidate("dB", "V10", "detail", subject="S2", scope="s2", story="t2"),
+        a_candidate("zz", "V01", "detail", subject="S2", scope="s2", story="t2"),
+        a_candidate("c1", "T03", "caption", subject="S1", scope="s1", story="t1"),
+        a_candidate("c2", "T04", "caption", subject="S2", scope="s2", story="t2"),
+        a_candidate("c3", "T05", "caption", subject="S2", scope="s2", story="t2"),
+    )
+    unit = the_unit(template, must_use=("zz",))
+    result = matcher.match_unit(unit, template, candidates)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["d2"] == "zz"
+    assert result.nodes == 11
