@@ -156,6 +156,20 @@ def _visible(text: str) -> str:
     )
 
 
+def _words_for_sending(text: str) -> tuple[str, bool]:
+    """The words as they are sent: line breaks as LF — a line break the
+    browser types as CRLF is two characters of what was typed, one of what is
+    kept — and nothing a person can neither see nor remove. The second value
+    says whether anything was taken out (the invisible characters, never the
+    LF of a CRLF). The limit of the revision is the limit of this text: the
+    length is checked on what is sent, so a text that is at the limit once
+    the line breaks and the invisible characters are put right is never
+    refused for characters that were not kept."""
+    text = text.replace("\r\n", "\n")
+    visible = _visible(text)
+    return visible, visible != text
+
+
 def _story_limit(trip) -> int:
     """The limit of one text, as the revision the trip is in was made under:
     the page shows it and enforces it, and the session checks against the
@@ -190,22 +204,32 @@ class AnswerForm(forms.Form):
 
     def __init__(self, *args, limit, **kwargs):
         super().__init__(*args, auto_id="iv-answer-%s", **kwargs)
+        self.limit = limit
         # The text: not stripped — spaces and line breaks belong to the words
-        # as typed — and no longer than the revision the trip is in, said by
-        # the browser (maxlength) and checked before the session is asked.
+        # as typed — and no longer than the revision the trip is in: the
+        # browser says the limit (maxlength), and the length is checked on
+        # what is sent — line breaks as LF and no invisible characters —
+        # before the session is asked.
         self.fields["text"] = forms.CharField(
             required=False,
             strip=False,
-            max_length=limit,
             widget=forms.Textarea(
-                attrs={"rows": 5, "class": "iv-area", "aria-describedby": "iv-answer-hint"}
+                attrs={
+                    "rows": 5,
+                    "class": "iv-area",
+                    "aria-describedby": "iv-answer-hint",
+                    "maxlength": limit,
+                }
             ),
         )
 
     def clean_text(self):
-        text = self.cleaned_data["text"]
-        visible = _visible(text)
-        self.removed = visible != text
+        visible, removed = _words_for_sending(self.cleaned_data["text"])
+        self.removed = removed
+        if len(visible) > self.limit:
+            # Longer than the session keeps, said by the page's own words:
+            # the text stays in its field, and the limit is on it.
+            raise ValidationError("No more than the revision keeps.", code="max_length")
         return visible
 
     def notice(self) -> str:
@@ -244,24 +268,33 @@ class StoryForm(forms.Form):
 
     def __init__(self, *args, limit, **kwargs):
         super().__init__(*args, auto_id="iv-story-%s", **kwargs)
+        self.limit = limit
         # The text: not stripped, and no longer than the revision the trip is
-        # in, said by the browser and checked before the session is asked.
+        # in: the browser says the limit (maxlength), and the length is
+        # checked on what is sent — line breaks as LF and no invisible
+        # characters — before the session is asked.
         self.fields["text"] = forms.CharField(
             required=False,
             strip=False,
-            max_length=limit,
             widget=forms.Textarea(
-                attrs={"rows": 7, "class": "iv-area", "aria-describedby": "iv-story-hint"}
+                attrs={
+                    "rows": 7,
+                    "class": "iv-area",
+                    "aria-describedby": "iv-story-hint",
+                    "maxlength": limit,
+                }
             ),
         )
 
     def clean_text(self):
-        text = self.cleaned_data["text"]
-        visible = _visible(text)
-        self.removed = visible != text
+        visible, removed = _words_for_sending(self.cleaned_data["text"])
+        self.removed = removed
         if not visible.strip():
             # Characters nobody can see are no story either.
             raise ValidationError("The story is empty.", code="empty")
+        if len(visible) > self.limit:
+            # Longer than the session keeps, said on the field with the limit.
+            raise ValidationError("No more than the revision keeps.", code="max_length")
         return visible
 
     def notice(self) -> str:

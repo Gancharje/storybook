@@ -886,6 +886,75 @@ def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, ow
     assert page.fields("story")["nonce"] != fields["nonce"]
 
 
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_an_answer_at_the_limit_once_the_invisible_characters_are_out(
+    session, owner, language
+):
+    """Length is the length of what is sent, not of what the browser typed: an
+    answer one character over the limit only because of a soft hyphen is at
+    the limit once the page takes the invisible characters out — it is
+    stored, never refused as too long."""
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    for _ in range(3):
+        answer_something(client, trip)
+    limit = trips.limits_of(trip).max_story_chars
+    typed = "С" * limit + "\u00ad"
+    response = send(client, trip, "answer", text=typed)
+    assert response.status_code == 302 and response.url == page_url(trip, "?note=stripped")
+    assert session.stored[-1]["text"] == "С" * limit
+
+
+def test_a_story_at_the_limit_with_line_breaks_is_saved_with_lf(session, ru_trip):
+    """A line break the browser types as CRLF is two characters of what was
+    typed, but the text the session keeps has LF alone: a story that is at
+    the limit once the line breaks are turned to LF is saved, with the LF —
+    never refused as one over the limit."""
+    client = page_client(ru_trip.owner)
+    fields = screen(ru_trip, client).fields("story")
+    limit = trips.limits_of(ru_trip).max_story_chars
+    typed = "С" * (limit - 2) + "\r\n" + "С"
+    response = client.post(page_url(ru_trip, "story"), {**fields, "text": typed})
+    assert response.status_code == 302
+    assert response.url == page_url(ru_trip, "?after=saved")
+    (told,) = [item for item in session.stored if item["function"] == "story"]
+    assert told["text"] == "С" * (limit - 2) + "\n" + "С"
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_a_story_the_session_refuses_as_too_long_says_the_limit(
+    monkeypatch, session, owner, language
+):
+    """The session refuses a story as too long — a defensive state, built
+    here by hand (the page's own check has let the words through, since what
+    is sent is at the limit once the invisible characters are out). It is
+    said on the field with the limit, as the page's own refusal says it —
+    never as "check it and try again"."""
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    limit = trips.limits_of(trip).max_story_chars
+    monkeypatch.setattr(
+        services,
+        "story",
+        refused(
+            unprocessable(
+                "invalid_input", "Too long for a story.", {"text": ["Too long for a story."]}
+            )
+        ),
+    )
+    fields = screen(trip, client).fields("story")
+    response = client.post(page_url(trip, "story"), {**fields, "text": "С" * limit + "\u00ad"})
+    assert response.status_code == 422
+    page = Screen(response.content.decode("utf-8"))
+    assert page.notices() == [WORDS[language]["story_not_saved"]]
+    assert page.said(
+        WORDS[language]["too_long"].format(limit=limit_of(trip, language)),
+        "p",
+        **{"class": "iv-field-notice"},
+    )
+    assert not [item for item in session.stored if item["function"] == "story"]
+
+
 # ------------------------------------------------------- what nobody sees --
 
 
