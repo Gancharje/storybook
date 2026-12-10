@@ -1446,6 +1446,25 @@ def test_ranked_names_an_unknown_template_id():
         matcher.ranked(ghost)
 
 
+def test_an_unknown_preference_id_is_a_warning_by_name():
+    """``preference`` is the plan's L5-authorized template ids; an id that
+    names no template the library holds is never a refusal of the page --
+    the ranking still returns its order -- but it is named in the warnings
+    of every ranked result (``unknown_preference``), so the plan's own
+    evidence cannot miss the id it asked for."""
+    results = []
+    for template_id in ("A01", "A02", "A03"):
+        template = library.template(template_id)
+        results.extend(matcher.match_unit(the_unit(template), template, an_a_pool(template_id)))
+    order = matcher.ranked(tuple(results), preference=("GHOST",))
+    assert [result.template_id for result in order] == ["A01", "A02", "A03"]
+    for result in order:
+        assert any(
+            warning.kind == "unknown_preference" and warning.template_id == "GHOST"
+            for warning in result.warnings
+        )
+
+
 def test_the_covering_panorama_ranks_before_the_disjoint_one():
     template = library.template("P05")
     edge = matcher.Candidate(

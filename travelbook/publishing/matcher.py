@@ -94,7 +94,7 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -318,12 +318,16 @@ class DecorFill:
 @dataclass(frozen=True, slots=True)
 class MatchWarning:
     """One honest defect of a matched choice that does not refuse it: a
-    resolution under the slot's ``min_dpi`` (the proof gate decides), or a
-    subject a disjoint panorama choice leaves in the strip it does not show."""
+    resolution under the slot's ``min_dpi`` (the proof gate decides), a
+    subject a disjoint panorama choice leaves in the strip it does not show,
+    or a ``preference`` id the plan asked for that names no template the
+    library holds (``unknown_preference`` -- the warning names the id in
+    ``template_id``; it is no slot's, so ``slot_id`` stays empty)."""
 
-    kind: str  # "low_dpi" | "strip_cut"
+    kind: str  # "low_dpi" | "strip_cut" | "unknown_preference"
     slot_id: str
     ppi: float | None = None
+    template_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1239,6 +1243,9 @@ def ranked(
     template, a panorama choice that covers the whole source before a
     disjoint one, then the declared variant order. Results that did not match
     are not ranked; the same inputs give the same order in any process. A
+    ``preference`` id that names no template the table knows is not a refusal
+    of the page: it is named in the warnings of every ranked result
+    (``unknown_preference``), so the plan's evidence carries the ask. A
     matched result or a history entry naming an id the table does not know
     is the named ``MatcherError``, never a ``KeyError``.
     """
@@ -1250,6 +1257,7 @@ def ranked(
     for item in history:
         if item not in table:
             raise MatcherError(f"the history names the unknown template {item!r}")
+    unknown_preferences = tuple(id for id in dict.fromkeys(preference) if id not in table)
 
     def variant_order(result: MatchResult, template: library.TemplateRecord) -> int:
         for position, variant in enumerate(template.variants):
@@ -1274,7 +1282,14 @@ def ranked(
             variant_order(result, template),
         )
 
-    return tuple(sorted(matched, key=key))
+    ordered = tuple(sorted(matched, key=key))
+    if not unknown_preferences:
+        return ordered
+    extra = tuple(
+        MatchWarning(kind="unknown_preference", slot_id="", template_id=template_id)
+        for template_id in unknown_preferences
+    )
+    return tuple(replace(result, warnings=result.warnings + extra) for result in ordered)
 
 
 def _window_groups_of(
