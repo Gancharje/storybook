@@ -395,12 +395,16 @@ class _ArtRoad:
         seed: int | None = None,
         references: tuple[Image, ...] = (),
         job: Any = None,
+        still_held: Any = None,
     ) -> Artwork:
         """One logical call, in the order of the module docstring. ``trip``
         is the caller's scope: its id is what the caller stores the picture
         under, and the road keeps nothing else of it. One call makes ONE
         attempt of the transport; asking again is the runner's decision, as
-        a new delivery."""
+        a new delivery. ``still_held`` is the caller's own check before that
+        attempt (L7, as the completer takes one): a job that is no longer
+        held, or of a revision no longer in force, pays nothing -- the fault
+        it raises is the caller's own and it propagates."""
         if operation not in OPERATIONS:
             raise config.ConfigError(f"the operation {operation!r} makes no image call")
         model, _capability, price = _configured(operation)
@@ -476,8 +480,24 @@ class _ArtRoad:
         config_version = config.version()
         job_pk = None if job is None else job.id
         job_id = None if job_pk is None else str(job_pk)
+        if job is not None and trip is not None and job.trip_id != trip.pk:
+            # (L7, as the completer refuses) A row leaves with its job, and a
+            # job with its trip: a job of another trip is a mistake of the
+            # caller, refused before any row is written and before anything
+            # is asked.
+            raise ValueError(
+                "the job belongs to another trip than the one given: nothing is written "
+                "and no call is made"
+            )
         hashes = tuple(hashlib.sha256(image.data).hexdigest() for image in references)
         with self._held(job_id):
+            if still_held is not None and job is not None:
+                # (L7) The caller's check before the one paid attempt: a job
+                # that is no longer held, or of a revision no longer in
+                # force, pays nothing more. The fault is the caller's own
+                # (the runner's conflict), and it propagates: nothing was
+                # written for this attempt yet.
+                still_held(job)
             recovered, attempt = self._previous(
                 operation,
                 digest,

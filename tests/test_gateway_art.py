@@ -1327,6 +1327,45 @@ def verdict_of(error, *, attempts=1):
     return _verdict(job, error, timezone.now())
 
 
+def test_a_delivery_of_a_job_whose_revision_moved_pays_nothing(
+    settings, tmp_path, trip, guard
+):
+    """L7: the caller's ``still_held`` check runs before the one paid
+    attempt, as the completer's does -- the redelivery of a job whose
+    revision moved, or that is no longer held, is refused by the caller's
+    own fault and pays nothing: no row, no reservation, no request."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+
+    def stale(job_):
+        raise ValueError("the revision moved under the delivery")
+
+    scripted = ScriptedImages()
+    with pytest.raises(ValueError):
+        ask(road(scripted, guard=guard), trip=trip, job=job, still_held=stale)
+    assert scripted.requests == [] and ModelCall.objects.count() == 0
+    assert budget.unended() == []
+
+
+def test_a_job_of_another_trip_is_refused_before_a_row(settings, tmp_path, trip):
+    """L7, as the completer refuses: a job of another trip than the one
+    given is a mistake of the caller, refused before any row is written and
+    before anything is asked."""
+    configure(settings, tmp_path)
+    from django.contrib.auth import get_user_model
+
+    from travelbook.trips import services
+
+    other = services.create_trip(
+        get_user_model().objects.create_user("another-owner"), language="en", consent=True
+    )
+    job = a_job(other)
+    scripted = ScriptedImages()
+    with pytest.raises(ValueError, match="another trip"):
+        ask(road(scripted), trip=trip, job=job)
+    assert scripted.requests == [] and ModelCall.objects.count() == 0
+
+
 def test_the_runner_pauses_on_a_budget_refusal():
     error = ApiError(
         budget.EXHAUSTED,
