@@ -28,8 +28,8 @@ from tests.test_interview_kit import new_key as new_key
 from tests.test_interview_kit import spicy as spicy
 from tests.test_web_interview import (
     PAGE_ROUTES,
-    Screen,
     WORDS,
+    Screen,
     csrf,
     first_choice,
     page_client,
