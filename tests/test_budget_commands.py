@@ -1179,6 +1179,35 @@ def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps, tri
     assert not BudgetLedger.objects.exists()  # ...and the ledger is not touched
 
 
+def test_the_rehearsal_keeps_nothing_through_a_real_refusal(caps, trip, tmp_path):
+    """(fix round) The rehearsal's rollback holds against a refusal that is
+    real, not stubbed: with no fixture answer to be had the transport refuses
+    the first call -- after the record of that call and the failed attempt's
+    own row stand -- and the rehearsal stops with the refusal in its document
+    and its exit, while its atomic block wipes what was begun: no row of a
+    call, of the ledger, or of a job."""
+    caps.PROJECT_BUDGET_USD = None
+    caps.LLM_MODE = "offline"
+    caps.RUNWARE_API_KEY = ""
+    answers = tmp_path / "answers"
+    answers.mkdir()  # a directory of no answers: the start check passes
+
+    out, code = the_gate_printed(
+        "--offline", "--trip", str(trip.id), "--model", GEMMA, "--fixtures", str(answers)
+    )
+
+    document = json.loads(out)
+    assert code == 1
+    assert document["stopped"] == "no_fixture (no_fixture)"
+    (model,) = document["models"]
+    (only,) = model["calls"]
+    assert only["observed"] == "no_fixture (no_fixture)"
+    assert Job.objects.count() == 0  # even the record of the first call is gone
+    assert ModelCall.objects.count() == 0  # the failed attempt's row went with it
+    assert not BudgetLedger.objects.exists()
+    assert not BudgetDecision.objects.exists()
+
+
 def test_a_candidate_the_snapshot_lists_without_prices_is_named_and_not_called(caps, trip):
     caps.PROJECT_BUDGET_USD = None
 
