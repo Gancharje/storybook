@@ -29,12 +29,16 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
+from django.conf import settings
+
 from travelbook.core.errors import unprocessable
 from travelbook.editorial.handlers import SnapshotSource, plan_handler
 from travelbook.gateway import runtime
 from travelbook.jobs import registry as jobs
 
 OPERATION = "l5_plan"
+# The setting that names the model of the operation (``gateway.config``).
+MODEL_SETTING = "RUNWARE_MODEL_L5"
 
 
 def _unbuilt_snapshot(trip, revision: int) -> Mapping[str, Any]:
@@ -84,9 +88,24 @@ class LazyCompleter:
         )
 
 
+def configured_model() -> str:
+    """The model configured for the plan. ``ValueError`` when none is: a
+    blank setting is refused where the maker runs -- at the start of the
+    process, the way the makers of the knowledge jobs read theirs
+    (``knowledge.l2.configured_model``) -- and never as a per-job retry of a
+    start-up mistake."""
+    model = str(getattr(settings, MODEL_SETTING, "") or "").strip()
+    if not model:
+        raise ValueError(f"no model is configured for L5 ({MODEL_SETTING})")
+    return model
+
+
 def register(build_snapshot: SnapshotSource | None = None) -> None:
     """Make the handler of ``l5_plan`` and register it. Called from the
-    ``ready`` of the app, in every process."""
+    ``ready`` of the app, in every process. The model of the operation is
+    read here, at the start: a blank setting ends the start with the error,
+    and a start that cannot make the handler registers nothing."""
+    configured_model()
     # Offline: the completer of the mode is made here, at the start. Live:
     # the lazy completer, resolved on its first call.
     complete = LazyCompleter() if runtime.mode() == "live" else runtime.default_completer()
@@ -94,4 +113,4 @@ def register(build_snapshot: SnapshotSource | None = None) -> None:
     jobs.register(OPERATION, handler)
 
 
-__all__ = ["OPERATION", "LazyCompleter", "register"]
+__all__ = ["MODEL_SETTING", "OPERATION", "LazyCompleter", "configured_model", "register"]

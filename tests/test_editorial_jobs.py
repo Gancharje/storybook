@@ -40,6 +40,24 @@ def sparse() -> dict:
     return json.loads((FIXTURES / "sparse_snapshot.json").read_bytes())
 
 
+def test_a_blank_model_is_refused_at_the_registration(trip, broker, settings, monkeypatch):
+    """A blank ``RUNWARE_MODEL_L5`` is refused when the plan job is
+    registered -- at the start of the process, where the maker runs, the way
+    the makers of the knowledge jobs read their model -- and never as a
+    per-job retry of a start-up mistake. Nothing is registered: a start that
+    cannot make the handler registers nothing."""
+    settings.RUNWARE_MODEL_L5 = "   "
+    before = dict(jobs_registry._handlers)
+    jobs_registry._handlers.pop(l5_job.OPERATION, None)
+    try:
+        with pytest.raises(ValueError):
+            l5_job.register(lambda *_: sparse())
+        assert l5_job.OPERATION not in jobs_registry.registered()
+    finally:
+        jobs_registry._handlers.clear()
+        jobs_registry._handlers.update(before)
+
+
 @pytest.mark.django_db(transaction=True)
 def test_a_budget_refusal_pauses_the_job_and_keeps_no_failure_of_the_plan(trip, broker, handlers):
     """The guard refuses the reserve (PR-07): the runner pauses the job -- no
