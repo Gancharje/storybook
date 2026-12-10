@@ -18,6 +18,7 @@ from datetime import timedelta
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
 from django.test import Client
 from django.utils import timezone
 
@@ -101,11 +102,111 @@ def test_a_successful_sign_in_forges_the_failures():
     assert failures("sign_in", "maria") == 0
 
 
-def test_what_is_kept_of_an_attempt_is_the_name_and_the_moment_alone():
-    accounts.record_sign_in_failure("maria")
+def test_what_is_kept_of_an_attempt_is_the_name_the_hashed_address_and_the_moment():
+    """The address a refusal came from is kept as a salted hash alone: the
+    clear text appears nowhere in the table, and the hash is not the address
+    read again."""
+    address = "203.0.113.7"
+    accounts.record_sign_in_failure("maria", address=address)
     (row,) = accounts_models.Attempt.objects.all()
     assert row.kind == "sign_in" and row.identity == "maria"
     assert row.created_at is not None
+    assert row.address_hash != "" and len(row.address_hash) == 64
+    assert address not in row.address_hash
+    assert address not in str(list(accounts_models.Attempt.objects.values()))
+    # The salt is the deployment's: the same address hashes the same way, and
+    # a refusal from another address keeps another hash.
+    accounts.record_sign_in_failure("maria", address=address)
+    accounts.record_sign_in_failure("maria", address="203.0.113.8")
+    hashes = {row.address_hash for row in accounts_models.Attempt.objects.all()}
+    assert len(hashes) == 2
+
+
+# --- The hold is the name and the address together (PR-30, second round) ------------
+
+
+def test_failures_from_one_address_do_not_hold_the_name_from_another():
+    """A third party from one address cannot lock the name out from another:
+    the hold counts the failures of the name from the address that made them,
+    and the right passphrase from another address signs in."""
+    for _ in range(accounts.SIGN_IN_FAILURES_LIMIT):
+        accounts.record_sign_in_failure("maria", address="203.0.113.7")
+    assert accounts.sign_in_throttled("maria", address="203.0.113.7")
+    assert not accounts.sign_in_throttled("maria", address="203.0.113.8")
+    assert not accounts.sign_in_throttled("maria")
+
+
+def test_a_name_refused_from_many_addresses_is_held_for_every_address():
+    """The name alone has a much higher bound: a distributed guess past it
+    holds the name whatever address the next attempt brings."""
+    for number in range(accounts.SIGN_IN_NAME_FAILURES_LIMIT):
+        accounts.record_sign_in_failure("maria", address=f"203.0.113.{number}")
+    assert accounts.sign_in_throttled("maria", address="203.0.113.200")
+
+
+def test_the_hold_tells_how_long_it_still_has():
+    """A held answer carries ``Retry-After`` — the seconds of the wait — and
+    the sentence names the minutes."""
+    User.objects.create_user("maria", password=PHRASE)
+    client = Client()
+    for _ in range(accounts.SIGN_IN_FAILURES_LIMIT):
+        assert sign_in(client, "maria", "a wrong passphrase").status_code == 200
+    held = sign_in(client, "maria", "a wrong passphrase")
+    assert held.status_code == 429
+    seconds = int(held["Retry-After"])
+    assert 0 < seconds <= accounts.SIGN_IN_FAILURE_WINDOW.total_seconds()
+    # The sentence the answer was built with: the minutes the wait names are
+    # the minutes the header counts.
+    assert accounts.throttle_message(timedelta(seconds=seconds)) in held.content.decode()
+
+
+def test_the_global_sign_up_hold_tells_how_long_it_still_has():
+    """The page's own hold, too: the answer carries ``Retry-After`` and the
+    sentence names the minutes."""
+    client = Client()
+    client.get("/accounts/signup/")
+    token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    for number in range(accounts.SIGN_UP_GLOBAL_FAILURES_LIMIT):
+        accounts.record_sign_up_failure(f"name-{number}", address="203.0.113.7")
+    held = client.post(
+        "/accounts/signup/",
+        {
+            "username": "a-name-nobody-tried",
+            "password": "a passphrase the person chose themselves",
+            "csrfmiddlewaretoken": token,
+        },
+        REMOTE_ADDR="203.0.113.7",
+    )
+    assert held.status_code == 429
+    assert int(held["Retry-After"]) > 0
+    assert "minutes" in held.content.decode()
+
+
+def test_a_hold_from_one_address_does_not_refuse_the_right_passphrase_from_another():
+    User.objects.create_user("maria", password=PHRASE)
+    attacker = Client()
+    for _ in range(accounts.SIGN_IN_FAILURES_LIMIT):
+        assert (
+            sign_in(attacker, "maria", "a wrong passphrase", address="203.0.113.7").status_code
+            == 200
+        )
+    assert sign_in(attacker, "maria", "a wrong passphrase", address="203.0.113.7").status_code == 429
+    # The person, from another address: the right passphrase signs in.
+    person = Client()
+    assert sign_in(person, "maria", PHRASE, address="203.0.113.8").status_code == 302
+    assert "_auth_user_id" in person.session
+
+
+def test_the_release_command_lets_a_name_sign_in_again():
+    User.objects.create_user("maria", password=PHRASE)
+    address = "203.0.113.7"
+    for _ in range(accounts.SIGN_IN_FAILURES_LIMIT):
+        accounts.record_sign_in_failure("maria", address=address)
+    assert accounts.sign_in_throttled("maria", address=address)
+    call_command("release_signin", "MARIA")
+    assert not accounts.sign_in_throttled("maria", address=address)
+    client = Client()
+    assert sign_in(client, "maria", PHRASE).status_code == 302
 
 
 # --- The throttle in front of signing up -------------------------------------------
@@ -141,12 +242,14 @@ def test_nothing_of_the_throttle_reaches_a_request_that_is_not_a_post():
 # --- The throttle as the pages answer -----------------------------------------------
 
 
-def sign_in(client, username, password):
+def sign_in(client, username, password, address=None):
     client.get("/accounts/login/")
     token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    extra = {} if address is None else {"REMOTE_ADDR": address}
     return client.post(
         "/accounts/login/",
         {"username": username, "password": password, "csrfmiddlewaretoken": token},
+        **extra,
     )
 
 
@@ -158,7 +261,9 @@ def test_the_sign_in_page_refuses_after_the_failed_attempts():
         assert response.status_code == 200
     held = sign_in(client, "maria", "a wrong passphrase")
     assert held.status_code == 429
-    assert accounts.THROTTLE_MESSAGE in held.content.decode()
+    assert accounts.throttle_message(
+        timedelta(seconds=int(held["Retry-After"]))
+    ) in held.content.decode()
     # Even the right passphrase waits for the window: the limit is what holds.
     assert sign_in(client, "maria", PHRASE).status_code == 429
     # And nobody is signed in: the session holds no account.
@@ -207,7 +312,9 @@ def test_the_sign_up_page_says_the_throttle_and_makes_no_account():
         assert attempt().status_code == 200
     refused = attempt()
     assert refused.status_code == 429
-    assert accounts.THROTTLE_MESSAGE in refused.content.decode()
+    assert accounts.throttle_message(
+        timedelta(seconds=int(refused["Retry-After"]))
+    ) in refused.content.decode()
     assert User.objects.count() == 1
 
 

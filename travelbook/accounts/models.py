@@ -67,7 +67,10 @@ class Attempt(models.Model):
     The throttle of ``travelbook.accounts.services`` counts these rows over a
     window: after the limit, the name — or, for sign-ups, the whole page —
     waits until the window has passed. A row holds the attempted name, lower
-    cased, and the moment: never a passphrase, never an invitation code.
+    cased, and the moment: never a passphrase, never an invitation code. The
+    client address is kept as a salted hash alone — the address itself is
+    never stored — so that a hold is the name and the address together, and
+    one address cannot lock a name out from another.
     Old rows are deleted when the next failure of their kind is written.
     """
 
@@ -78,6 +81,7 @@ class Attempt(models.Model):
     id = models.BigAutoField(primary_key=True)
     kind = models.CharField(max_length=8, choices=Kind.choices)
     identity = models.CharField(max_length=254)
+    address_hash = models.CharField(max_length=64, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
