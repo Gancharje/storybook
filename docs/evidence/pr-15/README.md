@@ -182,6 +182,11 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
 - The plans' out-of-force state is computed, not written (a plan row is
   written once); nothing of PR-14's dispatch was needed, and its records join
   the corpus at the rebase.
+- Carried (ruled at the integration of PR-16 and PR-19, with both lanes in
+  view): a plan in force whose draft names a request the person excluded
+  directly in the catalog offers an option that can only be refused --
+  `tests/test_interview_effects.py::test_a_draft_that_no_longer_names_a_
+  record_refuses_the_whole_answer` pins today's behaviour.
 - Full suite: not run locally, for CI (the Lead pushes the head; the result
   is CI's, and no number is invented here).
 
@@ -663,9 +668,12 @@ and `tests/test_migrations.py`, ruff, format, `makemigrations --check
   already get (F2) --, and `merge_memory` refuses the store's own read of the
   exclusion's set (`_excluded_refs`: the rows of the `exclude` commands, one
   query, where the import of `corrections` would run the wrong way round).
-  The row keeps its state (`active` stands; the reversible set is what the
-  readers honour, and `test_l4_validate.py::test_an_excluded_memory_is_
-  refused` stays as it is).
+  The row keeps its state (`active` stands; the set the readers honour is
+  the commands', and an exclusion has no way back -- `corrections.state`
+  folds the rows, and nothing of the fold removes one --, so the store keeps
+  the row and the readers keep it out; `test_l4_validate.py::test_an_
+  excluded_memory_is_refused` stays as it is; the seventh round trued this
+  sentence -- it said the set was reversible, F5).
 - L2 — three tests, one commit. `test_a_request_naming_a_record_the_person_
   excluded_is_refused` (`tests/test_l4_validate.py`): seen red first (1
   failed; the exact line: `assert codes(found) == ["ref"]` -- the request was
@@ -707,8 +715,11 @@ and `tests/test_migrations.py`, ruff, format, `makemigrations --check
   new test of the excluded hero was written with the change (before it, the
   same snapshot raised the bare `ValueError` the old test caught).
   `planning.snapshot` raises `ApiError("plan_input", ..., 422,
-  retryable=False)` naming the heroes that are no assets of the input; a
-  runner answers by planning again, not by asking the same input twice.
+  retryable=False)` naming the heroes that are no assets of the input;
+  nothing reads `plan_input` and nothing plans again here -- the runner
+  answers a 422 with FAILED, `retryable: False` (`jobs/runner.py`), and the
+  interview plans again when it is asked for (F8; the seventh round trued
+  this sentence -- it said a runner answers by planning again).
 - L7 — `test_the_context_reads_the_claims_of_every_memory_once`
   (`tests/test_l4_job.py`), in the style of M1's: seen red first (1 failed;
   the exact line: `assert len(three.captured_queries) ==
@@ -826,8 +837,12 @@ that cited the memory (the stand-in row the corrections' own tests write,
 `tests/test_corrections.py:397-417`) stands `excluded` by the closure of a
 real `exclude` of the story (`catalog.citing` + `catalog.exclude`,
 `travelbook/catalog/services.py:343-355`), and the drafts name that request.
-The plan cites none of what the command took, stays in force, and the answer
-is refused by the store as before: `record_claim` and `create_request` read
+The plan was read as citing none of what the command took, and stayed in
+force -- the reason the round then believed, and a gap the seventh round
+closed: the receipt named the request the closure stood `excluded`, but
+neither read that names a plan named a request until F2 made them (section
+15). The answer is refused by the store as before: `record_claim` and
+`create_request` read
 the request as no longer in force (`travelbook/catalog/refs.py:26`,
 `status != EXCLUDED`). Every assertion is kept verbatim: the 422
 `invalid_contract`, the option id, the paths `$.subject_ref` and
@@ -861,3 +876,120 @@ python -I tools/check_engineering_kit.py .    -> engineering kit: PASS  exit 0
 Commit of the round: `8a5babf` (the two tests re-staged; this section and
 `PROGRESS.md` are the records commit). The wider files and the full suite:
 CI.
+
+## 15. The seventh review round (2026-12-10, rulings F1–F9 and F8 of
+`zcode-env/reviews/pr-15-review-v6.md`, head `f640d72`)
+
+One commit per ruling, records last. The minimum local proof through
+`t2.sh`, each ruled test alone; red once before its fix, green once after.
+
+- F1 — `test_a_request_the_closure_took_out_of_the_book_is_no_available_one`
+  (`tests/test_l3_plan.py`): seen red first (1 failed; the exact line:
+  `assert str(services.ref_of(asked)) not in {row["id"] for row in
+  barred.source.available_requests}` -- the request the closure stood
+  `excluded` still rode in `available_requests`). `_requests` reads
+  `catalog.selectable(trip)` -- the catalog's own definition of what can
+  still be chosen; no second list of statuses in `planning`.
+- F2 — `test_a_plan_citing_a_request_the_closure_excluded_is_out_of_force`
+  (`tests/test_corrections.py`): seen red first (1 failed; the exact line:
+  `assert receipt["invalidated"]["plans"] == [str(plan.id)]` answering
+  `assert [] == [...]`). The excluded requests join both reads: the
+  receipt's `plans_citing` takes `taken["requests"]` into its set, and
+  `named_refs_of_trip` folds the new catalog read `citing_excluded` -- the
+  requests that stand `excluded` and cite what a command named. The two
+  re-staged interview tests stage what is left and true: the person excludes
+  the request directly in the catalog (`catalog.exclude(trip, [R])` -- no
+  command row, nothing named, the plan stays in force), and the stand-in
+  `ComponentRequest.objects.create` gave way to the public maker
+  (`knowledge.create_request`, the V08 payload naming the memory the scene
+  stands on -- same subject, scope, source, status); every assertion kept
+  verbatim (2 passed, 23 deselected; their red is the CI round's, section
+  14). The helper `barred` is gone: the third of the three false sentences
+  leaves with the helper it stood on.
+- F3 — `test_a_draft_whose_reference_is_spelled_otherwise_is_refused_all_
+  the_same` (`tests/test_interview_effects.py`, where P01 is the kit's real
+  upload, so the upper-cased spelling is one the reader normalizes): seen
+  red first (1 failed; `Failed: DID NOT RAISE ApiError` at the kit's
+  `refused` helper -- the draft whose subject spelled the excluded photo's
+  id upper-cased was accepted). `_claim_problems` compares the `Ref` the
+  reader returned, as `services._barred_request_problems` and
+  `l4._memory_problems` do.
+- F4 — `test_a_request_whose_sources_the_exclusion_bars_is_no_available_one`
+  (`tests/test_l3_plan.py`): the test that pins the sources leg -- a topic
+  request whose `source_refs` name the excluded photo is no available one
+  (1 passed; no red available: the behaviour stands, and the ruling names no
+  mutation). For claims the asymmetry stands on purpose -- a claim whose
+  subject or scope is in force may stand on its other sources, while a
+  request's sources are all the evidence it has; the sentence is owed at the
+  final truthing and is not said here twice.
+- F5 — `test_a_memory_the_person_excluded_takes_no_claims`
+  (`tests/test_knowledge.py`): seen red first (1 failed; `Failed: DID NOT
+  RAISE ApiError` at the `refused` helper, `tests/test_knowledge.py:65`).
+  `add_claims` holds the clause the other writers hold, and `_excluded_refs`
+  is gone -- one definition of the set remains (`_out_of_force_refs`), the
+  clause of `merge_memory` reads it. The sixth round's record said "the
+  reversible set" (section 13, L1): there is no way back
+  (`corrections.state` -- an exclusion has no way back, nothing of the fold
+  removes one); the sentence says so now.
+- F6 — `test_a_story_of_a_memory_the_person_excluded_names_it_no_more`
+  (`tests/test_l4_job.py`): seen red first (1 failed; the exact line:
+  `assert entry.data()["memory_ref"] is None` answering `assert
+  'memory:cc76...' is None` -- the excluded memory's reference rode in the
+  payload). `entry_of` drops `memory_ref` when the memory is barred;
+  `pending` reads the exclusion's set once and hands it to the entries and
+  the context alike.
+- F7 — `test_a_failure_of_one_moment_with_the_plan_is_shown_by_the_id`
+  (`tests/test_l3_plan.py`): seen red first (1 failed; the exact line:
+  `assert said == {...}` answering `assert None == {...}` -- the failure
+  written under the frozen moment of the plan itself was swallowed).
+  `_why` compares `(created_at, pk)`, the order the newest-row reads take.
+- F9 — `test_the_refusal_names_the_unknown_heroes_bounded`
+  (`tests/test_l3_plan.py`): seen red first (1 failed; the exact line:
+  `assert named.endswith("; and 2 more")` -- the message joined the caller's
+  seven heroes whole). `HEROES_NAMED = 5`, `HERO_NAMED_MAX_LENGTH = 80`, the
+  rest counted; the details carry the heroes whole.
+- F8 (records) — "16 queries for five answers" says six: the M1 test's
+  second boundary names the six answers the trip holds
+  (`tests/test_l4_job.py::test_the_state_costs_the_same_whatever_the_
+  boundary_named`); "a runner answers by planning again" said what nothing
+  does -- nothing reads `plan_input`; the runner answers a 422 with FAILED,
+  `retryable: False` (`jobs/runner.py`). The sentence of the L6 bullet
+  above, the same sentence in the PR-15 row of `PROGRESS.md`, and item 6 of
+  ADR-0044 say that now.
+
+The three false sentences of F2 trued: the reason of the CI round's
+re-staging (section 14) and the same sentence in the PR-15 row of
+`PROGRESS.md` carry the mark -- the closure's receipt named the request, but
+neither read that names a plan named a request until F2 made them --, and
+the third left with the helper. CARRIED (the Lead rules it at the
+integration of PR-16 and PR-19, with both lanes in view): a plan in force
+whose draft names a request the person excluded directly in the catalog
+offers an option that can only be refused --
+`tests/test_interview_effects.py::test_a_draft_that_no_longer_names_a_
+record_refuses_the_whole_answer` pins today's behaviour.
+
+Commands (through the lane wrapper, against `lane_b15`; once at the end, the
+five files the round changed, in one process):
+
+```
+bash lanes/t2.sh B15 tests/test_l3_plan.py tests/test_corrections.py \
+     tests/test_interview_effects.py tests/test_knowledge.py \
+     tests/test_l4_job.py -q
+215 passed                                             exit 0
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py -> OK (35 tests)          exit 0
+python -I tools/check_engineering_kit.py .    -> engineering kit: PASS  exit 0
+```
+
+Commits of the round: `9d9bb0f` (F1), `6580fb4` (F2), `72e2e25` (F3),
+`bc1e6da` (F4), `e13b6c6` (F5), `6768c80` (F6), `42cb361` (F7), `e6380d8`
+(F9), and this section with `PROGRESS.md` and `docs/decisions.md` as the
+records commit. The wider files and the full suite: CI. The full truthing of
+ADR-0044 and `PROGRESS.md` stays the lane's final move before the merge.

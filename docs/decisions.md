@@ -1994,8 +1994,11 @@ of `zcode-env/reviews/pr-15-review-v5.md`).**
 6. A hero that is no asset of the input is the named refusal `plan_input`,
    not retryable (L6): an excluded photo, a removed one -- a hero chosen is
    an active photo of the trip, so an excluded one is none -- makes no valid
-   plan, and the runner answers by planning again, not by asking the same
-   input twice. No caller passes heroes yet; the refusal stands ready.
+   plan. Nothing reads `plan_input` and nothing plans again here: the runner
+   answers a 422 with FAILED, `retryable: False` (`jobs/runner.py`), and the
+   interview plans again when it is asked for (the seventh round trued this
+   item -- it said the runner answers by planning again; F8). No caller
+   passes heroes yet; the refusal stands ready.
 7. The claims of the standing memories are one read for them all (L7), in
    the context of L4 as in the snapshot's read: not one query per memory.
 8. The records say what the code says: the docstrings of

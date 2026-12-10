@@ -472,9 +472,7 @@ def test_a_request_whose_sources_the_exclusion_bars_is_no_available_one(book):
         source_refs=[book.aliases[P01]],
     )
     standing = book.snapshot()
-    assert str(services.ref_of(asked)) in {
-        row["id"] for row in standing.source.available_requests
-    }
+    assert str(services.ref_of(asked)) in {row["id"] for row in standing.source.available_requests}
     corrections.create(
         book.trip,
         action="exclude",
@@ -499,9 +497,7 @@ def test_a_request_the_closure_took_out_of_the_book_is_no_available_one(book):
     memory_ref = str(refs.memory_ref(memory))
     asked = a_request_of(book.trip, subject_ref=memory_ref, scope_ref=book.aliases[TOPIC])
     standing = book.snapshot()
-    assert str(services.ref_of(asked)) in {
-        row["id"] for row in standing.source.available_requests
-    }
+    assert str(services.ref_of(asked)) in {row["id"] for row in standing.source.available_requests}
     receipt = corrections.create(
         book.trip,
         action="exclude",

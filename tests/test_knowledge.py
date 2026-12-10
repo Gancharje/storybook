@@ -37,10 +37,9 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import DuplicateLocalId, LocalIds, Ref, Verdict
-from travelbook.knowledge import corrections
+from travelbook.knowledge import corrections, services
 from travelbook.knowledge import models as knowledge
 from travelbook.knowledge import refs as knowledge_refs
-from travelbook.knowledge import services
 from travelbook.knowledge.models import (
     Claim,
     Evidence,
