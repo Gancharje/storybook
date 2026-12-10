@@ -317,3 +317,106 @@ tools/test_check_engineering_kit.py`: OK, exit 0; `python -I
 tools/check_engineering_kit.py .`: PASS, exit 0. Full suite: not run
 locally, for CI. `PROGRESS.md` is untouched: its truthing is the lane's
 final move.
+
+## The second round of 2026-12-10 (the review v2's rulings N1-N9, one commit each)
+
+The reviewer re-checked the fix round and found the leaf check green with the
+rule deleted again (N1) and the callout gate failing open for an empty or
+blank text (N2), two residues (F2's stable-id term, L4's `_CALLOUT` names
+clause), two records to true (N3, N4), two docstrings (N5, N6), a raise
+without a test and a too-narrow annotation (N7), an unpinned budget path
+(N8), and an ignored unknown `preference` id (N9). Every test red once (under
+the named mutation, or before the fix where the ruling changes behaviour) and
+green once; only `travelbook/publishing/matcher.py`,
+`tests/test_templates_matcher.py`, `docs/decisions.md` and this README carry
+the round; `PROGRESS.md` stays untouched.
+
+- N1 (the leaf must-use check re-pinned, F5's residue): a binding-constrained
+  pool whose first descent fills every slot and leaves the must-use zz out
+  (the first descent's details are the two S1 ones, so both caption bands
+  reject zz) -- `test_a_first_descent_that_leaves_the_must_use_out_
+  backtracks_to_place_it`: `matched`; `placed["d2_caption"] == "zz"`;
+  `unused == ("c2", "dB")`; `result.nodes == 13` (the one backtracking bound
+  the file lacked). GREEN at the head (1 passed); RED under the ruled
+  mutation (`matcher.py:1086` replaced by `return True`): `AssertionError:
+  assert 'c2' == 'zz'` (zz unused at 8 nodes); the line restored byte-for-byte
+  (`git -C lanes/W26 diff -- travelbook/publishing/matcher.py` prints
+  nothing); GREEN once more (2 passed with the re-pinned first-descent
+  scenario). The pool was found by analysis and confirmed by a probe against
+  the real matcher before the test was written.
+- N2 (the callout gate): `matcher.py:214` became the same blank test as
+  `:212` (one token: `not (self.text or "").strip()`), so a ready I05 whose
+  text is empty or blank is refused at the gate. The ruling's parametrized
+  test `test_a_ready_callout_with_an_empty_text_is_refused_at_the_gate`
+  (`["", "   ", "\n"]`) was RED before the fix (`DID NOT RAISE
+  MatcherError`, 3 failed) and GREEN after (5 passed with the textless
+  callout and empty-text gate tests). `docs/decisions.md:2627` and
+  `matcher.py:26-27` say what the gate refuses.
+- F2's residue (the stable-id term): the prime assertion could stay green
+  with the id term deleted -- a stable sort keeps the handed A01-A02-A03
+  order -- so `test_the_ranking_is_stable_and_prefers_the_authorized_forms`
+  gained a scrambled-handed assertion (the same three results handed
+  A02-A03-A01 still rank A01-A02-A03). RED under the named mutation (the
+  `result.template_id` term deleted from the key): `AssertionError: assert
+  ['A02', 'A03', 'A01'] == ['A01', 'A02', 'A03']`; term restored
+  byte-for-byte; GREEN (3 passed with the recency and density tests).
+- L4's residue (the `_CALLOUT` names clause): removed from
+  `test_the_matcher_takes_the_renderer_budget_whole`. The clause's rule --
+  the matcher takes the renderer's numbers whole, no mirror -- is the same
+  test's failable pin `callout_text_budget(big) == (46, 5)` (a re-introduced
+  mirror reds at the old 47); the namespace clause itself can never be red
+  under a term-deletion mutation (its violation is an addition), so in this
+  round's discipline it goes, and its docstring sentence says the pin is the
+  rule.
+- N3 (the spreads): `docs/decisions.md:2629` and this README's L8 record said
+  "P05, the only spread"; S08.json:9-10 declares `page_side` "spread" with
+  two pages too (the ADR's own item 5 always said both spreads,
+  `docs/decisions.md:2563`). The reason is trued: the two spreads, P05 and
+  S08, stop their slots on the zone's edge; the conclusion stands. N4 (the
+  stale cite): the comment at `matcher.py:882` no longer cites "(K7 6)" --
+  superseded by PR-25's catch-up, the renderer checks its box.
+- N5 (the callout-budget comment): says now what the code does -- the matcher
+  counts characters against the renderer's prose unit, the renderer measures
+  real widths at the drawing, and the tests pin the taken numbers against the
+  drawing itself. N6 (the module docstring, `matcher.py:50-51`): says the
+  candidates' order as L3 made it -- a must-use leads the candidates of any
+  slot it may fill, after the must-uses a protected candidate is tried first.
+- N7 (the skipped service page): `test_a_service_page_the_package_cannot_
+  draw_raises` asserts the named `MatcherError` when a service template's
+  decoration is unresolvable (P03 with a D99). The raise exists (probed:
+  `decor_unavailable: 'rule_1': unknown_decor: 'D99'`), so the test is GREEN
+  from its first run -- there was no red to build -- and the `match_unit`
+  docstring now says both facts: a skipped result carries the page's own
+  decor fills, and a service page the package cannot draw raises, no result
+  for a page that cannot print. The `candidates` annotation became
+  `Iterable[Candidate]`: the pool may be a generator consumed once, so the
+  `tuple | list` union was neither honest nor complete.
+- N8 (the budget's line-count path): `too_long` ("a" * 45) was refused by the
+  word rule alone -- one word past a line. `test_the_line_count_path_of_the_
+  callout_budget_is_no_fit_at_match_unit` pins the count: three short
+  paragraphs are three lines past the budget of two (every word within a
+  line), so the note is `NO_FIT` at `match_unit` where the same note in two
+  paragraphs matches. GREEN (2 passed with the word-rule test).
+- N9 (the unknown `preference` id): today an id that names no template was
+  silently ignored. Ruled and built: it is never a refusal of the page -- the
+  ranking still returns its order -- but the id is named in the warnings of
+  every ranked result (`test_an_unknown_preference_id_is_a_warning_by_name`:
+  RED before the fix, `assert False` -- no warning; GREEN after).
+  `MatchWarning` gained `template_id` (None for slot-bound warnings) and the
+  kind `unknown_preference`, whose `slot_id` stays empty: no slot is its own,
+  and the name is the id the plan asked for.
+- The two carried items of the review ("the stamp's word has no schema-v2
+  carrier; no protected flag on the matcher's input") were verified already
+  recorded in ADR-0057's left-open (`docs/decisions.md:2631`, added by the
+  fix round's amendment) with the review's framing (PR-23/PR-28 and PR-27 in
+  view); no further `docs/decisions.md` edit was needed beyond N2's and N3's
+  -- the round's constraint held.
+
+Commands and exit codes, one pytest process at a time:
+
+- `bash lanes/t2.sh W26 tests/test_templates_matcher.py -k test_a_first_descent_that_leaves_the_must_use_out_backtracks_to_place_it -q` -- 1 passed (head), then under the mutation 1 failed (`assert 'c2' == 'zz'`), then 2 passed (with the bounded scenario), exit 0.
+- `bash lanes/t2.sh W26 tests/test_templates_matcher.py -k test_a_ready_callout_with_an_empty_text_is_refused_at_the_gate -q` -- 3 failed (`DID NOT RAISE`) before the fix, 5 passed after, exit 0.
+- `bash lanes/t2.sh W26 tests/test_templates_matcher.py -k test_the_ranking_is_stable_and_prefers_the_authorized_forms -q` -- 1 passed, then under the mutation 1 failed (`['A02', 'A03', 'A01'] != ['A01', 'A02', 'A03']`), then 3 passed, exit 0.
+- `bash lanes/t2.sh W26 tests/test_templates_matcher.py -k test_an_unknown_preference_id_is_a_warning_by_name -q` -- 1 failed before the fix (`assert False`), 5 passed (the ranking group) after, exit 0.
+- The analysis probes of N1 and N7 ran as standalone `python -X utf8 -` scripts against the lane's own modules (matched at 13 nodes / `decor_unavailable` raised), not through the wrapper.
+- The whole file once at the end of the round -- `bash lanes/t2.sh W26 tests/test_templates_matcher.py -q`: 93 passed, exit 0. Then the five static commands: `ruff check` "All checks passed!", exit 0; `ruff format --check` all formatted, exit 0; `makemigrations --check --dry-run` "No changes detected", exit 0 (the same RuntimeWarning names the absent lane database); `python -I tools/test_check_engineering_kit.py` OK, exit 0; `python -I tools/check_engineering_kit.py .` PASS, exit 0. Full suite: not run locally, for CI.
