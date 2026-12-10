@@ -960,8 +960,9 @@ def named_refs_of_trip(trip) -> set[str]:
     # A request the closure stood excluded is what a command took out of force
     # as much as the record it cited (F2): a plan whose drafts name it stands
     # for a corpus that no longer stands. A request the person excluded over
-    # the catalog with no command behind it names nothing here -- nothing of
-    # what a command took (the carried item of F2).
+    # the catalog with no command behind it names nothing here while nothing
+    # it cites is named by a command; the read above adds it when one of its
+    # citations is (the carried item of F2).
     named.update(str(ref_of(asked)) for asked in catalog.citing_excluded(trip, named))
     return named
 

@@ -835,8 +835,9 @@ validate` refuses a new plan whose drafts name what the person excluded (L2,
 the record that leaves force outside the named set: a request of the trip
 that cited the memory (the stand-in row the corrections' own tests write,
 `tests/test_corrections.py:397-417`) stands `excluded` by the closure of a
-real `exclude` of the story (`catalog.citing` + `catalog.exclude`,
-`travelbook/catalog/services.py:343-355`), and the drafts name that request.
+real `exclude` of the story (`catalog.citing` at
+`travelbook/catalog/services.py:323-340` and `catalog.exclude` at
+`travelbook/catalog/services.py:363-375`), and the drafts name that request.
 The plan was read as citing none of what the command took, and stayed in
 force -- the reason the round then believed, and a gap the seventh round
 closed: the receipt named the request the closure stood `excluded`, but

@@ -144,8 +144,8 @@ def snapshot(
     of those photos, the claims of the trip that still stand, the heroes
     chosen so far (``selected_heroes``; none at the initial plan), the
     requests of the trip that can still be chosen (the catalog's own, F1), the
-    allowed components and the budget -- the
-    ``max_system_steps`` of the revision of the trip, less what was spent.
+    allowed components and the budget -- the ``max_system_steps`` of the
+    revision of the trip, less what was spent.
     What the person excluded (``knowledge.corrections.state``) stands out of
     it all: the photo out of the topic lists, out of the assets the call may
     name, and with its observations out of the related ones (F2), the claim

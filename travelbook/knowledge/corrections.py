@@ -27,15 +27,16 @@ first, then what cites them:
   candidate or an approved one). A protection and its withdrawal take nothing
   out of force;
 * the plans of the interview that cite anything out of force -- a funnel
-  about it, or a member of a variant's drafts or photo choices that names it
-  (W1: a memory the closure took out of force through the demotion chain
-  names the plans that cite it all the same) --: the answer of a command
-  lists the plans that cite what THAT command took out of force (F6), and
-  ``invalidated_plans`` reads, once per trip (W3), the plans that cite
-  anything any command has taken out of force: they are in force for a corpus that
-  no longer stands (``knowledge.planning`` answers None for them, the barrier
-  of the interview names the cause ``corrected``, and nothing reuses them),
-  and planning the interview again is the interview's (PR-11).
+  about it, or a member of a variant's drafts or photo choices that names it,
+  a request the closure stood ``excluded`` included (the request itself joins
+  the list, F2); a memory the closure took out of force through the demotion
+  chain names the plans that cite it all the same (W1) --: the answer of a
+  command lists the plans that cite what THAT command took out of force (F6),
+  and ``invalidated_plans`` reads, once per trip (W3), the plans that cite
+  anything any command has taken out of force: they are in force for a corpus
+  that no longer stands (``knowledge.planning`` answers None for them, the
+  barrier of the interview names the cause ``corrected``, and nothing reuses
+  them), and planning the interview again is the interview's (PR-11).
 
 What a correction names rides on its own row, and the readers of the trip
 honor it: an answer a ``correct`` or an ``exclude`` names is covered
@@ -276,8 +277,9 @@ def invalidated_plans(trip) -> list[Plan]:
     """The accepted plans of the trip that a command of the person named (Q1):
     a plan is named when it cites the record a command named, or a memory made
     from a corrected or excluded answer, or a memory holding a corrected claim,
-    or a memory the closure of a command took out of force (W1). What the
-    commands name is the store's one read for the trip
+    or a memory the closure of a command took out of force (W1), or a request
+    the closure stood excluded -- the request itself joins the list (F2).
+    What the commands name is the store's one read for the trip
     (``knowledge.services.named_refs_of_trip``, W3), once per trip, whatever
     the command rows number -- the one read ``knowledge.planning`` makes. The
     receipt of a command names its own reach instead, per command (F6): the
