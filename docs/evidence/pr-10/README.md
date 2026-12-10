@@ -59,6 +59,147 @@ and the head it names is `dd31542`.
 - `dd31542` PR-10: The migration test as the formatter has it
 - this file's commit, the records of the sixth round — the last commit (P6); the head these records name is `dd31542`
 
+The move onto PR-09's head `6378945` replayed the commits above (see the
+section at the end); its own two are recorded there (`f896a14`, `7a74c81`).
+The small round of 2026-12-10 (the two rulings on the moved head) adds:
+
+- `017b73e` PR-10: the call of L3 asks for bare JSON, as L1 and L2 ask their own (R1)
+- `210a95f` PR-10: the start registers the handler of the plan, as it registers L1 and L2 (R2)
+- `8b7fd44` PR-10: the imports of the registration test sort as ruff reads them
+- this file's commit, the records of the third and the fourth rounds — the
+  last commit; the head these records name is the one this commit carries
+  (see Git)
+
+The fourth round on the small round's head (the review of v6 — FIX FIRST,
+no HIGH; the rulings M1–M3 and L1–L4) adds:
+
+- `6510f7eb` PR-10: the repair of the L3 call is paid only while the revision holds (M1)
+- `0a8d0870` PR-10: the paid answer of a plan is kept before it is applied (M2)
+- `201d88a3` PR-10: the start-up's live half and the runner's delivery have their tests (M3)
+- `46879053` PR-10: a pause or a wait of the gateway is no failure of the plan (L1)
+- `3a6dd609` PR-10: the maker refuses a blank model id and resolves the setting when made (L2)
+- `411e00f1` PR-10: no paid call of L3 inside a transaction (L3)
+- `0e9bd578` PR-10: the docstrings say what is true now (L4)
+- `6088ea26` PR-10: ruff (the four format hunks and the sorted import of this round's file)
+
+## The small round of 2026-12-10 (two rulings, lane moved onto PR-09's head)
+
+R1 — the L3 call asks for bare JSON (`017b73e`). `JSON_OUTPUT =
+{"type": "json_object"}` is defined in `travelbook/interview/l3_job.py` as L1
+(`l1_job.py:81`) and L2 (`l2_job.py:61`) define theirs, and the one logical
+call of L3 — the first attempt AND the repair — is asked inside `with
+response_format(JSON_OUTPUT):` (`travelbook/gateway/interface.py` frame;
+`gateway/interface.py` itself untouched). Test:
+`tests/test_l3_job.py::test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt`
+(the twin of the base's L1/L2 tests, real completer over the `Scripted`
+transport, NOT_JSON then a valid answer): red first at
+`assert script.requests[0].response_format == asked` — `assert None ==
+{'type': 'json_object'}`; green after (the whole `tests/test_l3_job.py`, 39
+passed then 40 with the R2 test).
+
+R2 — the handler of the plan is registered at the start (`210a95f`).
+`InterviewConfig.ready` (`travelbook/interview/apps.py`) calls
+`l3_job.register(registry, completer, model_id=l3.configured_model())`, the
+completer of the mode exactly as `l2_job.register` builds it for L2 (offline:
+`runtime.default_completer()`; live: the `_LazyCompleter` of `l1_job`), and
+the model id the settings name for L3 — at this head L3 runs on L2's model
+(`deepseek:v4@flash`, the default of `RUNWARE_MODEL_L2` and
+`RUNWARE_MODEL_L3`; said in `l3_job.register`'s docstring). The stale
+sentences of `travelbook/knowledge/apps.py` say what is true now. Test:
+`tests/test_l3_job.py::test_the_plan_is_registered_at_the_worker_start`
+(modeled on the base's L1 registration test; offline, no network client — the
+completer of the mode is stood in for): red first at `assert "l3" in
+job_registry.registered()` — `assert 'l3' in ('l1', 'l1_barrier', 'l2')`;
+green after (40 passed in `tests/test_l3_job.py`; `tests/test_architecture.py`
++ `tests/test_settings.py` 200 passed, 1 skipped). The runner's checkpoint
+was still not handed over at that head — `l3_job.register` and
+`make_handler` had no `checkpoint=`, and L3 checkpointed no answer; the
+fourth round hands the runner's checkpoint to the job (M2 below).
+
+## The fourth round of 2026-12-10 (M1–M3, L1–L4, on the small round's head)
+
+M1 — the repair is paid only while the revision holds (`6510f7eb`). The one
+call of `travelbook/interview/l3_job.py` passes `still_held=` calling
+`trips.revision_in_force(trip, expected_revision=job.revision)` — the same
+read the call is opened with, run by the completer before every attempt, the
+repair included — and `Repairing.__call__` in `tests/l3.py` takes
+`still_held=None` and runs it before building the answer. Test:
+`tests/test_l3_job.py::test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt`
+(a scripted transport whose first answer moves the trip to revision 2
+(`move_on`) and answers NOT_JSON, whose second is valid): red first at
+`assert len(transport.requests) == 1` — `assert 2 == 1` — green after:
+exactly 1 request, one `ModelCall`, no plan row; the whole file 45 passed.
+(Today the second attempt was paid after the revision had moved;
+`planning.apply` then conflicts with the moved revision anyway, so the
+"stored plan" the review expected is not what happens — the red was
+the second paid request.)
+
+M2 — a paid answer is kept before `apply` (`0a8d0870`). The maker takes
+`checkpoint=` (`jobs.services.checkpoint`); the handler reads `job.result`
+for what its exact prompt paid for on an earlier attempt (`ANSWERS_KEY =
+"l3_answers"`, the `_prompt_key` of the prompt under the versions,
+`_kept_answers` — L2's pattern, one call); `ready()` passes
+`job_services.checkpoint` to `register`. Test:
+`tests/test_l3_job.py::test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises`
+(`planning.apply` raises once after the call was accepted; the handler is
+run twice on one job row): red first at the new signature —
+`TypeError: make_handler() got an unexpected keyword argument 'checkpoint'`
+(a `planning.apply` that raises once was paid for twice at the head: what
+the call bought was never kept before the commit) — green after: one
+call, the kept answer committed on the second run (`reused == False`, one
+accepted plan).
+
+M3 — the live half of `ready()` is run by a test, and a delivered job runs
+through the real runner (`201d88a3`). The three twins of L2's registration
+tests: (a) a blank `RUNWARE_MODEL_L3` — `ready()` on a cleared registry
+raises naming the setting and registers nothing; (b) live mode with
+`runtime.default_completer` stood in for by one that raises when called —
+`l3` is registered, the stand-in is not called; (c) an `l3` job delivered
+through the REAL runner on the registered handler (offline fixture
+completer) — one call, one plan row. Red once for (a): `ready()` made a
+bare `return` — `assert 'l3' in ('l1', 'l1_barrier', 'l2')`; red once for
+R1's format test: the `with response_format(JSON_OUTPUT):` at the call site
+dedented — `assert None == {'type': 'json_object'}`; both restored
+byte-for-byte (the diffs empty) and green after (45 passed at the commit).
+
+L1 — a pause or a wait of the gateway is no failure of the plan
+(`46879053`). `_keep_failure` returns for `PAUSE_CODES` and `WAIT_CODES`
+(`travelbook.jobs.runner`), as L1's and L2's do. Test (the twin of L2's
+`test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attempt`):
+`tests/test_l3_job.py::test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt`
+— the real completer over the `Scripted` transport with the limiter's text
+place taken (`busy`), the job through the real runner: red first at
+`assert Plan.objects.filter(trip=trip).count() == 0` — `assert 1 == 0` (a
+failed row was kept) — green after: no failed row, `waits == 1`,
+`error_code == "busy"`, `retryable`, one attempt, nothing asked.
+
+L2 — the maker's model guard (`3a6dd609`). `make_handler` refuses an
+explicitly blank `model_id` and resolves `RUNWARE_MODEL_L3` when it is
+made, as L1's and L2's makers do. Tests (the twins of L1's): `tests/
+test_l3_job.py::test_without_a_model_configured_the_handler_is_refused_when_it_is_made`
+and `::test_a_blank_model_id_is_refused_when_the_maker_is_made`: red first —
+`DID NOT RAISE ValueError` on both — green after: nothing asked, nothing
+kept.
+
+L3 — no paid call inside a transaction (`411e00f1`). `plan(job)` refuses
+with `RuntimeError` when `connection.in_atomic_block`, before anything is
+read, as L1 and L2 refuse their own — a caller inside a transaction cannot
+hold the row lock of the trip across the paid call. Test (the twin of L2's
+`test_the_handler_refuses_to_pay_inside_a_transaction`): `tests/
+test_l3_job.py::test_the_handler_refuses_to_pay_inside_a_transaction`: red
+first — `DID NOT RAISE RuntimeError` — green after: no call, no plan row.
+
+L4 — the docstrings say what is true now (`0e9bd578`): the module docstring
+of `l3_job.py` (registration at the application's start with the completer
+of the mode and the runner's checkpoint; the gateway's real completer in
+production; the runner's refusals known by their codes only) and the
+docstring of `tests/l3.py` ("the gateway does not exist on this lane" →
+the gateway is exercised through its real completer and limiter, no model
+called).
+
+Carried, not built, recorded: nothing enqueues `l3` — PR-11/PR-19 say who
+does (the delivered-job test of M3 enqueues a job of its own).
+
 ## What "in force" means (after O2)
 
 A plan is in force when it is the accepted plan of the trip's current
@@ -116,6 +257,8 @@ Through the lane wrapper, one pytest process at a time:
 - `python -m ruff check .` → `All checks passed!`, exit 0. `python -m ruff format --check .` → 226 files already formatted, exit 0 (after reformatting `tests/test_migrations.py`).
 - `python manage.py makemigrations --check --dry-run` → `No changes detected`, exit 0.
 - `python -I tools/test_check_engineering_kit.py` → `OK` (35 tests), exit 0. `python -I tools/check_engineering_kit.py .` → `PASS`, exit 0.
+- The fourth round's proofs, through the lane wrapper (`bash lanes/t2.sh B2 <the tests of each ruling> -q`), red then green: M1 `assert 2 == 1`; M3 (`a`) `assert 'l3' in ('l1', 'l1_barrier', 'l2')` and the R1 format mutation `assert None == {'type': 'json_object'}` — both restored byte-for-byte, diffs empty, re-green; L1 `assert 1 == 0`; M2 `TypeError: ... unexpected keyword argument 'checkpoint'`; L2 and L3 `DID NOT RAISE`; M3 (b)/(c) and L4 green as written. Red exits 1, green exits 0; the whole `tests/test_l3_job.py` grew 45 → 46 → 48 → 49 passed over the round.
+- The final proof on the round's head (before the records commit): `bash lanes/t2.sh B2 tests/test_l3_job.py tests/test_l3_interview.py tests/test_jobs_worker.py tests/test_jobs_services.py tests/test_architecture.py -q` → 264 passed, exit 0. Static once at the end of the round: the five commands of the engineering rules → `All checks passed!` and format clean and `No changes detected` and `OK` and `PASS`, all exit 0.
 
 ## Decisions recorded
 
@@ -134,9 +277,11 @@ and for the session of PR-11.
 
 ## Known not done
 
-- The handler `l3` runs when the runner (PR-05) and the gateway (PR-06) are
-  integrated; `interview.apps` carries the registration seam. `stage_status`
-  of `planning_interview` is the runner's (PR-05).
+- The handler `l3` is registered at start-up (`interview.apps.ready`, with
+  the completer of the mode and the runner's own checkpoint), and a job
+  delivered through the real runner is proved on this branch (M3); nothing
+  enqueues `l3` yet — PR-11/PR-19 say who does (carried, recorded).
+  `stage_status` of `planning_interview` is the runner's (PR-05).
 - `job.payload` carries `spent_steps` and `selected_heroes` when PR-11
   supplies them at a replan.
 - The compaction budget, framing and rung measures are re-tuned at
@@ -222,8 +367,7 @@ green after); `ruff check .` → `All checks passed!`, 0;
 commands → `OK` and `engineering kit: PASS`, 0. The full suite: not run
 locally, for CI.
 
-Reported for the reviewer, not changed: the call of L3 passes no
-`response_format`, where the base's L1 and L2 ask the JSON output format on
-every attempt including the repair (the base's frame since PR-08's live
-probe and PR-09's T1/T2); adopting it is this PR's own design change and is
-not taken in this round.
+Reported for the reviewer at the moved head, and taken in the small round
+that follows (`017b73e`): the call of L3 passes no `response_format`, where
+the base's L1 and L2 ask the JSON output format on every attempt including
+the repair (the base's frame since PR-08's live probe and PR-09's T1/T2).

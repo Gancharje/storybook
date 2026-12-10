@@ -2107,6 +2107,19 @@ that the trip context cost no steps, and that an empty plan was accepted.
     refused at both drafts: an option of a `photo` variant carries no
     claim draft and no request draft — the choice there is the photo.
 
+13. The job pays the model once per prompt, and only while its revision
+    holds (the fourth round of PR-10). The answer of a call is kept with
+    the job the moment it is paid — the runner's own checkpoint
+    (`jobs.services.checkpoint`), under `l3_answers` on `job.result`,
+    keyed by the hash of the exact prompt under the versions — and
+    read before any call: a delivery that lost the commit after it paid
+    asks nothing again, one prompt of one job is paid for once (as L1 and
+    L2 keep their own). The revision in force is read before every
+    attempt, the repair included (`still_held`), so a trip edited while
+    a refused attempt was on its way pays for no repair; and a refusal
+    the gateway pauses or waits on keeps no failure row — nothing
+    was paid that the job could use.
+
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the
 grouping, of the memories it stands on or of the versions takes it out of
