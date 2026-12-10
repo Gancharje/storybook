@@ -516,6 +516,19 @@ def test_a_call_timeout_that_is_not_a_positive_number_is_refused_at_the_start():
         config.verify(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=0))
 
 
+def test_an_unreadable_snapshot_does_not_swallow_a_bad_timeout(tmp_path):
+    """(L9) The timeout check runs whatever the snapshot says: with a
+    snapshot that cannot be read AND a timeout that is not a positive number,
+    both problems are named (today the early return for the unreadable
+    snapshot ended the check before the timeout)."""
+    missing = tmp_path / "missing.json"
+    problems = config.problems(
+        namespace(MODEL_CONFIG_PATH=missing, **LIVE, RUNWARE_TEXT_TIMEOUT_SECONDS=0)
+    )
+    assert any(line.startswith("MODEL_CONFIG_PATH") for line in problems)
+    assert "RUNWARE_TEXT_TIMEOUT_SECONDS: a positive number of seconds, got 0" in problems
+
+
 # --- As real processes: the start-up ------------------------------------------------------
 
 

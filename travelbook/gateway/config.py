@@ -465,6 +465,20 @@ def problems(settings: object) -> list[str]:
     paid = llm_mode == "live" or art_provider == "runware"
     path = getattr(settings, "MODEL_CONFIG_PATH", None)
     found.extend(bound_problems(path))
+    # The seconds one call may take: read by the transport from the settings
+    # (the live run of 2026-12-10 needed a diagnostic timeout an operator
+    # could not set -- the constants of the transport were), so a value that
+    # is not a positive number is refused at the start, as the rest of what
+    # the gateway reads is. The check runs whatever the snapshot says: the
+    # read of the snapshot ends this function early in a paid mode, and a
+    # bad timeout must be named all the same (ruling L9). A setting that is
+    # absent stands at the transport's own constant, and is refused nowhere.
+    for name in ("RUNWARE_TEXT_TIMEOUT_SECONDS", "RUNWARE_VISION_TIMEOUT_SECONDS"):
+        value = getattr(settings, name, None)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            found.append(f"{name}: a positive number of seconds, got {value!r}")
     try:
         document = _read(path)
     except ConfigError as error:
@@ -496,19 +510,6 @@ def problems(settings: object) -> list[str]:
         and base.rstrip("/") != configured_base.rstrip("/")
     ):
         found.append("RUNWARE_BASE_URL: differs from the api_base of the model snapshot")
-
-    # The seconds one call may take: read by the transport from the settings
-    # (the live run of 2026-12-10 needed a diagnostic timeout an operator
-    # could not set -- the constants of the transport were), so a value that
-    # is not a positive number is refused at the start, as the rest of what
-    # the gateway reads is. A setting that is absent stands at the transport's
-    # own constant, and is refused nowhere.
-    for name in ("RUNWARE_TEXT_TIMEOUT_SECONDS", "RUNWARE_VISION_TIMEOUT_SECONDS"):
-        value = getattr(settings, name, None)
-        if value is None:
-            continue
-        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
-            found.append(f"{name}: a positive number of seconds, got {value!r}")
 
     for name in dict.fromkeys(MODEL_SETTINGS.values()):
         model = str(getattr(settings, name, "") or "").strip()
