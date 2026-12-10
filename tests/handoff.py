@@ -181,12 +181,19 @@ def digest_of_copies() -> dict[str, str]:
 # runtime prompts: never edit the v1.3 baseline in place -- a revision is a new
 # version in code with its own hash, and the baseline keeps the v1.3 hashes as
 # the immutable A/B baseline. Each entry is ``(what and why, SHA-256 of the
-# copy as it runs)``; the tests that pin provenance read it.
+# copy as it runs)``; the tests that pin provenance read it. The revision of
+# PR-08 is the second of the file: ruling L2 (the live probe of 2026-12-09)
+# stated the form of a new local id, ruling N1 (the live gate of 2026-12-10)
+# stated the size the answer is asked for. The version that runs --
+# ``common.md`` and the revised ``l1.md`` hashed together, the prompt version
+# on every row -- is ``289bdc39…``, pinned by ``tests/test_l1_prompt.py``.
 PROMPT_REVISIONS: dict[str, tuple[str, str]] = {
     "prompts/runtime/l1.md": (
-        "PR-08, ruling L2 of the live probe of 2026-12-09: the form of a new "
-        "local id, stated in one sentence with examples",
-        "1a4cbf1be9e75711e64ece4efb368374c19827d6e35aec07dfa6f44aa7bd860e",
+        "PR-08, rulings L2 and N1 of the live probe and gate of 2026-12-09/10: "
+        "the form of a new local id, stated in one sentence with examples; the "
+        "size the answer is asked for, stated as numbers -- at most 8 "
+        "observations, at most 8 objects, at most 3 requests",
+        "cd4c788a359583816ec0c4530e8e3d76387bbb33103036849f6012e69bf61756",
     )
 }
 

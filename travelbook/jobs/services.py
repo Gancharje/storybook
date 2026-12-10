@@ -273,6 +273,13 @@ def trip_state(trip_id) -> tuple[int, bool] | None:
 RECORD_OPERATION = "probe"
 
 
+def constraint_of(error: IntegrityError) -> str | None:
+    """The name of the constraint the database refused, as the driver
+    (psycopg 3) exposes it on the error the ``django.db`` wrapper carries as
+    its cause; ``None`` when it names none."""
+    return getattr(getattr(error.__cause__, "diag", None), "constraint_name", None)
+
+
 def record(trip_id, *, input_hash: str) -> Job:
     """A job that is a record, not work: the row a call that is made in this
     very process -- the paid gate of PR-07 -- leaves with, ended at once, so
@@ -290,7 +297,8 @@ def record(trip_id, *, input_hash: str) -> Job:
     already holds -- one key, one record (ruling of the live run of
     2026-12-09): the call it stands for was recorded once, and is not
     recorded again; the refusal names it, and is never the database's
-    traceback.
+    traceback. Any other integrity error of the database is raised as it
+    is: it is not a taken key, and must not be named one.
     """
     if not isinstance(input_hash, str) or len(input_hash) != 64:
         raise ValueError("the hash of the input is a text of 64 characters")
@@ -311,15 +319,22 @@ def record(trip_id, *, input_hash: str) -> Job:
                 started_at=now,
                 finished_at=now,
             )
-    except IntegrityError:
-        # The key is taken: a record of this logical call stands for the trip
-        # and its revision already. A record is one call's own row -- the
-        # caller is refused by name (ruling of the live run of 2026-12-09),
-        # never left with the database's traceback to catch.
-        raise LookupError(
-            "A record of this key already exists for the trip and its revision: "
-            "the call was recorded once, and is not recorded again."
-        ) from None
+    except IntegrityError as error:
+        # The key is taken, and the key alone: a record of this logical call
+        # stands for the trip and its revision already. A record is one
+        # call's own row -- the caller is refused by name (ruling of the live
+        # run of 2026-12-09), never left with the database's traceback to
+        # catch. The constraint is read the way the driver exposes it, on the
+        # error the ``django.db`` wrapper carries as its cause: a violation
+        # of any other constraint -- a check, a not-null, a foreign key -- is
+        # the database's own and is raised as it is.
+        constraint = constraint_of(error)
+        if constraint == "jobs_job_key":
+            raise LookupError(
+                "A record of this key already exists for the trip and its revision: "
+                "the call was recorded once, and is not recorded again."
+            ) from None
+        raise
 
 
 def revision_advanced(trip, revision: int) -> int:
@@ -501,11 +516,12 @@ def _locked(trip, job_id) -> tuple[tuple[int, bool], Job]:
 
 
 def _queued(job: Job, now: datetime) -> None:
-    """Queue the job again. Its message is sent at the commit when its time
-    has come — most jobs were scheduled for none — and otherwise when it
-    comes, by the reconciler (``reconcile``): a job that was scheduled for a
-    later moment keeps its time, and resumed before it does not run early.
-    ``job`` is the row as it is, locked by the caller."""
+    """Queue the job again: a new series of attempts and waits starts, so the
+    waits that ended it are not carried over (ruling L1). Its message is sent
+    at the commit when its time has come — most jobs were scheduled for none —
+    and otherwise when it comes, by the reconciler (``reconcile``): a job that
+    was scheduled for a later moment keeps its time, and resumed before it
+    does not run early. ``job`` is the row as it is, locked by the caller."""
     due = job.run_after is None or job.run_after <= now
     Job.objects.filter(pk=job.pk).update(
         status=Status.QUEUED,
@@ -515,6 +531,7 @@ def _queued(job: Job, now: datetime) -> None:
         error_code="",
         reason="",
         finished_at=None,
+        waits=0,
         # Written with the row: the message follows at the commit. A row that
         # says its message went and got none is the job the reconciler hands
         # over again.

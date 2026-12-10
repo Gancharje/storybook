@@ -24,7 +24,7 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway import budget, completer, limiter
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import BudgetLedger, CallPlace, ModelCall
-from travelbook.gateway.transport import TransportError, Usage
+from travelbook.gateway.transport import RATE_LIMITED, TransportError, Usage
 from travelbook.jobs import runner
 from travelbook.jobs.models import Job
 
@@ -427,8 +427,10 @@ def test_the_codes_the_runner_acts_on_are_the_codes_the_gateway_refuses_with():
     in the runner; this test holds it to the codes the gateway writes."""
     assert {budget.EXHAUSTED, budget.FROZEN, completer.RESULT_ACCEPTED} == runner.PAUSE_CODES
     # ``attempt_underway`` is the code of the reserve's own refusal of a row
-    # that another end of the call stands in the place of (gateway.budget).
-    assert {limiter.BUSY, "attempt_underway"} == runner.WAIT_CODES
+    # that another end of the call stands in the place of (gateway.budget);
+    # ``rate_limited`` is the provider's own 429, a category of the transport
+    # (a wait since the live gate of PR-09, 2026-12-10: the call did not run).
+    assert {limiter.BUSY, "attempt_underway", RATE_LIMITED} == runner.WAIT_CODES
 
 
 @pytest.mark.parametrize("retry_after", [0.0, 0.4, 7.5, 60.0])

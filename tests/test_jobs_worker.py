@@ -1013,16 +1013,22 @@ def test_a_refusal_that_may_not_be_retried_fails_the_job_once(trip, broker, froz
 
 
 def test_the_wait_the_provider_names_is_kept_and_is_capped(trip, broker, frozen, handlers):
+    """A 429 the provider answers with a wait of its own (``rate_limited``)
+    is a wait as ``busy`` is (the live gate of PR-09, 2026-12-10): the call
+    did not run, so no attempt is spent and the wait is counted on the job --
+    at the delay the provider named, kept as it stands, and never longer than
+    the longest wait of the runner."""
     job = support.queued(trip, handlers(the_provider_names_its_wait))
     assert tasks.run(str(job.pk)) == FAILED
     row = support.fresh(job)
-    assert (row.retryable, row.error_code) == (True, "rate_limited")
+    assert (row.status, row.attempts, row.waits, row.retryable) == (FAILED, 1, 1, True)
+    assert row.error_code == "rate_limited"
     assert row.retry_after == frozen.at + timedelta(seconds=40)
     other = support.queued(trip, handlers(the_provider_names_an_endless_wait))
     assert tasks.run(str(other.pk)) == FAILED
-    assert support.fresh(other).retry_after == frozen.at + timedelta(
-        seconds=settings.JOBS_RETRY_MAX_SECONDS
-    )
+    row = support.fresh(other)
+    assert (row.attempts, row.waits) == (1, 1)
+    assert row.retry_after == frozen.at + timedelta(seconds=settings.JOBS_RETRY_MAX_SECONDS)
 
 
 @pytest.mark.parametrize(
@@ -1081,6 +1087,103 @@ def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, f
     assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
     assert row.waits == runner.MAX_WAITS
     assert "busy" in row.reason and "resume the job" in row.reason
+    assert row.error == "" and row.result == {}
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
+
+
+def test_a_job_that_paused_for_waits_counts_anew_when_it_is_resumed(trip, broker, frozen, handlers):
+    """(L1) ``resume`` queues the job for a new series and the waits count
+    anew: a job that paused past the bound of waits does not pause again on
+    the first wait of the next series (today the row still read ``MAX_WAITS``
+    and the wait after it paused: 21 -> pause)."""
+    operation = handlers(the_gateway_has_no_place)
+    job = support.queued(trip, operation)
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(30)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    assert tasks.run(str(job.pk)) == Status.PAUSED  # the wait after the bound
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    # A person resumes the job: it is queued again and its waits count anew.
+    assert services.resume(trip, job.pk).status == Status.QUEUED
+    row = support.fresh(job)
+    assert row.waits == 0
+
+    # ONE wait of the new series does not pause the job again (today the row
+    # still read MAX_WAITS and this wait past it paused the job again).
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.waits) == (FAILED, 1)
+
+
+def test_a_rate_limited_call_waits_and_then_succeeds_untouched(trip, broker, frozen, handlers):
+    """(the live gate of PR-09, 2026-12-10) The provider's 429 used to cost
+    the job its attempts: the fourth attempt of the grouping ended
+    ``rate_limited`` and the job FAILED with its attempts used up. A rate
+    limit of the provider is a wait, not a spent attempt: the job waits, is
+    asked again at the wait named, then succeeds -- and the wait spent
+    nothing of it. The row reads 2 at the end because every delivery counts
+    one attempt; a wait on a job's first delivery leaves the row reading 1
+    (the count the claim made is given back, never below 1:
+    ``jobs_job_attempts`` forbids 0, models.py)."""
+    asked = []
+
+    def fourth_answers(job):
+        asked.append(1)
+        if len(asked) == 1:
+            raise ApiError(
+                "rate_limited",
+                "The model provider is busy; the request did not run. Try again later.",
+                429,
+                {"retry_after_seconds": 30},
+                retryable=True,
+            )
+        return {"ok": True}
+
+    job = support.queued(trip, handlers(fourth_answers))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits) == (FAILED, 1, 1)
+
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=30))["resumed"] == 1
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+
+    row = support.fresh(job)
+    # The wait gave its increment back (the row read 1 before the second
+    # claim), so the row counts the one run that really happened as the
+    # attempt it was: the 429 spent nothing, and the job's bound of attempts
+    # is where it was (a job past the bound: the test after this one).
+    assert (row.status, row.attempts) == (SUCCEEDED, 2)
+    assert row.waits == 0  # a verdict that is not a wait starts the count anew
+    assert len(asked) == 2
+
+
+def test_a_job_the_provider_limits_past_the_bound_is_paused(trip, broker, frozen, handlers):
+    """(the live gate of PR-09, 2026-12-10) ``rate_limited`` past the bound
+    of waits pauses the job with the reason a person can act on, and no
+    attempt was spent."""
+    job = support.queued(trip, handlers(the_provider_names_its_wait))
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(40)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    row = support.fresh(job)
+    assert (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
+    assert row.waits == runner.MAX_WAITS
+    assert "rate_limited" in row.reason and "resume the job" in row.reason
     assert row.error == "" and row.result == {}
     assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
 
@@ -1166,30 +1269,80 @@ def test_the_backoff_uses_the_settings(monkeypatch, settings):
 # --- The heartbeat -----------------------------------------------------------------
 
 
-def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(trip, broker, handlers, monkeypatch):
-    """With the real clock, for less than a second: the lease lasts 0.3 s and
-    the handler runs for 0.6 s. Without a heartbeat the reconciler would take
-    the job back at 0.4 s; with it there is nothing to take."""
+def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
+    trip, broker, handlers, frozen, monkeypatch
+):
+    """On the clock of the jobs: the lease lasts 0.3 s and the handler runs
+    on over 0.6 s of it. Without a heartbeat the reconciler would take the
+    job back past 0.4 s; with it there is nothing to take. The beats move the
+    clock themselves -- the pause of the heart is the step of the clock -- so
+    the heart, the handler and the reconciler keep one clock, and no wall is
+    raced. The cadence is asserted too, not only the keeping: a beat waits
+    a third of the lease -- a heart that waited three leases before its first
+    beat would let the lease run out between two beats -- and no read ever
+    finds the lease within a beat of its end."""
     monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
-    seen = {}
+
+    def beat(stop: threading.Event, seconds: float) -> None:
+        """One wait of the heart: the clock moves by it, and the machine
+        yields once, so the handler's thread and the test have their turn.
+        The stop event is left alone: waiting on it is waiting on the wall,
+        and no beat of this test races one. The interval is recorded: the
+        test holds the heart to the wait it says it makes."""
+        seen["interval"] = seconds
+        frozen.advance(seconds)
+        time.sleep(0.001)
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", beat)
+    seen = {"smallest_gap": None}
+    inside = threading.Event()  # the handler is in, under the lease
+    passed = threading.Event()  # the reconciler has run; the handler may end
 
     def handler(job):
         seen["first"] = Job.objects.get(pk=job.pk).lease_expires_at
-        time.sleep(0.6)
-        seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+        # A beat writes the expiry of its own moment on the job: this goes on
+        # only until one has moved the lease past 0.55 s -- the heart is
+        # keeping it, read from the database and not waited out on the wall.
+        # Bounded, so that a broken heart ends the test instead of hanging it.
+        # The clock is read before every read of the lease, and the smallest
+        # remaining time is kept: a lease that ever comes within one beat of
+        # its end is one the reconciler can take back between two beats.
+        limit = time.monotonic() + 10
+        while time.monotonic() < limit:
+            at = frozen.at
+            last = Job.objects.get(pk=job.pk).lease_expires_at
+            gap = last - at
+            if seen["smallest_gap"] is None or gap < seen["smallest_gap"]:
+                seen["smallest_gap"] = gap
+            seen["last"] = last
+            if seen["last"] > seen["first"] + timedelta(seconds=0.25):
+                break
+            time.sleep(0.001)
+        inside.set()
+        passed.wait(10)
         return {"ok": True}
 
     operation = handlers(handler)
     job = support.queued(trip, operation)
     worker = support.in_background(lambda: tasks.run(str(job.pk)))
     try:
-        time.sleep(0.4)
-        seen["reconciled"] = reconcile.reconcile()
+        # Longer than the bound of the handler's wait, so that a heart that
+        # never moves the lease is reported by the handler's read and the
+        # assertions of the guarantee, not by this wait.
+        assert inside.wait(30), "the handler never came in under the lease"
+        # The moment the reconciler would have taken the job back: a tenth
+        # past the expiry the claim wrote (0.3 s), while the handler runs.
+        seen["reconciled"] = reconcile.reconcile(now=seen["first"] + timedelta(seconds=0.1))
     finally:
+        passed.set()
         worker.join(10)
     assert worker.outcome == SUCCEEDED, worker.outcome
     assert seen["reconciled"] == NOTHING
     assert seen["last"] > seen["first"] + timedelta(seconds=0.25)
+    # The cadence: the beat waits the lease's third -- a tenth here --, and
+    # no read finds the lease with less than one beat of it left (0.2 s).
+    assert seen["interval"] == pytest.approx(0.3 / 3)
+    assert seen["smallest_gap"] >= timedelta(seconds=0.2)
 
 
 def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
@@ -1200,6 +1353,78 @@ def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
     with runner.Heartbeat(job.pk, "nobody-holds-this") as beat:
         assert beat.lost.wait(5) is True
     assert runner.extend(job.pk, "nobody-holds-this") is False
+
+
+def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
+    trip, broker, handlers, frozen, monkeypatch, caplog
+):
+    """(fix round) A pause that raises must not kill the heart silently: a
+    heart that cannot wait cannot keep the lease either. It ends as lost --
+    the kind of the failure alone in the log -- and a handler that goes on
+    is fenced: the reconciler gives the job back a tenth past the expiry the
+    claim wrote, and the worker's finish changes nothing."""
+    monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
+
+    def broken(stop: threading.Event, seconds: float) -> None:
+        raise RuntimeError("the pause of the heart is broken")
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", broken)
+    job = support.queued(trip, handlers(support.ok))
+    # The heart alone, and no read of the row at all -- ``extend`` is held
+    # still, so the only thing that can say the job is lost is the pause
+    # that raises, not an extension that came back false.
+    real_extend = runner.extend
+    monkeypatch.setattr(runner, "extend", lambda *args, **kwargs: True)
+    with (
+        caplog.at_level(logging.WARNING, logger=runner.logger.name),
+        runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat,
+    ):
+        assert beat.lost.wait(5) is True
+    # The death is pinned in the log: the kind of the failure alone, and
+    # none of the pause's own message, which may hold an address.
+    (death,) = [
+        record
+        for record in caplog.records
+        if record.name == runner.logger.name
+        and record.levelno == logging.WARNING
+        and str(job.pk) in record.getMessage()
+    ]
+    assert death.getMessage() == (
+        f"The pause of job {job.pk} raised (RuntimeError); the lease is lost."
+    )
+    assert "the pause of the heart is broken" not in death.getMessage()
+
+    # The sequence: the heart died at its first beat, the lease was never
+    # extended past the claim, and the handler runs on. The reconciler takes
+    # the job back; the finish meets a job this worker no longer holds.
+    seen = {}
+    inside = threading.Event()  # the handler is in, under the dead heart
+    passed = threading.Event()  # the reconciler has run; the handler may end
+
+    def handler(running):
+        seen["expiry"] = Job.objects.get(pk=running.pk).lease_expires_at
+        inside.set()
+        passed.wait(10)
+        return {"ok": True}
+
+    # The stub of ``extend`` goes, and the real read of the row comes back;
+    # everything else the test patched stands -- the clock and the broker of
+    # the test among it. The pause stays broken: this is the same heart's
+    # death, followed through the whole sequence.
+    monkeypatch.setattr(runner, "extend", real_extend)
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    try:
+        assert inside.wait(10), "the handler never came in under the lease"
+        seen["reconciled"] = reconcile.reconcile(now=seen["expiry"] + timedelta(seconds=0.1))
+    finally:
+        passed.set()
+        worker.join(10)
+    assert worker.outcome == runner.FENCED, worker.outcome
+    assert seen["reconciled"] == {"requeued": 1, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
+    row = support.fresh(job)
+    assert row.status == QUEUED and row.lease_owner == "" and row.lease_expires_at is None
 
 
 # --- The test adapter --------------------------------------------------------------

@@ -588,6 +588,12 @@ the architecture review, visible in the same pull request.
 
 *Status: accepted (PR-01); implements ADR-0003*
 
+**Amended (follow-up PR #48, 2026-12-10).** On Windows the server is started
+with `CREATE_NO_WINDOW` instead of `DETACHED_PROCESS`: it has a console whose
+window is never shown, so a connection it starts inherits that console instead
+of opening a window of its own on the desktop. It still inherits none of the
+caller's handles and never hangs a console; on other systems nothing changes.
+
 **Context.** The development machine has PostgreSQL binaries but no
 administrator rights, no Docker and no Redis.
 
@@ -1530,7 +1536,18 @@ never reads an unknown outcome as zero, and telemetry a deployment can act on.
     `record` raises `LookupError` naming the key a record already holds (one
     key, one record), and the gate answers a refused record with a document
     that says `record_refused` and the exit 1, before the next paid call of
-    that run.*
+    that run. Amended again (the follow-up fix of 2026-12-09 on the branch
+    `fix/jobs-heartbeat-clock`): the clean refusal is the taken key alone --
+    an `IntegrityError` whose constraint is `jobs_job_key`, read the way the
+    driver (psycopg 3) exposes it, on the error the `django.db` wrapper
+    carries as its cause. Any other integrity error of the database -- a
+    check, a not-null, a foreign key -- is raised as it is: it is not a
+    taken key, and is not named one. Amended again (the second round of that
+    branch, its ruling S5): the gate answers that other integrity error of
+    its record all the same with a document that says
+    `record_refused_other_integrity` and names the constraint the driver
+    gave -- `unknown` when it names none -- and the exit 1, before the paid
+    call of that entry and every one after it; never a traceback.*
 
 **Consequences.** A deployment alerts by the exit of `budget_report`; a person
 sees what to act on from `budget_reconcile` and from the decisions of the
@@ -1561,7 +1578,10 @@ the integration has a contract to be checked against.
    evidence row each (the `original_text` or `original_data` as the model
    gave it), and the component requests the answer asked for, all written
    once in the revision in force. The result a job keeps holds identifiers
-   and the mapping of the response's local IDs, no text of the analysis.
+   and the mapping of the response's local IDs, no text of the analysis —
+   item 3's checkpoint is the one exception: the whole answer, not a digest
+   of it, held until the job succeeds, and for good on a job that never
+   commits.
 2. The reuse key is `(trip, asset_ref, content_hash, prompt_version,
    config_version)`; the prompt version is the SHA-256 of the copied runtime
    prompts, the config version digests the schema, the component registry,
@@ -1713,6 +1733,13 @@ found that the pipeline could not pass live:
    `10ae7b9a…`; the v1.3 baseline stays the immutable A/B baseline of
    `docs/handoff-baseline.sha256`, the revision is recorded in
    `tests/handoff.PROMPT_REVISIONS`) states the form in one sentence with
+   exists (`asset:p01`). Ruled: the prompt (a new revision; the v1.3 baseline
+   stays the immutable A/B baseline of `docs/handoff-baseline.sha256`, the
+   revision is recorded in `tests/handoff.PROMPT_REVISIONS`). The version
+   that runs moved `10ae7b9a…` → `e3873986…` → `289bdc39…` (pinned at
+   `tests/test_l1_prompt.py:30`); the `l1.md` copy's own hash moved
+   `f70152c4…` → `1a4cbf1b…` → `cd4c788a…`. It states the form in one
+   sentence with
    examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
    The schema and the validator are unchanged.
 3. **The accepted answer is checkpointed before it is committed** (M6). A
@@ -1724,6 +1751,8 @@ found that the pipeline could not pass live:
    answer read-only, and commits it — the transport's request count stays at
    one. The jobs interface names the lease token (`lease_owner`) the fence
    holds to.
+   holds to. It holds the whole answer — not a digest of it — until the job
+   succeeds, and for good on a job that never commits.
 4. **The start reads what the completer reads** (M4). `config.problems`
    calls `capability()` and `prices()` for every configured model: a price
    that is not a figure, a `verified_live` that is not true or false, a
@@ -1746,6 +1775,105 @@ found that the pipeline could not pass live:
    (`jobs.registry.handed`) and puts the start's registration back. The Lead
    re-runs the probe on the round's head: an accepted analysis is the proof
    of items 1 and 2 — nothing less is recorded as proven.
+
+*Amended in the ninth round, after the Lead's live gate of 2026-12-09 23:54
+— 2026-12-10 00:08 on head `70354c6` (stage `PR-08`, seven paid calls,
+0.00205148 USD; entries `L-0013` … `L-0019` of the ledger; every output
+scanned for the key — none). The gate produced the first accepted analyses
+— run 3 at the first attempt, run 5 by the one repair, both right in form:
+`asset_id` kept, `local_id` of the form `obs_1`, `obj_1`, descriptions in
+the trip's language, boxes in [0,1] — and three findings stood between a
+photo and its analysis (the run-by-run table and the evidence:
+`docs/evidence/pr-08/README.md`, "The live gate of the ninth round"):*
+
+7. **The output bound of L1 is 2000, and the prompt states the size it is
+   asked for** (N1, HIGH). Run 4's first answer was complete and correct
+   with five objects; the provider cut it at `finish_reason: length` —
+   `max_output_tokens` 500, the handoff's planning value (spec/07) — inside
+   the fifth object, and the photo ended FAILED. About 110 tokens per
+   object in the trip's language: a full object list does not fit in 500,
+   and a bound that is too low costs a repair that cannot mend a cut-off
+   (the repair of run 4 answered `{}`). Ruled: `OUTPUT_TOKENS["l1"]` is
+   2000 — the reasoning at the table of `gateway/config.py` — and the
+   prompt is a NEW version (`289bdc39…`, pinned at `tests/test_l1_prompt.py:30`;
+   the `l1.md` copy's own hash `cd4c788a…` after `1a4cbf1b…`; the v1.3
+   baseline stays the immutable A/B baseline of
+   `docs/handoff-baseline.sha256`, the revision in
+   `tests/handoff.PROMPT_REVISIONS`) that states the size in numbers the
+   model and the bound agree on: at most 8 observations, at most 8 objects,
+   at most 3 requests, where "a few meaningful" invited an exhaustive
+   answer. The schema is unchanged (its own limits stay wider); the
+   reservation and the cap derive from the constant, never a literal — one
+   L1 call is estimated at about 0.0016 USD at the snapshot's prices, the
+   output reservation up by 0.00044550, within stage PR-08's cap.
+8. **The repair of a truncated answer asks for the complete object and a
+   shorter one, and names each distinct problem once** (N2, MEDIUM). The
+   sentence said only "Return the complete object, and nothing else" — the
+   model answered `{}` — and the note wrote one line per reported problem:
+   the refusal of `{}` came back once per required field (the schema
+   library reports `required` once per missing name), so five identical
+   `missing: …` lines read as five problems. Ruled, and only this: the
+   truncated sentence asks for the COMPLETE object and says to make it
+   shorter — fewer objects and observations — if it must be, to fit; the
+   note lists each DISTINCT problem once, in the order found. One repair
+   per call, the same problems, the same categories — unchanged.
+9. **The gate's document says what this run did** (N3, MEDIUM). Run 2 — the
+   gate run again for a photo whose job had ended — printed the old
+   failure as if it were this run's, and said nowhere that no call was
+   made. Ruled: the document carries `asked_in_this_run` — false, with the
+   job's status, when `enqueue` answers a job an earlier run made (the
+   gate runs nothing then; the exit stays at 1: no analysis was accepted
+   in THIS run), true when this run made the job. Asking an ended job's
+   work again is the jobs API's retry (`jobs.services.retry(trip,
+   job_id)`: a failed, canceled or stale job of the revision in force; a
+   succeeded one needs no retry — its analysis is in force); the gate adds
+   no retry of its own.
+10. **Open items, for PR-32's calibration.** The empty object `{}`: 3 of
+    the 11 recorded answers of the live runs, one brought back by the
+    repair (run 5), one not (run 4). The dash-prefixed keys of run 1
+    (`-asset_id`, `-local_id`, the first element of `observations` and of
+    `objects` not an object) — the raw text was not kept: the gate keeps
+    nothing of an answer. Calibration on real photographs (G2): the drawn
+    set is not one. The M5 item stands as carried (the jobs follow-up PR
+    from `main`). After the round the Lead runs the gate again on fresh
+    copies of photo 1: an accepted analysis that would have been cut off
+    at 500 is N1's proof.
+11. **N1 proven on the pushed head, and the stray leading character
+    named** (2026-12-10, the Lead's follow-up gate on `1fc8c86` — runs A
+    and B, both `asked_in_this_run` true, four paid calls, 0.00127764 USD,
+    entries `L-0020` … `L-0023`). Run A: the first answer was `{}` (2
+    output tokens); the one repair answered a complete object with SIX
+    objects in 579 output tokens — more than the old bound of 500 — and
+    was ACCEPTED: N1's proof, an analysis that would have been cut off at
+    500 accepted at 2000. Run B: the first answer was `{}` (3 output
+    tokens); the one repair answered six objects in 734 output tokens but
+    wrote its first key as `)asset_id` — a stray leading character on the
+    first key of an object, the same class as run 1's `-asset_id` — and
+    the job was refused `invalid_contract`, nothing stored, the cost
+    recorded; its refusal carried two problems, each distinct once (N2
+    behaving live). The open items of item 10 stand trued, counted in one
+    unit, the recorded answers: the empty object is 5 of the 15 of the live
+    runs (brought back twice, runs 5 and A; not twice — run 4, and run B's
+    repair failed on the stray key); the stray leading character is 3 of
+    the 15 — run 1's two (as `-asset_id` and as `-local_id`) and run B's
+    repair (as `)asset_id`); calibration on real photographs (G2) waits for
+    the owner's set. The consequence for PR-32's calibration: on the
+    snapshot's default L1 model, 2 of the 4 jobs that called ended FAILED
+    `invalid_contract` (5 of the 7 paid attempts were refused — the four of
+    the two failed jobs, and run 5's first, mended by its repair), and a
+    retry cannot re-ask — the job
+    ends `attempts_exhausted` (`gateway/completer.py`, the 422 branch) —
+    such a photo stays unanalysed until a new revision analyses it again.
+    With runs A and B, 3 of the 6 jobs that called.
+
+*Amended in the tenth round.* The stage `PR-08` (cap 0.10) was created by
+the Lead on 2026-12-09 inside the owner-authorized total of 5.00 USD — the
+handoff's own caps name PR-07, PR-22, PR-32 and PR-33 — for the live gate
+this pull request needed, and the owner confirmed it on 2026-12-10:
+«Подтверждаю лимит, используй столько сколько тебе потребуется на любом
+шаге» — "I confirm the limit; use as much as you need at any step" — so
+live calls may be made at any step as the work needs, within the authorized
+total of 5.00 USD.
 
 **Consequences.** A photo is analysed once per content and versions; a
 change of prompt, contract, catalog or model analyses it again and puts the
@@ -1790,9 +1918,18 @@ promised without one.
    between two of its characters and every other character for one of its
    own. It is not a proven upper bound: no tokenizer of a provider runs
    here, and the measured numbers for the model in use come with the live
-   gate of PR-32. The reserve is not derived from what an answer can hold:
-   the operator chooses it, and at integration the gateway binds its maximum
-   output for a call of `l2` to it.
+   gate of PR-32. The default of the reserve is sized to the answer one call
+   of the grouping needs — the themes of the chunk with their member ids,
+   their relations, and the montage and group requests, under the caps the
+   contract sets. (The merge-gate round of 2026-12-10: the bound stays
+   16 000 — `L2_OUTPUT_TOKENS` 16 000 and `OUTPUT_TOKENS["l2"]` 8 000 — one
+   call may carry the whole corpus (200 photos, about 5 000 estimated tokens
+   of the ids alone), so the reserve is sized for the largest answer, not
+   for a chunk of thirty. The number is an estimate the live gate did not
+   measure (two calls, no answer); PR-32 calibrates it, and an answer that
+   runs past the bound is refused and mended by the one repair.) The
+   operator may choose another
+   reserve; the gateway binds its maximum output for a call of `l2` to it.
 2. One transaction under the trip row lock. `grouping.apply` reads the
    corpus again from the trip — nothing a caller says it showed the model is
    believed — checks the answer against it, and writes everything in one
@@ -1901,12 +2038,16 @@ who moves the trip on to grouping; a layer changes no phase. The component
 requests of a superseded grouping stay `candidate` and point at topics that
 are retracted now: naming them is PR-19's integration, none is invented
 here. A refusal the gateway counts as a wait (`busy`, `attempt_underway`)
-is not an attempt of the job, and the layer keeps no failure of the grouping
-for it either: the call was never made, the runner counts the wait, gives the
-attempt count back and asks the job again at the wait it names — a page may
-not say the grouping failed while nothing was asked (W1 of the integration
-round, as PR-08 keeps its own). The measured tokens and the reserve against a
-verified context are PR-32's live gate.
+— and, since the live gate of 2026-12-10, `rate_limited`, the provider's own
+429, at which the call was not made either (R1 of the final round; commit
+`a6418d8`, `WAIT_CODES` in `travelbook/jobs/runner.py`) — is not an attempt
+of the job, and the layer keeps no failure of the grouping for it either:
+the call was never made, the runner counts the wait, gives the attempt count
+back and asks the job again at the wait it names — a page may not say the
+grouping failed while nothing was asked (W1 of the integration round, as
+PR-08 keeps its own); past `MAX_WAITS` (20) the job pauses with the reason a
+person can act on. The measured tokens and the reserve against a verified
+context are PR-32's live gate.
 
 **Consequences.** A corpus that fits no chunk and an index that fits no
 reconciliation fail with `context_exceeded` and nothing stored: fail rather
@@ -2137,3 +2278,69 @@ range is sent within the budget of one call, and a trip that no rung
 brings within it is refused before the call, with nothing paid. The rules
 version makes a change of a host rule a new configuration, so plans made
 under the old rules are planned again rather than half-checked.
+The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
+authorized total of 5.00 USD, for the live gate of L2, under the owner's
+confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
+тебе потребуется на любом шаге" (I confirm the limit; use as much as you
+need at any step).
+
+**The final round (2026-12-10): the live run, the timeouts, the bound and
+the module map.**
+
+- The seconds one call of the gateway may take are the deployment's
+  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
+  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
+  read by `travelbook/gateway/transport.py` at the transport's start — the
+  live run of 2026-12-10 needed a diagnostic timeout an operator could not
+  set, because the constants of the transport were compiled in. A value that
+  is not a positive number is refused when Django starts, as the rest of what
+  the gateway reads is; a setting that is absent stands at the transport's
+  own constant, and what a caller passes counts over both (R2). The output
+  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
+  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
+  setting 16 000 (the reasons in Decision 1 above). One call held
+  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
+  tokens per answer.
+- What the live run showed and what it did not. The Lead's live gate of
+  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
+  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
+  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
+  4 by the one repair; the desert scene's photo refused twice and was
+  removed — those 6 refused calls were still paid and settled at the rows'
+  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
+  verified live: two calls, no answer. Job 1 paused at the barrier
+  `analysis_incomplete` (one photo had no accepted analysis at that moment);
+  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
+  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
+  call, whose row estimates 0.00404978: the hold adds the reserve of a
+  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
+  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
+  not charged (settled at 0.00000000); the attempts were exhausted, and a
+  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
+  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
+  as not verified; the follow-up is a new live gate of L2 once the timeouts
+  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
+  reserve against a verified context.
+- The probe of L2 reaches the trip through its own module: the command
+  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
+  `travelbook.trips.models` — `_corpus_of` takes the trip from
+  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
+  for a trip that has no analysis or does not exist), in the way
+  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
+  refused before anything is asked or written with the sentence "--trip names
+  a trip without an analysis of L1: give their photos their analyses first."
+  (R5; the module map of spec/09 keeps the models of a module reachable
+  through its own services only).
+
+**The merge-gate round (2026-12-10).**
+
+- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
+  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
+  the kept grouping's `model_call_ids` are this run's call rows; otherwise
+  it says which state the job ended in and exits 1 (M1).
+- A job queued again counts its waits anew: `waits = 0` where the job is
+  queued for a new series (L1).
+- The guard's "still with its worker" window is
+  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
+  read in ONE function (`gateway.budget.worker_window()`); the default
+  window is 120 s, was the constant 90 (L8).

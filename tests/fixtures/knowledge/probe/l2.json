@@ -1,0 +1,13 @@
+{
+  "synthetic": true,
+  "label": "SYNTHETIC FIXTURE (PR-09): an answer written by hand for the offline rehearsal of l2_probe -- one cover of the three photos of a rehearsal corpus (tests.l2.Corpus of 3: asset:a000, asset:a001, asset:a002), under the selector the whole-corpus call is asked with. Not model output, not a recording of a live call.",
+  "fixtures": [
+    {
+      "operation": "l2",
+      "selector": "corpus",
+      "content": "{\"topics\": [{\"local_id\": \"t0\", \"title\": \"Тема репетиции\", \"summary\": \"Что объединяет снимки темы репетиции\", \"asset_ids\": [\"asset:a000\", \"asset:a001\", \"asset:a002\"], \"object_ids\": []}], \"relations\": [], \"requests\": []}",
+      "usage": {"input_tokens": 1000, "output_tokens": 100},
+      "id": "fixture-probe-l2"
+    }
+  ]
+}

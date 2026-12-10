@@ -145,6 +145,47 @@ def test_the_registry_needs_no_model_and_no_database(handlers, django_db_blocker
         django_db_blocker.unblock()
 
 
+def test_handed_puts_the_handler_back_after_a_normal_and_an_exceptional_exit(handlers):
+    """The gate of a probe lends its handler for one run: what the start
+    registered is taken out for the block and put back after it -- after a
+    normal exit and after an exceptional one -- and for an operation with
+    nothing before, nothing is left behind."""
+
+    def gate(job):
+        return {}
+
+    operation = handlers(support.ok)
+    registry._handlers.pop(operation)  # the operation stands alone here
+    with registry.handed(operation, gate):
+        assert registry.handler_for(operation) is gate
+    with pytest.raises(registry.NotRegistered):
+        registry.handler_for(operation)  # nothing before, nothing after
+
+    operation = handlers(support.ok)
+    with registry.handed(operation, gate):
+        assert registry.handler_for(operation) is gate
+    assert registry.handler_for(operation) is support.ok  # back after a normal exit
+    with (
+        pytest.raises(RuntimeError, match="the gate ended badly"),
+        registry.handed(operation, gate),
+    ):
+        raise RuntimeError("the gate ended badly")
+    assert registry.handler_for(operation) is support.ok  # back after an exceptional one
+
+
+def test_handed_refuses_a_handler_that_is_not_callable_as_register_does(handlers):
+    """``handed`` writes the registry the way ``register`` does: a handler
+    that is not callable is refused with the same sentence, and nothing is
+    lent."""
+    operation = handlers(support.ok)
+    with (
+        pytest.raises(TypeError, match="must be callable"),
+        registry.handed(operation, "not callable"),
+    ):
+        pass  # never entered
+    assert registry.handler_for(operation) is support.ok
+
+
 # --- What the database refuses -----------------------------------------------------
 
 NOW = timezone.now()
@@ -486,6 +527,64 @@ def test_a_record_of_a_key_that_is_taken_is_refused_as_a_lookup_error(trip):
     with pytest.raises(LookupError, match="already exists"):
         services.record(trip.id, input_hash="c" * 64)
     assert Job.objects.count() == 1  # the first record alone stands
+
+
+def test_an_integrity_error_that_is_not_the_key_is_raised_as_it_is(trip):
+    """(the follow-up of G2) Only the taken key is the clean refusal. An
+    integrity error of any other constraint -- here ``jobs_job_input_hash``,
+    the shape the model asks of a hash -- is the database's own answer, and
+    is raised as it is: naming it a taken key would be untrue, for no record
+    of this key stands."""
+    # Sixty-four characters, as the record asks, but no hash: the model's own
+    # check refuses them, and the refusal names its constraint.
+    with pytest.raises(IntegrityError, match="jobs_job_input_hash"):
+        services.record(trip.id, input_hash="z" * 64)
+    assert Job.objects.count() == 0  # nothing was written, and nothing named a key
+
+
+def test_a_synthetic_integrity_error_is_raised_as_it_is(trip, monkeypatch):
+    """(fix round) An integrity error that names no constraint at all -- no
+    cause, or a cause without the driver's ``diag`` -- is not a taken key
+    either: the very object that came in goes out, and the caller reads of
+    it what it needs itself."""
+    broken = IntegrityError("the database refused, and named no constraint")
+
+    def without_cause(**kwargs):
+        raise broken
+
+    monkeypatch.setattr(Job.objects, "create", without_cause)
+    with pytest.raises(IntegrityError) as raised:
+        services.record(trip.id, input_hash="c" * 64)
+    assert raised.value is broken
+
+    class BareCause(Exception):
+        """The shape of an error of a driver without its ``diag``."""
+
+    def with_a_bare_cause(**kwargs):
+        raise broken from BareCause()
+
+    monkeypatch.setattr(Job.objects, "create", with_a_bare_cause)
+    with pytest.raises(IntegrityError) as raised:
+        services.record(trip.id, input_hash="d" * 64)
+    assert raised.value is broken
+    assert Job.objects.filter(operation=services.RECORD_OPERATION).count() == 0
+
+
+def test_a_refused_record_leaves_the_transaction_of_its_caller_usable(trip, broker, handlers):
+    """(fix round) A record refused inside a transaction of the caller does
+    not end that transaction: the caller goes on writing in it and the
+    commit carries what it wrote -- no row of the refused record stands.
+    The refusal is the database's own: sixty-four characters that are no
+    hash, refused by the model's own check, which names its constraint."""
+    operation = handlers(support.ok)
+    with transaction.atomic():  # a caller's own transaction
+        with pytest.raises(IntegrityError, match="jobs_job_input_hash"):
+            services.record(trip.id, input_hash="z" * 64)
+        job, made = services.enqueue(trip, operation=operation)  # the caller goes on
+        assert made
+    assert broker == [str(job.pk)]  # the transaction committed, message and all
+    assert Job.objects.filter(operation=services.RECORD_OPERATION).count() == 0
+    assert Job.objects.filter(pk=job.pk, operation=operation).exists()
 
 
 def test_a_deferred_job_is_not_handed_over_before_its_time(trip, broker, frozen, handlers):

@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from django.db import IntegrityError, ProgrammingError, connection, transaction
 from django.db.models import CharField, JSONField
+from django.test import override_settings
 from django.utils import timezone
 
 from tests.test_gateway_completer import GOOD
@@ -1175,6 +1176,24 @@ def test_an_abandoned_reservation_is_found_and_ended(caps):
         D("0.03"),
     )
     assert decision.command == Decision.RESOLVED_AT_FIGURE
+
+
+def test_a_prepared_row_within_the_window_is_still_with_its_worker_under_a_raised_timeout(
+    caps,
+):
+    """(L8) The window follows the deployment: with the text timeout raised,
+    a row started within the window is still with its worker and a resolve
+    does not end it (today the window was the constant ``VISION_TIMEOUT``,
+    90, and the row was already endable)."""
+    with override_settings(RUNWARE_TEXT_TIMEOUT_SECONDS=120):
+        guard = budget.BudgetGuard()
+        call = row()
+        guard.reserve(call)
+        ModelCall.objects.filter(pk=call.pk).update(
+            created_at=timezone.now() - timedelta(seconds=100)
+        )
+        with pytest.raises(LookupError, match="still with its worker"):
+            budget.resolve(call.id, actual_usd=D("0.03"), reason="Never left", actor="tester")
 
 
 def test_a_resolution_above_the_estimate_freezes_too(caps):

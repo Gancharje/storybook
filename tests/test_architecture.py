@@ -788,18 +788,33 @@ def test_an_entry_point_of_l2_reads_what_knowledge_grouped_through_its_services(
 
 
 def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
-    """``knowledge.l2``, ``knowledge.grouping`` and ``knowledge.l2_job`` import
-    no service of the gateway and no service of the runner: the completer is an
-    argument, and a job is what ``jobs.interface`` hands over."""
-    for module in (
-        "travelbook.knowledge.l2",
-        "travelbook.knowledge.grouping",
-        "travelbook.knowledge.l2_job",
-    ):
+    """``knowledge.l2`` and ``knowledge.grouping`` never import ``registry``
+    or ``services`` of ``travelbook.jobs``: the runner's services and its
+    registry are the job layer's, and a job is what ``jobs.interface`` hands
+    over. ``knowledge.l2_job`` is the registrar: it imports ``registry`` of
+    ``travelbook.jobs`` at its top, to register the operation with the
+    runner, and ``services`` inside ``register()``, the checkpoint of a paid
+    call and the pause of a person -- and no other name of ``travelbook.jobs``
+    anywhere."""
+    forbidden = {
+        ("travelbook.jobs", "registry"),
+        ("travelbook.jobs", "services"),
+    }
+    for module in ("travelbook.knowledge.l2", "travelbook.knowledge.grouping"):
         imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
-        assert not [pair for pair in imported if pair[0].startswith("travelbook.gateway.services")]
-        assert not [
-            pair
-            for pair in imported
-            if pair[0] in ("travelbook.jobs.services", "travelbook.jobs.registry")
-        ], module
+        assert not forbidden & set(imported), module
+    source = _file_of("travelbook.knowledge.l2_job").read_text(encoding="utf-8")
+    collector = ImportCollector("travelbook.knowledge.l2_job")
+    collector.visit(ast.parse(source))
+    register = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "register"
+    )
+    outside, inside = set(), set()
+    for line, base, name, _bound in collector.found:
+        if base != "travelbook.jobs" or name is None:
+            continue
+        (inside if register.lineno <= line <= register.end_lineno else outside).add(name)
+    assert outside == {"registry"}  # the operation is registered with the runner
+    assert inside == {"services"}  # the checkpoint and the pause are the runner's
