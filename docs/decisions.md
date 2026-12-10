@@ -699,9 +699,11 @@ give one account, and a sign-up that is refused after taking the code — a
 name that is taken — leaves it unused. An unknown, a used and an expired code
 give one sentence.
 
-**Consequences.** Nothing limits how often the sign-in and sign-up forms can
-be posted yet: the abuse protection and the invitation throttle of the
-handoff (PR-30) add it, and the deployment does not pass without it (AC34).
+**Consequences.** The abuse protection of PR-30 (ADR-0037) limits how often
+the sign-in and sign-up forms can be posted: 5 refused sign-ins of one name
+from one address in 15 minutes (50 over all addresses), 10 refused sign-ups
+of one name in an hour and 200 on the page in an hour. The deployment does
+not pass without it (AC34).
 Nothing in the application recovers a passphrase: the specification names
 none and there is no mail transport. A person who loses one asks the owner,
 who resets it on the server with `changepassword`. An email address is
@@ -750,11 +752,13 @@ id — on an index over the owner, `active` and that moment.
 
 **Consequences.** Nothing moves a trip between phases yet: the transition
 table of the architecture review (section 4) is implemented by the services
-that first move a trip (PR-04, PR-05). Deletion comes with PR-30; the model
-and the queries already keep a deleted trip out of every answer. Results are
+that first move a trip (PR-04, PR-05). Deletion came with PR-30 (ADR-0037):
+a deleted trip is out of every answer and keeps no name, and its photo rows
+and its request answers are taken away with it. Results are
 stamped with a revision, and a revision is guarded against a stale writer,
-from PR-05 on. Nothing caps the number of trips of an account: abuse
-protection comes with PR-30. A constant that an entry point needs (the name
+from PR-05 on. The number of trips of an account is capped by PR-30's quota
+(ADR-0037): ten active trips, checked and inserted as one step under the
+account's row. A constant that an entry point needs (the name
 limit) lives in `trips.rules`, apart from the models, because the import
 rules forbid an entry point to read another module's `models` (ADR-0024).
 
@@ -1559,66 +1563,116 @@ request it waits for.
 1. *The end of a trip.* `DELETE /api/v1/trips/{id}` -- the route of the
    specification, on the versioned API, with the session, the CSRF check and
    the `Idempotency-Key` of every change. The service is
-   `trips.services.delete_trip`, and the order inside its one transaction,
-   under the lock of the trip, is the contract's: the jobs of the trip that
-   have not ended (queued, running, failed while waiting, paused) are
-   stopped first -- `jobs.cancel_all`, the same one statement a person's
-   cancel uses, so a running job is fenced and its worker keeps nothing --
-   then the keys of the trip's private files are collected while the row is
-   still locked, and only then is the trip tombstoned (`active` false,
-   `deleted_at` written; the check constraint of the table makes the two one
-   write). Nothing waits for a running worker: the fence is the wait. The
-   files go once the deletion is committed, through the storage
-   (`trips.cleanup.purge`), by the class of a failure alone in the log. The
-   answer is kept as every change's is; a second ask, under the same key or
-   another, finds no trip to answer for and gets the one 404 -- a deletion
-   is never replayed.
-   The rows stay: the trip as a tombstone, its photos as the rows beside it
-   (the trigger `asset_original_kept` refuses an asset but with its trip, and
-   what cited them can tell "deleted" from "never there"), the jobs, the
-   records of their calls, the answers of requests. They hold no bytes:
-   every key they carry opens nothing, for the files are gone and the trip
-   answers nobody. A hard delete of the row is not built -- nothing demands
-   it, and the ledger's totals are never recomputed from rows that a hard
-   delete would take away (ADR-0036).
+   `trips.services.delete_trip`, and the deletion is the contract's, in the
+   order the contract words it (spec/02: tombstone, cancel, cleanup): the
+   trip is tombstoned first (`active` false, `deleted_at` written, and its
+   `name` blanked -- the check constraint of the table makes the first two
+   one write), then the jobs of the trip that have not ended (queued,
+   running, failed while waiting, paused) are stopped -- `jobs.cancel_all`,
+   the same one statement a person's cancel uses, so a running job is fenced
+   and its worker keeps nothing -- and nothing waits for a running worker:
+   the fence is the wait, for the whole deletion is one transaction under
+   the lock of the trip, where the keys of the private files are collected
+   while the row is still locked. The files go once the deletion is
+   committed (`trips.cleanup.take_down`): the keys the rows and the
+   collectors listed, then whatever else lies under the namespace of the
+   trip -- a file no collector listed is taken from the storage all the
+   same, and one line names how many there were. What the storage refuses to
+   remove is counted, and ONE summary line names it; the keys of a
+   tombstone's files are in its rows, and a later pass takes them -- the
+   purge is idempotent, an absent file is no error.
+   The answer is kept as every change's is, and a replay reads it (spec/02:
+   a replay returns the prior result): sent again by its owner, under the
+   same key and the same content, a deletion is answered with the answer
+   that was kept; under another key, or from another person, the one 404
+   that says nothing.
+   What the deletion keeps: the trip as a tombstone -- without its name --
+   and its revisions with the limits in force at each; its jobs, blanked of
+   what they held (`jobs.services.forget`: no `payload` of what was asked,
+   no `result` an attempt kept, the checkpoint of a paid call included); the
+   records of the model calls, with the money they settled at. Its photo
+   rows and the answers of its requests are taken away with it (the trigger
+   `asset_original_kept` refuses an asset but with a deleted trip, which the
+   tombstone inside the same transaction is). What the rows of the modules
+   of PR-09 to PR-29 still hold is part two of this work, module by module.
+   Nothing the tombstone keeps answers anybody, and no key it carries opens
+   anything. A hard delete of the row is not built -- nothing demands it,
+   and the ledger's totals are never recomputed from rows that a hard delete
+   would take away (ADR-0036). The tombstones accumulate; the number that
+   decides when they are pruned is the owner's (the open items of the
+   evidence README).
    The trips of the same person and of everybody else are untouched; a
    second owner gets the one 404 for the trip, its files and its jobs. The
    quota of an owner counts active trips, so a deleted trip frees its place
    at once.
    *Waiting:* the confirmation page of the UX screen 7 (deletion and job
-   cancellation in the browser) -- the interface pull requests (PR-12/29/31);
-   the sweep of files without rows, which a crash between a commit and its
-   file deletion can leave (ADR-0033's cleanup job) -- part two of PR-30 or
-   the pull request that owns the durable schedule of such work.
+   cancellation in the browser) -- the interface pull requests (PR-12/29/31),
+   and the screen has no owning card yet (the open items); the story rows of
+   PR-09 to PR-29 -- removed at deletion in part two of PR-30, module by
+   module; the architecture test of the row registry refuses the merge while
+   one is missing; the sweep of files with no row at all, which a crashed
+   write can leave -- they need a grace period, for a file of a tombstone or
+   of a removed photo is found through its rows and taken by any later pass
+   (ADR-0033's cleanup job) -- part two of PR-30 or the pull request that
+   owns the durable schedule of such work; the rule for what a handler does
+   with a file (item 6) is the handler's own discipline until that schedule
+   exists.
 2. *The one extension point of the cleanup.* `travelbook.trips.cleanup`
-   holds a registry of collectors: a later pull request that stores files of
-   a trip (PR-20's art, PR-29's proof PDF and page thumbnails) registers a
+   holds two registries. A later pull request that keeps FILES of a trip
+   (PR-20's art, PR-29's proof PDF and page thumbnails) registers a file
    collector under a name of its own when the application starts, and the
-   deletion asks every collector for the keys of the trip. A collector
-   answers with keys and nothing else; a key of another shape, or in the
-   namespace of another trip, stops the deletion loudly (InvalidKey, the
-   transaction rolled back, nothing taken away) instead of silently leaving
-   a file behind. The photos' keys are listed by the cleanup itself, from
-   the rows -- the removed ones included, whose files were taken at the
-   removal and whose keys a delete that finds nothing does not mind.
+   deletion asks every collector for the keys of the trip. A later pull
+   request whose TABLES carry content of the trip registers a row collector
+   the same way, and the deletion runs every one of them inside its
+   transaction. A file collector answers with keys and nothing else; a key
+   of another shape, or in the namespace of another trip, is not taken --
+   the collector is named in one ERROR line and the deletion goes on
+   (before this record a collector's mistake rolled the deletion back and
+   left the person a 500 marked retryable), and whatever the collector kept
+   under the namespace of the trip is taken by the sweep whether it was
+   listed or not. Which collector each module registers, and under which
+   name, is held by a table the architecture test asserts; every model with
+   a foreign key to the trip must be collected by a registered row
+   collector or stand in `cleanup.KEPT` with its reason written out -- the
+   test refuses a merge that forgets one. The photos' keys are listed by
+   the cleanup itself, from the rows -- the removed ones included, whose
+   files were taken at the removal and whose keys a delete that finds
+   nothing does not mind.
 3. *The throttle of the accounts.* `accounts.Attempt` is one row per
    refused attempt to sign in or to sign up: the attempted name, lower
-   cased, and the moment -- never a passphrase, never an invitation code.
-   The limits are constants of `accounts.services`, not settings an
-   environment may raise: signing in -- 5 refused attempts of one name in 15
-   minutes hold the name (even with the right passphrase; a successful
-   sign-in forgets the failures at once); signing up -- 10 refusals of one
-   name in one hour, and 200 refusals over all names in one hour, which is
-   the count that keeps an invitation code from being guessed. The pages
-   answer a held request 429 with one sentence, and count a refusal only
-   when the service refused it: a form the browser itself got wrong is
-   free. Old rows are taken away when the next refusal is written.
+   cased, the client address as a salted hash -- the address itself is
+   never stored, as the invitation's code is never stored -- and the
+   moment; never a passphrase, never an invitation code. The limits are
+   constants of `accounts.services`, not settings an environment may raise:
+   signing in -- 5 refused attempts of one name from one address in 15
+   minutes hold the name for that address (even with the right passphrase;
+   a successful sign-in forgets the failures at once), and 50 refusals of
+   one name over all addresses hold it for everybody, so a guess spread
+   over addresses is stopped too; signing up -- 10 refusals of one name
+   from one address in one hour, 50 over all addresses, and 200 refusals
+   over all names in one hour, which is the count that keeps an invitation
+   code from being guessed. The pages answer a held request 429 with
+   `Retry-After` and a sentence that names the minutes, and count a refusal
+   only when the service refused it: a form the browser itself got wrong is
+   free. The address is read the way Django gives it,
+   `request.META['REMOTE_ADDR']` -- Django has no setting that reads a
+   forwarded header into it, so making the address true behind the
+   deployment's reverse proxy is PR-35/36's (the open items). The
+   operator's way out: `manage.py release_signin <name>` deletes the
+   name's refused attempts -- a third party from one address can hold a
+   name out of that address alone, and the operator ends it. Old rows are
+   taken away when the next refusal is written.
 4. *The quota of an owner.* An account holds at most `TRIPS_PER_OWNER`
    (10, a constant of `trips.rules`, as the batch of an upload is) active
    trips; the check and the insert are one step under the row of the
    account, locked through the relation the trip declares -- two requests
-   of one account at once cannot pass it together. A fourth refusals is
-   429 `throttled`, retryable: the person can make room by deleting.
+   of one account at once cannot pass it together. A refusal past the ten
+   is 429 `throttled`, and the answer says `retryable`: asking again helps
+   only when a deletion has made room -- deleting a trip is the one thing
+   that lifts it. The lock order of the quota: `create_trip` takes the
+   account's row first and locks no trip row on the way, and a deletion
+   takes the trip's row first and then its jobs' rows -- the two orders
+   never cross, and no wait of one transaction on another comes back.
 5. *The hold of a lost call (an amendment of ADR-0035).* When a sent attempt
    of a logical call stands of unknown fate -- the provider was asked and
    the answer never came, and no person has ended the hold -- the gateway
@@ -1630,7 +1684,23 @@ request it waits for.
    within the two of the call -- may be paid. Before this record the
    refusal covered only the row a dead worker left prepared; the attempt
    its own worker had already settled unknown left the key free, and a
-   person's retry could pay again while the hold stood.
+   person's retry could pay again while the hold stood. (Second round) The
+   refusal is told as it is: the category in the details is the row's own,
+   not one fixed word; the message names `budget_resolve` and says the job
+   is then asked again by hand; and a call whose attempts are exhausted is
+   stopped by `attempts_exhausted` once -- the unknown hold is read only
+   after it. Never a blind retry (docs/architecture-review.md, sections 7
+   and 9): nothing asks the provider again on its own.
+6. *The fence of files.* The rows are fenced -- a worker that lost the job
+   keeps nothing and finishes nothing -- and files are not: a handler runs
+   outside any transaction, and a file it writes after the deletion
+   collected its keys is in no list. The rule for every handler that keeps
+   a file: write the file, commit its records through
+   `trips.services.revision_in_force`, and remove the file when the commit
+   is refused. Until the durable sweep of part two exists the rule is the
+   handler's own discipline, proved enactable by a test of the deletion
+   race; the tombstone makes whatever leaked unreachable from the moment of
+   the deletion.
 
 **Consequences.** The deletion answers the acceptance of AC28 for the data
 `main` holds: access is revoked at once, the files of the trip are gone from

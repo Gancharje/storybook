@@ -867,8 +867,6 @@ def assets_page(user, trip_id, *, limit=None, cursor=None) -> dict:
 
 # --- The end of a trip (PR-30) -------------------------------------------------------
 
-DELETION_MESSAGE = "The trip was deleted and is gone for everybody, including you."
-
 
 def _deleted(trip: Trip) -> Answer:
     """The change of a deletion, in the order the contract words it (spec/02:
