@@ -1272,9 +1272,11 @@ def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
     # that raises, not an extension that came back false.
     real_extend = runner.extend
     monkeypatch.setattr(runner, "extend", lambda *args, **kwargs: True)
-    with caplog.at_level(logging.WARNING, logger=runner.logger.name):
-        with runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat:
-            assert beat.lost.wait(5) is True
+    with (
+        caplog.at_level(logging.WARNING, logger=runner.logger.name),
+        runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat,
+    ):
+        assert beat.lost.wait(5) is True
     # The death is pinned in the log: the kind of the failure alone, and
     # none of the pause's own message, which may hold an address.
     (death,) = [

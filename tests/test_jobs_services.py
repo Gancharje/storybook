@@ -570,9 +570,7 @@ def test_a_synthetic_integrity_error_is_raised_as_it_is(trip, monkeypatch):
     assert Job.objects.filter(operation=services.RECORD_OPERATION).count() == 0
 
 
-def test_a_refused_record_leaves_the_transaction_of_its_caller_usable(
-    trip, broker, handlers
-):
+def test_a_refused_record_leaves_the_transaction_of_its_caller_usable(trip, broker, handlers):
     """(fix round) A record refused inside a transaction of the caller does
     not end that transaction: the caller goes on writing in it and the
     commit carries what it wrote -- no row of the refused record stands.
