@@ -1091,6 +1091,38 @@ def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, f
     assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
 
 
+def test_a_job_that_paused_for_waits_counts_anew_when_it_is_resumed(
+    trip, broker, frozen, handlers
+):
+    """(L1) ``resume`` queues the job for a new series and the waits count
+    anew: a job that paused past the bound of waits does not pause again on
+    the first wait of the next series (today the row still read ``MAX_WAITS``
+    and the wait after it paused: 21 -> pause)."""
+    operation = handlers(the_gateway_has_no_place)
+    job = support.queued(trip, operation)
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(30)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    assert tasks.run(str(job.pk)) == Status.PAUSED  # the wait after the bound
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    # A person resumes the job: it is queued again and its waits count anew.
+    assert services.resume(trip, job.pk).status == Status.QUEUED
+    row = support.fresh(job)
+    assert row.waits == 0
+
+    # ONE wait of the new series does not pause the job again (today the row
+    # still read MAX_WAITS and this wait past it paused the job again).
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.waits) == (FAILED, 1)
+
+
 def test_a_rate_limited_call_waits_and_then_succeeds_untouched(trip, broker, frozen, handlers):
     """(the live gate of PR-09, 2026-12-10) The provider's 429 used to cost
     the job its attempts: the fourth attempt of the grouping ended
