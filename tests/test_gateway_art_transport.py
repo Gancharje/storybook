@@ -743,6 +743,49 @@ def test_check_refuses_a_blank_key_by_name(settings):
         made(FakeHttp()).check()
 
 
+def test_a_key_with_a_trailing_newline_is_trimmed_from_the_header(settings):
+    """L1: the key is stripped as the base is -- a key that rides a trailing
+    newline posts no CR/LF inside the Authorization header, so nothing a
+    header may not carry reaches the write of the header."""
+    settings.RUNWARE_API_KEY = SENTINEL + "\n"
+    settings.RUNWARE_BASE_URL = BASE
+    http = FakeHttp(ok({"data": [answer_of("nnnl", FLUX_TASK)]}))
+    made(http).infer_image(flux_request())
+    (call,) = http.calls
+    header = call["headers"]["Authorization"]
+    assert header == f"Bearer {SENTINEL}"
+    assert "\r" not in header and "\n" not in header
+
+
+def test_a_key_that_still_holds_a_control_character_is_refused_by_name(settings):
+    """L1: a key that still holds a control character after the strip is the
+    named refusal -- a ``ConfigError`` naming the setting, before any request
+    is built. Without it the character would reach ``http.client.putheader``,
+    whose ``ValueError`` text carries the whole header value."""
+    settings.RUNWARE_API_KEY = "sentinel-" + "x" * 8 + "\n" + "x" * 8
+    settings.RUNWARE_BASE_URL = BASE
+    http = FakeHttp()
+    with pytest.raises(
+        ImproperlyConfigured,
+        match="RUNWARE_API_KEY",
+    ):
+        made(http).infer_image(flux_request())
+    assert http.calls == []
+
+
+def test_a_value_error_of_the_step_leaves_no_cause(live_settings):
+    """L1(b): every other failure of the http step is the category
+    ``connection``, and the raw error -- the ``ValueError`` of
+    ``http.client.putheader``, whose text carries the whole header value --
+    is not kept as the cause."""
+    http = FakeHttp(ValueError("a header value with " + SENTINEL))
+    with pytest.raises(TransportError) as ended:
+        made(http).infer_image(flux_request())
+    assert ended.value.category == "connection"
+    assert ended.value.__cause__ is None
+    assert SENTINEL not in str(ended.value)
+
+
 @pytest.mark.parametrize(
     "address",
     [

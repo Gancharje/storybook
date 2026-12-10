@@ -831,6 +831,12 @@ def _post(
         raise TransportError(CONNECTION) from None
     except (OSError, http.client.HTTPException):
         raise TransportError(CONNECTION) from None
+    except Exception:
+        # (L1) Any other failure of the step -- for example the ValueError
+        # of ``http.client.putheader``, whose text would carry the whole
+        # header value -- is the category ``connection``, and no raw error
+        # is kept as its cause.
+        raise TransportError(CONNECTION) from None
 
 
 def _document(status: int, payload: bytes) -> dict[str, Any]:
@@ -1092,9 +1098,11 @@ class RunwareTransport:
         built."""
         from django.conf import settings
 
-        held = str(getattr(settings, "RUNWARE_API_KEY", "") or "")
+        held = str(getattr(settings, "RUNWARE_API_KEY", "") or "").strip()
         if not held:
             raise TransportError(REFUSED)
+        if any(ord(character) < 32 or ord(character) == 127 for character in held):
+            raise ConfigError("RUNWARE_API_KEY may not hold a control character")
         base = str(getattr(settings, "RUNWARE_BASE_URL", "") or "").strip()
         if not base:
             raise ConfigError("RUNWARE_BASE_URL is not set: the image road has no address")
