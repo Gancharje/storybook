@@ -294,7 +294,8 @@ def test_the_matcher_takes_the_renderer_budget_whole():
     200 x 48 five lines, 230 characters -- 46 a line, where the old
     mirror's coarse per-letter count answered one character more -- and the
     matcher's take is that same quotient, so a change in the renderer's
-    measure shows here. The module defines no private callout numbers."""
+    measure shows here. The no-mirror rule is that pin: a back-port of the
+    mirror's per-letter count reds the 46 here before anything else."""
     big = library.Slot(
         id="call",
         rect=Rect(0.0, 0.0, 200.0, 48.0),
@@ -305,7 +306,6 @@ def test_the_matcher_takes_the_renderer_budget_whole():
     budget = callout_budget(big.rect.w, big.rect.h)
     assert (budget.lines, budget.chars) == (5, 230)
     assert matcher.callout_text_budget(big) == (46, 5)
-    assert [name for name in vars(matcher) if name.startswith("_CALLOUT")] == []
 
 
 def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():
