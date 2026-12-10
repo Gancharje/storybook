@@ -339,6 +339,45 @@ def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():
     assert refused.status == matcher.NO_FIT
 
 
+def test_the_line_count_path_of_the_callout_budget_is_no_fit_at_match_unit():
+    """``callout_fits`` refuses a past-the-budget note two ways and only the
+    word rule was pinned at a full match: ``"a" * 45`` is ONE word, refused
+    for its length, never for its lines. This pins the line-count path at
+    ``match_unit``: three short paragraphs are three lines past the budget of
+    two, every word within a line -- the note is refused by the count alone,
+    and the same note in two paragraphs matches."""
+    template = library.template("I03P")
+    unit = the_unit(template)
+    within_lines = matcher.Candidate(
+        id="call",
+        type="I05",
+        role="callout",
+        ready=True,
+        text="строчка\nвторая строка",
+        subject="asset:a1",
+    )
+    pool = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("sub", "V01", "detail", subject="asset:a1"),
+        a_candidate("cap", "T03", "caption", subject="asset:a1"),
+        within_lines,
+    )
+    result = matcher.match_unit(unit, template, pool, variant_id="callout")[0]
+    assert matched(result)
+    three_lines = matcher.Candidate(
+        id="call",
+        type="I05",
+        role="callout",
+        ready=True,
+        text="строчка\nвторая строка\nтретья",
+        subject="asset:a1",
+    )
+    refused = matcher.match_unit(unit, template, (*pool[:3], three_lines), variant_id="callout")[
+        0
+    ]
+    assert refused.status == matcher.NO_FIT
+
+
 # -- feasibility of the whole choice ----------------------------------------
 
 
