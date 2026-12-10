@@ -371,6 +371,67 @@ and `tests/test_jobs_services.py` are main's files and are not on this lane.
 Full suite: not run locally, for CI. The head after the round: `cca19cf`
 (62 own commits on `d8634b2`).
 
+## The move onto PR-17's final head `361572a` (2026-12-10)
+
+The lane stood on `809f259` (the catch-up head of 2026-12-09) at `02be1cb`
+with 68 own commits (the handoff said 67 — the count is 68, all `PR-18:`,
+no merge in the range). Backup first: branch `tb/backup-pr-18-pre-c17-final`
+at `02be1cb`. Then
+`git -c core.attributesFile=<workspace>/zcode-env/union-attributes.txt rebase --onto 361572a 809f259`:
+68 picks replayed, 68 after — no pick became empty, none skipped, no
+conflict stopped the rebase. New head `04b04e9`; `361572a` an ancestor;
+every subject in `361572a..HEAD` carries `PR-18:`.
+
+Why nothing stopped: PR-18's own commits never touched `handlers.py`,
+`write_handlers.py`, `tests/test_editorial_jobs.py` — and on the new head
+those files, with `tests/test_editorial_written.py`,
+`tests/test_editorial_apply.py` and `docs/evidence/pr-17/README.md`, are
+byte-identical to `361572a` (`git diff 361572a HEAD` over each empty). So
+PR-17's fix round stands whole: the plan handler without the transaction
+guard (the guard was PR-16's to carry), `still_held` the lease and the
+revision in the writing handler, the checkpoint under the prompt version.
+`manuscript.py` carries both sides: PR-17's fence and `_kept_answer`
+(a kept answer of another input or another prompt version is not kept) and
+PR-18's `answers` parameter of `apply_write`/`write_unit` and
+`manuscript_view_of`.
+
+The union attributes merged `PROGRESS.md` and `docs/decisions.md` silently;
+by hand afterwards: the Completed-PRs table had kept both sides' rows (two
+PR-17 rows, two PR-18 rows) and the Decisions/deviations section a stale
+copy of the summary paragraph — the base's final PR-17 row and its amended
+paragraph stay, the lane's carried copies are dropped, the lane's own PR-18
+row stays: one row per PR, ADR-0046 once, no duplicated heading, no
+duplicated `lanes/` row.
+
+The names PR-18's own modules import from `travelbook.editorial`,
+`travelbook.jobs`, `travelbook.gateway`, `travelbook.contracts` were
+checked against `361572a` — all exist with the same spelling (`assembly`,
+`handlers.SnapshotSource/plan_handler`, `models`' plan rows, `refs`,
+`services.current_plan/plan_in_force/…`, `snapshot`, `texts`,
+`write_validation`, `validation`, `writing`'s inputs and `prompt_version`,
+`jobs.interface.Handler/Job`, `jobs.services.checkpoint/lease_is_ours`,
+`jobs.registry.register`, `catalog.registry.entries`,
+`gateway.interface.Completer/Prompt`, `gateway.runtime.default_completer/mode`,
+`contracts.checks/loader/problems/quotes` whole). The six names the base
+lacks are this PR's own additions, present here: `models.Review`,
+`models.Approval`, `writing.citable_of`, `writing.EVIDENCE_NAMES`,
+`writing.NEXT_SEPARATOR`, `writing.observation_record`.
+`manage.py check` — exit 0.
+
+The two tests of `tests/test_editorial_jobs.py` that were red on the old
+lane state (`test_a_budget_refusal_pauses_the_job_and_keeps_no_failure_of_the_plan`,
+`test_in_live_mode_the_process_starts_and_pays_nothing` —
+`RuntimeError: A handler of the plan runs outside a transaction.`,
+`handlers.py:70`) are green on the new base: the file was seen red (2
+failed, `lanes/t2.sh`) before the move and passed whole after. The proof of
+the final state, one pytest process: the four files of the move
+(`test_editorial_jobs`, `test_editorial_written`, `test_editorial_review`,
+`test_editorial_apply`) → 184 passed, exit 0; `ruff check .`, `ruff format
+--check .` (265 files), `makemigrations --check --dry-run` ("No changes
+detected") and the two engineering-kit commands (35 tests OK; kit PASS,
+305 files hygiene-scanned) — exit 0 each. Full suite: not run locally,
+for CI.
+
 ## What is left open
 
 - Owed to the next round, against the real runner of main (PR-05), by the
