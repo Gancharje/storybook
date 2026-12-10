@@ -93,18 +93,18 @@ def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
     """PR-05 registers the handler from the app's ``ready``; the registry of
     the runner and the gateway are imported only inside it, never at the
     module level. The app config of the interview imports ``django.apps``
-    alone at the module level -- the
-    unfiltered ``ast.Import`` and ``ast.ImportFrom`` nodes of the source
-    above ``def ready`` are exactly that -- and inside ``ready`` the four
+    alone at the module level -- the unfiltered ``ast.Import`` and
+    ``ast.ImportFrom`` nodes of the module's top level, the whole file and
+    not only the text above ``def ready``, are exactly that -- and inside
+    ``ready`` the four
     modules the one registration for the runner spans -- the gateway, the
     interview, the jobs and the L1 completer it reuses (a new base there is
     a decision, not a drift). The app config of ``knowledge`` carries no
     handler of the plan any more."""
     source = source_of("travelbook.interview.apps")
-    module_level, _, ready = source.partition("\n    def ready")
-    tree = ast.parse(module_level)
+    _, _, ready = source.partition("\n    def ready")
     level_imports = []
-    for node in ast.walk(tree):
+    for node in ast.parse(source).body:
         if isinstance(node, ast.Import):
             level_imports.extend(alias.name for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
