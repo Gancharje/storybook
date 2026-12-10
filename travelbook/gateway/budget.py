@@ -82,12 +82,14 @@ from travelbook.gateway.models import (
     ModelCall,
     Status,
 )
+
 logger = logging.getLogger(__name__)
 
 # --- Money and labels ----------------------------------------------------------------------
 
 CENTS = Decimal("0.00000001")
 ZERO = Decimal("0.00000000")
+
 
 def worker_window() -> float:
     """How long a prepared row may still be with its worker: the longest of
@@ -97,10 +99,13 @@ def worker_window() -> float:
     it may still be answered by its worker, so neither a person
     (``budget_resolve``) nor the listing (``budget_reconcile``) treats it as
     abandoned yet."""
-    return max(
-        settings.RUNWARE_TEXT_TIMEOUT_SECONDS,
-        settings.RUNWARE_VISION_TIMEOUT_SECONDS,
-    ) + 30
+    return (
+        max(
+            settings.RUNWARE_TEXT_TIMEOUT_SECONDS,
+            settings.RUNWARE_VISION_TIMEOUT_SECONDS,
+        )
+        + 30
+    )
 
 
 # The window by its old name, for what reads it as a number (the reconcile

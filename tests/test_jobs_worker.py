@@ -1091,9 +1091,7 @@ def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, f
     assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
 
 
-def test_a_job_that_paused_for_waits_counts_anew_when_it_is_resumed(
-    trip, broker, frozen, handlers
-):
+def test_a_job_that_paused_for_waits_counts_anew_when_it_is_resumed(trip, broker, frozen, handlers):
     """(L1) ``resume`` queues the job for a new series and the waits count
     anew: a job that paused past the bound of waits does not pause again on
     the first wait of the next series (today the row still read ``MAX_WAITS``
