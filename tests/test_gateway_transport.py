@@ -473,8 +473,10 @@ def test_a_redirect_is_an_answer_not_a_hop(monkeypatch):
 def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monkeypatch):
     """The step that posts opens with the module's own opener -- and the
     pin is on the REAL one: the opener the module built itself carries the
-    checked redirect handler, whose every 3xx is an answer and never a hop.
-    The step never opens with the global ``urllib.request.urlopen``."""
+    checked redirect handler, whose every 3xx is an answer and never a hop
+    (L4), and no handler of its chain is a redirect handler that follows:
+    an ``HTTPRedirectHandler`` of the chain is the checked one alone. The
+    step never opens with the global ``urllib.request.urlopen``."""
     # (made exact) The module's own opener, as it stands before any swap.
     handlers = [
         handler
@@ -482,6 +484,15 @@ def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monk
         if isinstance(handler, transport._CheckedRedirect)
     ]
     assert handlers, "the module's own opener must hold the checked redirect handler"
+    # L4: every redirect handler the chain holds is the checked one -- a
+    # handler that would build a hop would make the key travel to whatever
+    # host the answer names. The pin is on the real opener: a handler
+    # removed from it fails the assertion above, one that follows fails this.
+    assert all(
+        isinstance(handler, transport._CheckedRedirect)
+        for handler in transport._opener.handlers
+        if isinstance(handler, urllib.request.HTTPRedirectHandler)
+    ), "no handler of the module's own opener may follow a redirect"
 
     class Answer:
         status = 200
