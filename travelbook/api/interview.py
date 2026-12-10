@@ -23,17 +23,11 @@ stopped, or running, and changes nothing.
 from django.http import JsonResponse
 
 from travelbook.api.http import ApiView, json_object
-from travelbook.core.errors import invalid
 from travelbook.interview import services, shape
 from travelbook.trips import services as trips
-from travelbook.trips.rules import IDEMPOTENCY_KEY_MAX_LENGTH
 
 KEY_HEADER = "Idempotency-Key"
 REPLAYED_HEADER = "Idempotency-Key-Replayed"
-# A key is an opaque name of a command: printable, no spaces, and as short as
-# the project's rule for one — the same bound the trips API applies.
-KEY_MAX_LENGTH = IDEMPOTENCY_KEY_MAX_LENGTH
-KEY_MESSAGE = f"Send one Idempotency-Key header: 1 to {KEY_MAX_LENGTH} characters, no spaces."
 
 
 def kept(result: dict) -> JsonResponse:
@@ -43,14 +37,6 @@ def kept(result: dict) -> JsonResponse:
     if result.pop("replayed", None):
         headers[REPLAYED_HEADER] = "true"
     return JsonResponse(result, status=201, headers=headers)
-
-
-def idempotency_key(request) -> str:
-    """The key of a mutation, read from its header; 400 when it cannot be one."""
-    key = request.headers.get(KEY_HEADER, "")
-    if not 1 <= len(key) <= KEY_MAX_LENGTH or not all(33 <= ord(char) < 127 for char in key):
-        raise invalid(KEY_MESSAGE, {KEY_HEADER: [KEY_MESSAGE]})
-    return key
 
 
 def shown(current: dict | None) -> dict | None:
@@ -99,7 +85,7 @@ class AnswerView(ApiView):
             asset_id=data.get("asset_id"),
             text=data.get("text"),
             status=data.get("status"),
-            idempotency_key=idempotency_key(request),
+            idempotency_key=request.headers.get(KEY_HEADER, ""),
             expected_revision=data.get("expected_revision"),
         )
         if isinstance(result.get("next"), dict):
@@ -122,7 +108,7 @@ class StoryView(ApiView):
                 text=data.get("text"),
                 topic_ref=data.get("topic_ref"),
                 memory_ref=data.get("memory_ref"),
-                idempotency_key=idempotency_key(request),
+                idempotency_key=request.headers.get(KEY_HEADER, ""),
                 expected_revision=data.get("expected_revision"),
             )
         )

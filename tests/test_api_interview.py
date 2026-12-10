@@ -36,7 +36,6 @@ UNAUTHENTICATED = {
     "retryable": False,
 }
 NOT_FOUND = {"code": "not_found", "message": "Not found.", "details": None, "retryable": False}
-KEY_MESSAGE = "Send one Idempotency-Key header: 1 to 128 characters, no spaces."
 
 # Every route, with and without the trailing slash (as the trips of the API answer both).
 READ = ("/api/v1/trips/{trip}/interview", "/api/v1/trips/{trip}/interview/")
@@ -362,13 +361,16 @@ def test_the_idempotency_key_header_is_required_and_must_be_a_key(session, en_tr
         key=key,
     )
     assert response.status_code == 400
+    # The session's ``_key`` refused it, as it refuses every member: the 400
+    # the endpoint used to show has the session's word now.
     assert response.json() == {
         "code": "invalid",
-        "message": KEY_MESSAGE,
-        "details": {"Idempotency-Key": [KEY_MESSAGE]},
+        "message": standin.KEY_MESSAGE,
+        "details": {"Idempotency-Key": [standin.KEY_MESSAGE]},
         "retryable": False,
     }
-    assert len(session.calls) == calls  # refused before the session was asked
+    # The refusal came before anything was recorded or stored.
+    assert len(session.calls) == calls
     assert not session.stored
 
 
