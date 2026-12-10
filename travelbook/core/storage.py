@@ -33,13 +33,19 @@ from typing import BinaryIO
 CATEGORIES = frozenset({"original", "proxy", "derivative", "thumbnail", "art", "pdf"})
 
 # The only forms a stored file takes, each with one content type. An upload
-# the application does not turn into one of these is never stored.
+# the application does not turn into one of these is never stored. ``svg`` is
+# the form of a system-made vector component (the schematic map V11 and the
+# comparison I09 draw it); a person's upload never takes it (spec/06: reject
+# SVG uploads) -- the upload path stores a photo only in a form its pixels
+# decoded to, and the render interpreter (``publishing.svgdraw``) reads an
+# svg file strictly before a page draws a line of it.
 SUFFIX_TYPES = {
     "jpg": "image/jpeg",
     "jpeg": "image/jpeg",
     "png": "image/png",
     "webp": "image/webp",
     "pdf": "application/pdf",
+    "svg": "image/svg+xml",
 }
 
 _HEX = r"[0-9a-f]"

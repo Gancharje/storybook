@@ -45,7 +45,7 @@ def test_a_key_has_the_form_trip_category_uuid_suffix():
 
 @pytest.mark.parametrize(
     ("category", "suffix"),
-    [("original", "svg"), ("original", "html"), ("../../etc", "jpg"), ("photos", "jpg")],
+    [("original", "html"), ("../../etc", "jpg"), ("photos", "jpg")],
 )
 def test_a_key_refuses_what_the_storage_never_holds(category, suffix):
     with pytest.raises(storage.InvalidKey):
@@ -66,7 +66,7 @@ def test_a_key_refuses_a_trip_id_that_is_not_a_uuid():
         f"{OWNER}/original/{OWNER}",
         f"{OWNER}/original/{STEM}",
         f"{OWNER}/original/{STEM}.jpg/..",
-        f"{OWNER}/original/{STEM}.svg",
+        f"{OWNER}/original/{STEM}.html",
         f"{OWNER}/../{OTHER}/original/{STEM}.jpg",
         f"{OWNER}/Original/{STEM}.jpg",
         f"{STEM.upper()}/original/{STEM}.jpg",  # a trip id in capitals is not a key
@@ -195,9 +195,8 @@ def test_the_content_type_comes_from_the_suffix():
     assert storage.content_type("png") == "image/png"
     assert storage.content_type("webp") == "image/webp"
     assert storage.content_type("pdf") == "application/pdf"
-    assert set(storage.SUFFIX_TYPES) == {"jpg", "jpeg", "png", "webp", "pdf"}
-    with pytest.raises(KeyError):
-        storage.content_type("svg")
+    assert storage.content_type("svg") == "image/svg+xml"
+    assert set(storage.SUFFIX_TYPES) == {"jpg", "jpeg", "png", "webp", "pdf", "svg"}
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes are a POSIX property")

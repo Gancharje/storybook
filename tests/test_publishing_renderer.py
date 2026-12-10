@@ -421,13 +421,18 @@ def test_a_vector_of_another_geometry_than_the_slot_is_refused():
     assert caught.value.code == "svg_size"
 
 
-def _draw(canvas_box=(60.0, 30.0), document: str = SVG_DOC):
+def _draw_bytes(document: str, box: tuple[float, float] = (60.0, 30.0)) -> bytes:
     from reportlab.pdfgen.canvas import Canvas
 
     buffer = io.BytesIO()
-    canvas = Canvas(buffer, pagesize=(canvas_box[0] * MM_PT, canvas_box[1] * MM_PT))
-    svgdraw.draw(canvas, document, 0.0, 0.0, canvas_box[0], canvas_box[1], _fonts(), prefix="probe")
+    canvas = Canvas(buffer, pagesize=(box[0] * MM_PT, box[1] * MM_PT))
+    svgdraw.draw(canvas, document, 0.0, 0.0, box[0], box[1], _fonts(), prefix="probe")
     canvas.save()
+    return buffer.getvalue()
+
+
+def _draw(canvas_box=(60.0, 30.0), document: str = SVG_DOC):
+    _draw_bytes(document, canvas_box)
 
 
 _FONTS = None
@@ -459,6 +464,102 @@ def test_a_document_that_is_not_the_writer_s_subset_is_refused_by_name(document)
     with pytest.raises(svgdraw.SvgRefused) as caught:
         _draw(document=document)
     assert caught.value.code
+
+
+# -- safe SVG delivered (F1) -------------------------------------------------
+
+
+def _content_stream(pdf: bytes, index: int = 0) -> str:
+    reader = PdfReader(io.BytesIO(pdf))
+    return reader.pages[index].get_contents().get_data().decode("latin-1")
+
+
+def _alpha_states(pdf: bytes, key: str) -> set[float]:
+    """The alpha values (``/ca`` the fill's, ``/CA`` the stroke's) the pages'
+    ExtGState resources carry: what an ``opacity`` became in the print."""
+    reader = PdfReader(io.BytesIO(pdf))
+    found = set()
+    for page in reader.pages:
+        for _name, ref in (page["/Resources"].get("/ExtGState") or {}).items():
+            value = ref.get_object().get(key)
+            if value is not None:
+                found.add(float(value))
+    return found
+
+
+def test_the_map_s_label_halo_draws_at_the_opacity_the_writer_means():
+    """The map renderer's relation halo is a rect of a fill and no stroke at
+    0.92 (``renderers.py``): the interpreter admits the attribute on a rect
+    and applies it as the fill's alpha -- the writer's own use (F1a)."""
+    halo = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<rect x="8" y="10" width="44" height="10" fill="#f7f4ee" opacity="0.92"/></svg>'
+    )
+    pdf = _draw_bytes(halo)
+    assert 0.92 in _alpha_states(pdf, "/ca")
+
+
+def test_a_group_s_opacity_is_the_group_s_alpha_over_everything_it_holds():
+    """``opacity`` on a ``g`` is applied as the group's alpha -- ReportLab
+    carries it (the page's ExtGState, fill and stroke), so the ruling's
+    choice lands on applied, never dropped (F1b; this test decided it)."""
+    veiled = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<g opacity="0.5">'
+        '<rect x="2" y="2" width="24" height="12" fill="#a4553c"/>'
+        '<line x1="2" y1="24" x2="52" y2="24" stroke="#32302c" stroke-width="0.6"/>'
+        "</g></svg>"
+    )
+    pdf = _draw_bytes(veiled)
+    assert 0.5 in _alpha_states(pdf, "/ca")
+    assert 0.5 in _alpha_states(pdf, "/CA")
+
+
+def test_the_icon_group_s_round_ends_and_joins_are_inherited_down_the_tree():
+    """The icon vocabulary asks round ends and joins on its group
+    (``renderers.py``): the two attributes pass down to the strokes inside,
+    and the page draws with them (``1 J``, ``1 j``) instead of dropping
+    them (F1b)."""
+    rounded = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<g stroke="#32302c" stroke-width="0.6" stroke-linecap="round" stroke-linejoin="round">'
+        '<line x1="2" y1="8" x2="52" y2="8"/><polyline points="2,20 20,12 40,20"/>'
+        "</g></svg>"
+    )
+    data = _content_stream(_draw_bytes(rounded))
+    assert re.search(r"(?m)^1 J$", data), data[-500:]
+    assert re.search(r"(?m)^1 j$", data), data[-500:]
+
+
+def _graphic_of(component_type: str):
+    """One renderer's own drawing, by the requests PR-21's tests make."""
+    from tests.test_graphics import CASES, _png_bytes, req, slot_for
+    from travelbook.artwork.graphics import Slot, render
+
+    if component_type == "I06":
+        sources = {"asset:a1": _png_bytes()}
+        return render(
+            req("I06", {"asset_ids": ["asset:a1"], "count": 4}, producer="L1"),
+            Slot(60.0, 20.0),
+            sources=sources,
+        )
+    payload, _texts, kwargs = CASES[component_type]
+    return render(req(component_type, payload, **kwargs), slot_for(component_type))
+
+
+@pytest.mark.parametrize(
+    "component_type",
+    ["I01", "I02", "I03", "I04", "I05", "I06", "I07", "I08", "I09", "V11"],
+)
+def test_every_vector_renderer_s_drawing_draws_through_the_interpreter(component_type):
+    """Every renderer's own ``Graphic.svg`` goes through ``svgdraw.draw`` and
+    draws: not refused, the page carries its operators -- and the map's
+    relation halo draws at the 0.92 the writer wrote (F1d)."""
+    graphic = _graphic_of(component_type)
+    pdf = _draw_bytes(graphic.svg, (graphic.width_mm, graphic.height_mm))
+    assert _content_stream(pdf).strip(), component_type
+    if component_type == "V11":
+        assert 0.92 in _alpha_states(pdf, "/ca")
 
 
 # -- the ACTUAL pages --------------------------------------------------------

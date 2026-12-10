@@ -205,7 +205,19 @@ _ELEMENTS: dict[str, frozenset[str]] = {
     "defs": frozenset(),
     "clipPath": frozenset(),
     "rect": frozenset(
-        {"x", "y", "width", "height", "rx", "ry", "fill", "fill-opacity", "stroke", "stroke-width"}
+        {
+            "x",
+            "y",
+            "width",
+            "height",
+            "rx",
+            "ry",
+            "fill",
+            "fill-opacity",
+            "opacity",
+            "stroke",
+            "stroke-width",
+        }
     ),
     "circle": frozenset({"cx", "cy", "r", "fill", "fill-opacity", "stroke", "stroke-width"}),
     "ellipse": frozenset(
@@ -235,8 +247,17 @@ _ELEMENTS: dict[str, frozenset[str]] = {
 }
 # The forms of ``preserveAspectRatio`` the writer emits.
 _PRESERVE = {"none", "xMidYMid meet", "xMidYMid slice"}
-# The paint attributes a group passes down to what it holds.
-_INHERITED = ("fill", "fill-opacity", "stroke", "stroke-width")
+# The paint attributes a group passes down to what it holds. The line cap
+# and the line join travel with the stroke: the icon vocabulary asks for
+# round ends on its group so every stroke inside draws with them (F1b).
+_INHERITED = (
+    "fill",
+    "fill-opacity",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+)
 
 
 # -- numbers and colours -----------------------------------------------------
@@ -475,14 +496,16 @@ class DrawnText:
 @dataclass(slots=True)
 class _Scope:
     """One open scope of the document: its transform, its inherited paint,
-    and the clip rectangle (a ``defs`` shape) that governs it."""
+    the clip rectangle (a ``defs`` shape) that governs it, and the alpha the
+    groups above it set (a group's ``opacity`` is the group's alpha, F1b)."""
 
     matrix: Matrix
     paint: dict
     clip: _Element | None
+    alpha: float = 1.0
 
-    def child(self, matrix, paint, clip) -> _Scope:
-        return _Scope(matrix, paint, clip)
+    def child(self, matrix, paint, clip, alpha: float | None = None) -> _Scope:
+        return _Scope(matrix, paint, clip, self.alpha if alpha is None else alpha)
 
 
 def draw(
@@ -570,6 +593,12 @@ def _walk(canvas, element, scope, clips, fonts, texts, geometry, prefix) -> None
     matrix = scope.matrix
     if "transform" in element.attrs:
         matrix = matrix.then(_transform(element.attrs["transform"]))
+    # The element's own ``opacity`` (a ``rect``'s whole-element alpha, F1a; a
+    # group's alpha over everything it holds, F1b). A group hands it to what
+    # it holds through the child scope; a shape draws with it at once.
+    alpha = scope.alpha
+    if "opacity" in element.attrs:
+        alpha = max(0.0, min(1.0, number(element.attrs["opacity"], "svg_colour")))
 
     if name in ("svg", "defs"):
         for child in element.children:
@@ -608,7 +637,7 @@ def _walk(canvas, element, scope, clips, fonts, texts, geometry, prefix) -> None
                 _walk(
                     canvas,
                     child,
-                    scope.child(matrix, paint, clip),
+                    scope.child(matrix, paint, clip, alpha),
                     clips,
                     fonts,
                     texts,
@@ -618,7 +647,9 @@ def _walk(canvas, element, scope, clips, fonts, texts, geometry, prefix) -> None
         elif name == "clipPath":
             pass  # the group that references it consumes the shape
         else:
-            _draw_element(canvas, name, element, matrix, paint, fonts, texts, geometry, prefix)
+            _draw_element(
+                canvas, name, element, matrix, paint, alpha, fonts, texts, geometry, prefix
+            )
     finally:
         canvas.restoreState()
 
@@ -649,18 +680,26 @@ def _clip_rect(canvas: Canvas, shape, matrix: Matrix, geometry) -> None:
     canvas.clipPath(path, stroke=0, fill=0)
 
 
-def _paint(canvas: Canvas, paint: dict, scale: float) -> tuple[bool, bool]:
+def _paint(canvas: Canvas, paint: dict, scale: float, alpha: float = 1.0) -> tuple[bool, bool]:
     """Set the canvas's paint from the scope; return whether a fill and a
-    stroke are wanted. A shape of fill none and stroke none draws nothing."""
+    stroke are wanted. A shape of fill none and stroke none draws nothing.
+    ``alpha`` is the whole-element alpha: the shape's own ``opacity`` (F1a)
+    or the alpha the groups above it set (F1b). The writer's own use -- the
+    map's label halo, a rect of a fill and no stroke -- means the alpha of
+    the FILL; a shape that also strokes draws both inks at that alpha, which
+    is the whole-element alpha the attribute names. An explicit
+    ``fill-opacity`` keeps the fill's own."""
     fill = _colour(paint.get("fill", "none"))
     stroke = _colour(paint.get("stroke", "none"))
     if fill is not None:
         canvas.setFillColor(fill)
-        alpha = paint.get("fill-opacity")
-        canvas.setFillAlpha(max(0.0, min(1.0, number(alpha, "svg_colour"))) if alpha else 1.0)
+        fill_alpha = paint.get("fill-opacity")
+        canvas.setFillAlpha(
+            max(0.0, min(1.0, number(fill_alpha, "svg_colour"))) if fill_alpha else alpha
+        )
     if stroke is not None:
         canvas.setStrokeColor(stroke)
-        canvas.setStrokeAlpha(1.0)
+        canvas.setStrokeAlpha(alpha)
         width = paint.get("stroke-width")
         canvas.setLineWidth(_length(str(width)) * scale if width is not None else 0.0)
         dashes = paint.get("stroke-dasharray")
@@ -684,9 +723,11 @@ def _paint(canvas: Canvas, paint: dict, scale: float) -> tuple[bool, bool]:
     return (fill is not None, stroke is not None)
 
 
-def _draw_element(canvas, name, element, matrix, paint, fonts, texts, geometry, prefix) -> None:
+def _draw_element(
+    canvas, name, element, matrix, paint, alpha, fonts, texts, geometry, prefix
+) -> None:
     scale_x, scale_y = _scales(matrix, geometry)
-    do_fill, do_stroke = _paint(canvas, paint, (scale_x + scale_y) / 2)
+    do_fill, do_stroke = _paint(canvas, paint, (scale_x + scale_y) / 2, alpha)
     if name == "rect":
         x = _length(element.attrs.get("x", "0"))
         y = _length(element.attrs.get("y", "0"))
@@ -749,7 +790,7 @@ def _draw_element(canvas, name, element, matrix, paint, fonts, texts, geometry, 
         _trace(element.attrs["d"], path, matrix, geometry, prefix)
         canvas.drawPath(path, stroke=1 if do_stroke else 0, fill=1 if do_fill else 0)
     elif name == "text":
-        _text(canvas, element, matrix, paint, fonts, texts, geometry)
+        _text(canvas, element, matrix, paint, alpha, fonts, texts, geometry)
     elif name == "image":
         _image(canvas, element, matrix, geometry, prefix)
     else:  # pragma: no cover - the whitelist has no other drawable
@@ -893,7 +934,7 @@ def _curve(path, upper, group, current, last_control, relative, matrix, geometry
     return (x, y), control
 
 
-def _text(canvas, element, matrix, paint, fonts, texts, geometry) -> None:
+def _text(canvas, element, matrix, paint, alpha, fonts, texts, geometry) -> None:
     x = _length(element.attrs["x"])
     y = _length(element.attrs["y"])
     size = _length(element.attrs["font-size"])
@@ -915,6 +956,7 @@ def _text(canvas, element, matrix, paint, fonts, texts, geometry) -> None:
     try:
         canvas.setFont(font_name, size_pt)
         canvas.setFillColor(_colour(paint.get("fill", "#32302c")) or "#32302c")
+        canvas.setFillAlpha(alpha)
         canvas.drawString(lx + shift, ly, content)
     finally:
         canvas.restoreState()

@@ -49,8 +49,11 @@ from travelbook.catalog.models import Origin
 
 # The ways of making a component. Each is a capability a build may lack.
 PRODUCTIONS = ("photo", "cutout", "montage", "generated", "vector", "template", "text")
-# The file formats the catalog names. ``svg`` is not a format of the private
-# storage yet (``core.storage``): the producers of vector types settle that.
+# The file formats the catalog names. ``svg`` is the form of a system-made
+# vector component: the private storage holds it (``core.storage``), and the
+# rows that take it are the diagram sources -- the map V11 and the
+# comparison I09 among them -- never a person's upload (spec/06: reject SVG
+# uploads; the upload path stores only a decoded photo).
 FORMATS = ("jpg", "jpeg", "png", "svg", "pdf")
 # The version of this table: it changes when a row changes what a type is.
 VERSION = "1"

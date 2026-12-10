@@ -426,6 +426,27 @@ def test_an_image_is_sent_with_its_own_content_type(private_media):
     assert (response.status_code, response["Content-Type"]) == (200, "image/jpeg")
 
 
+def test_a_stored_svg_is_an_attachment_no_browser_runs(private_media):
+    """A stored vector drawing (the system-made svg of a V11/I09) is never
+    served as a page a browser would run: it is an attachment, under the
+    policy that runs no script of its own (F1c)."""
+    maria = User.objects.create_user("maria", password=PHRASE)
+    trip = services.create_trip(maria, language="en", consent=True)
+    drawing = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="92mm" '
+        'viewBox="0 0 120 92"><rect x="1" y="1" width="118" height="90" '
+        'fill="#f7f4ee"/></svg>'
+    ).encode("utf-8")
+    key = stored(private_media, trip, drawing, "art", "svg")
+    response = page_client(maria).get(f"/trips/{trip.id}/files/{key}")
+    assert response.status_code == 200
+    assert b"".join(response.streaming_content) == drawing
+    assert response["Content-Type"] == "image/svg+xml"
+    assert response["Content-Disposition"] == f'attachment; filename="{key.rsplit("/", 1)[1]}"'
+    assert response["Content-Security-Policy"] == "default-src 'none'"
+    assert response["X-Content-Type-Options"] == "nosniff"
+
+
 def test_nobody_else_gets_the_file_and_the_answers_are_indistinguishable(proof):
     maria, peter, trip, _key, url = proof
     stranger = page_client(peter).get(url)

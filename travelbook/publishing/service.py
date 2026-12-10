@@ -539,12 +539,24 @@ def _fills_for(trip, stored: StoredPlan, revision_id) -> dict[str, renderer.Fill
 
 
 def _decode(component, storage: LocalStorage) -> renderer.Fill:
-    """One component as the renderer's fill, by what the file is."""
+    """One component as the renderer's fill, by what the file is. A ``pdf``
+    is a form the catalog allows a vector type to be registered in, but no
+    page draws one: the interpreter takes the writer's own svg, and a
+    component that arrived as a document is refused by name here (F1c),
+    with the component's id in the sentence."""
     if component.file_key:
         _trip, _category, _stem, suffix = parse_key(component.file_key)
         if suffix == "svg":
             with storage.open(component.file_key) as handle:
                 return renderer.Fill(kind="vector", svg=handle.read().decode("utf-8"))
+        if suffix == "pdf":
+            raise renderer.RenderRefusal(
+                "component_format",
+                0,
+                None,
+                f"the component {component.pk!s} is stored as a pdf document; "
+                "the renderer draws a vector component from its svg",
+            )
         with storage.open(component.file_key) as handle:
             image = Image.open(handle)
             image.load()

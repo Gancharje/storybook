@@ -26,6 +26,7 @@ records production reads. What is pinned here:
 
 import hashlib
 import io
+import re
 import uuid
 
 import pytest
@@ -39,6 +40,7 @@ from travelbook.core.storage import LocalStorage
 from travelbook.editorial.models import EditorialPlan
 from travelbook.jobs import registry as job_registry
 from travelbook.publishing import library, matcher, planner, service
+from travelbook.publishing import render as renderer
 from travelbook.publishing.models import BookPlan, BookRender
 from travelbook.trips.models import Revision
 
@@ -376,3 +378,187 @@ def test_the_registry_knows_the_two_operations():
     assert "render" in job_registry.registered()
     assert job_registry.handler_for(service.FINALIZE_OPERATION) is service.finalize_handle
     assert job_registry.handler_for(service.RENDER_OPERATION) is service.render_handle
+
+
+# -- the stored vectors reach the interpreter (F1) ----------------------------
+
+
+def _map_document(width_mm: float, height_mm: float) -> bytes:
+    """A project drawing of the given geometry, one labelled card."""
+    document = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_mm:g}mm" '
+        f'height="{height_mm:g}mm" viewBox="0 0 {width_mm:g} {height_mm:g}">'
+        f'<rect x="1" y="1" width="{max(width_mm - 2, 1):g}" '
+        f'height="{max(height_mm - 2, 1):g}" fill="#f7f4ee" '
+        'stroke="#32302c" stroke-width="0.4"/>'
+        f'<text x="{width_mm / 2:g}" y="{height_mm / 2:g}" '
+        'font-family="Lato, Noto Serif, sans-serif" font-size="6" '
+        'text-anchor="middle" fill="#32302c">proben</text></svg>'
+    )
+    return document.encode("utf-8")
+
+
+def _stored_pdf(rendered) -> bytes:
+    storage = LocalStorage(settings_private())
+    with storage.open(rendered.pdf_key) as handle:
+        return handle.read()
+
+
+def map_world(trip, *, suffix: str):
+    """A finalized world whose topic unit is the schematic map (M01): the
+    placed V11 carries a stored file of ``suffix`` -- the svg the writer
+    made, or the pdf the catalog allows a vector to arrive in."""
+    from reportlab.pdfgen.canvas import Canvas
+
+    revision = Revision.objects.get(trip=trip, number=trip.current_revision)
+    digest = hashlib.sha256(b"the map book").hexdigest()
+    plan = EditorialPlan.objects.create(
+        trip=trip,
+        revision=revision,
+        number=1,
+        model_call_id=uuid.uuid4(),
+        title="The map book",
+        voice="first_person",
+        concept="A book whose map is a stored vector.",
+        exclusions=[],
+        input_mode="complete",
+        input_hash=digest,
+        prompt_version=f"{digest}+{digest}",
+        schema_digest=digest,
+    )
+    units = (
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:opening", kind="opening"),
+            candidates=_pool("unit:opening", ("P01",)),
+        ),
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:map", kind="topic", preference=("M01",)),
+            candidates=_pool("unit:map", ("M01",)),
+        ),
+        planner.PlannedUnit(
+            unit=matcher.Unit(id="unit:closing", kind="closing"),
+            candidates=_pool("unit:closing", ("P02",)),
+        ),
+    )
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    manifest = book.as_manifest()
+    row = BookPlan.objects.create(
+        trip=trip,
+        revision=revision,
+        plan=plan,
+        page_count=book.page_count,
+        blocked=False,
+        input_hash=book.input_hash,
+        manifest_hash=manifest["manifest_hash"],
+        manifest=manifest,
+    )
+    facts = {
+        candidate.id: (candidate.type, candidate.role)
+        for unit in units
+        for candidate in unit.candidates
+    }
+    placed = {
+        placement["candidate"]
+        for layout in manifest["layouts"]
+        for placement in layout["placements"]
+    }
+    vector_id = next(
+        placement["candidate"]
+        for layout in manifest["layouts"]
+        if layout["template"] == "M01"
+        for placement in layout["placements"]
+        if library.template(layout["template"]).find_slot(placement["slot"]).is_vector
+    )
+    storage = LocalStorage(settings_private())
+    for candidate_id in sorted(placed):
+        component_type, role = facts[candidate_id]
+        request = ComponentRequest.objects.create(
+            id=uuid.UUID(candidate_id.split(":", 1)[1]),
+            trip=trip,
+            revision=revision,
+            producer="L5",
+            type=component_type,
+            role=role,
+            subject_ref=f"memory:{uuid.uuid4()}",
+            scope_ref=f"topic:{uuid.uuid4()}",
+            source_refs=[],
+            payload={},
+            description="the component the layout placed",
+            visual_constraints=[],
+            priority="normal",
+            dependencies=[],
+            allowed_representation="",
+            status="candidate",
+            spec_version="1",
+        )
+        if candidate_id == vector_id:
+            if suffix == "svg":
+                slot = library.template("M01").find_slot("map")
+                payload = _map_document(slot.rect.w, slot.rect.h)
+            else:
+                buffer = io.BytesIO()
+                Canvas(buffer, pagesize=(120 * (72.0 / 25.4), 92 * (72.0 / 25.4))).save()
+                payload = buffer.getvalue()  # a real pdf document
+            origin = "diagram"
+        elif library.slot_kind(component_type) == "raster":
+            payload = _png_bytes()
+            origin = "photo_crop"
+        else:
+            payload = None
+            origin = "text"
+        fields = {
+            "request": request,
+            "type": component_type,
+            "role": role,
+            "subject_ref": request.subject_ref,
+            "origin": origin,
+            "content_hash": hashlib.sha256(payload or SAMPLE_TEXTS[component_type].encode()).hexdigest(),
+            "provenance": {},
+            "source_refs": [],
+            "review_status": "accepted",
+        }
+        if payload is None:
+            Component.objects.create(text=SAMPLE_TEXTS[component_type], **fields)
+        else:
+            Component.objects.create(
+                file_key=storage.save(trip.pk, "art", payload, suffix if candidate_id == vector_id else "png"),
+                geometry={} if candidate_id == vector_id else {"target": [2000, 1400]},
+                **fields,
+            )
+    return trip, row, vector_id
+
+
+def test_the_stored_svg_of_a_map_draws_vector_operators(trip):
+    """A V11 component stored as .svg through the service draws on its page
+    as vectors -- the interpreter's drawing, no raster XObject standing for
+    it (F1c, F1d)."""
+    from pypdf import PdfReader
+
+    trip, _row, _vector = map_world(trip, suffix="svg")
+    service.finalize_plan(trip)
+    rendered = service.render_trip(trip)
+    map_index = next(
+        page["index"]
+        for page in rendered.manifest["render"]["pages"]
+        if page["template"] == "M01"
+    )
+    reader = PdfReader(io.BytesIO(_stored_pdf(rendered)))
+    page = reader.pages[map_index]
+    xobjects = page.get("/Resources", {}).get("/XObject") or {}
+    images = [name for name, ref in xobjects.items() if ref.get_object().get("/Subtype") == "/Image"]
+    assert images == [], images  # no raster stands for the map
+    data = page.get_contents().get_data().decode("latin-1")
+    assert re.search(r"(?m)^\S", data) and ("re" in data or "\nm\n" in data or " c\n" in data)
+    assert "proben" in (page.extract_text() or "")  # the drawing's text, drawn as text
+
+
+def test_a_vector_component_stored_as_pdf_is_refused_by_name(trip):
+    """The pdf a vector may arrive in is refused by name at the service:
+    no page draws one, and nothing partial is stored (F1c)."""
+    trip, _row, _vector = map_world(trip, suffix="pdf")
+    service.finalize_plan(trip)
+    with pytest.raises(renderer.RenderRefusal) as caught:
+        service.render_trip(trip)
+    assert caught.value.code == "component_format"
+    assert BookRender.objects.count() == 0

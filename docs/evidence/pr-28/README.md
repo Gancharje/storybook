@@ -100,6 +100,36 @@ bytes (the renderer is deterministic; `invariant=1`).
 
 Counts and exit codes are in `PROGRESS.md`, as the workflow keeps them.
 
+## The first review's rulings (this round, lane X28)
+
+One line per ruling: what changed, the red line, the green count. The full
+truthing of ADR-0059 and PROGRESS is the lane's final move.
+
+- F1: `svgdraw` admits `opacity` on a `rect` and applies it as the writer
+  means it (the map halo is a fill-only rect at 0.92, so the fill's alpha;
+  `renderers.py:1159`), and `stroke-linecap`/`stroke-linejoin`/`opacity` on
+  a `g` are inherited down the tree and applied -- the group's alpha
+  carried (ReportLab holds it in the page's ExtGState; the test decided
+  applied, not refused). `core/storage.py` gains the `svg` suffix
+  (`image/svg+xml`) for the system-made vector sources of V11/I09 (catalog
+  `rules.py` keeps its transcription; the rows already name svg); a person's
+  upload of an `.svg` stays refused -- pinned by
+  `tests/test_upload_api.py` (`not_a_photo`, no red: the behaviour stood);
+  a stored SVG is served as an ATTACHMENT under
+  `Content-Security-Policy: default-src 'none'` (which carries
+  `script-src 'none'`) -- pinned by `test_a_stored_svg_is_an_attachment_no_browser_runs`;
+  a vector component stored as `pdf` is refused by name at the service
+  (`component_format`). Red:
+  `test_the_map_s_label_halo_draws_at_the_opacity_the_writer_means`
+  (SvgRefused `svg_attribute` on the rect's `opacity`), plus the group
+  opacity, the inherited caps/joins and the V11 renderer's own drawing
+  through the interpreter, and the stored-svg service and web tests
+  (`InvalidKey: unknown suffix 'svg'`). Green: 13 renderer selections + 2
+  service + 1 web + storage file 38. F1(e) probe (scratch): every
+  renderer's document (I01-I09, V11, the whole icon vocabulary) and every
+  decor placement of the library draws with no text extent outside its
+  viewBox -- no writer refused, no stop.
+
 ## Golden geometry: what the golden set is here
 
 The golden set on this base is the packaged library's ten golden documents
