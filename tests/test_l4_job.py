@@ -148,6 +148,23 @@ def test_the_objects_of_a_photo_are_what_the_analyses_in_force_saw(book):
     assert [row["label"] for row in p01["objects"]] == ["чашка кофе"]
 
 
+def test_a_photo_whose_analyses_exist_but_none_in_force_brings_no_object(book, settings):
+    """A photo whose analyses exist but none is accepted in force contributes
+    no object to the input: the objects are what the accepted analyses in
+    force located (``object_inputs`` is given exactly those analyses), so the
+    candidates of an analysis out of force are not what the input carries."""
+    mine.walked(book)
+    # The versions in force move after the walk -- a model configured anew is
+    # how an analysis falls out of force: the photo's analyses stand, none is
+    # accepted in force now. The read raises no barrier (the extraction reads
+    # what the trip holds); the interview's walk before it did.
+    settings.RUNWARE_MODEL_L1 = "another:model"
+    found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
+    photos = [photo for topic in found.context()["relevant_topics"] for photo in topic["photos"]]
+    [p01] = [photo for photo in photos if photo["asset_id"] == book.aliases["asset:p01"]]
+    assert p01["objects"] == []
+
+
 def test_the_whole_input_fits_one_call_when_the_budget_holds(book):
     mine.walked(book)
     found = l4.pending(book.trip, mine.payload_of(book), book.trip.current_revision)
