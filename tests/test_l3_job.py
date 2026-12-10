@@ -1147,6 +1147,55 @@ def test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler(
     assert counts(trip)[:3] == (1, 0, 3)
 
 
+@override_settings(LLM_MODE="offline")
+def test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs(
+    world, trip, photos, broker, frozen, monkeypatch
+):
+    """(M1 of review v7) The answer of a paid call is kept with the job by
+    the runner's own checkpoint service, wired into the handler at the start:
+    a run that lost the commit after it paid ends the job FAILED with the
+    answer under ``l3_answers`` on the job; the next run the runner delivers
+    on the retried job commits it -- the completer is asked once in total,
+    never a second call (PR-07's note (c), as L2 keeps a chunk it paid for)."""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    gateway = Model(about)
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    committed = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died before the plan was committed")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    assert len(gateway.asked) == 1  # the second run asked nothing again
+    # One accepted plan, the failed row the first attempt kept for the trip,
+    # and the three funnels of the accepted plan.
+    assert counts(trip)[:3] == (1, 1, 3)
+
+
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
 def test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt(
     world, trip, photos, broker, frozen, handlers
