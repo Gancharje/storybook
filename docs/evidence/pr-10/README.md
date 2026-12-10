@@ -12,8 +12,9 @@ tables `interview_plan`, `interview_funnel`, `interview_stage`,
 
 ## Commits (branch head after this round)
 
-Each commit of the branch once, in order; the records commit is the last,
-and the head it names is the one this round lands on. The fifth round
+Each commit of the branch once, in order; the coding agent's records commit
+is the last of its round, and the Lead's commits after the merges are named
+under "The final move". The fifth round
 (2026-12-10) starts from `6a71d0c` and lands on `1dc7f53d`.
 
 - `411530e` PR-10: The plan and its funnels
@@ -219,7 +220,9 @@ does (the delivered-job test of M3 enqueues a job of its own).
 ## The fifth round of 2026-12-10 (H1, M1, L1–L5; on the records head `6a71d0c`)
 
 H1 — the gate's test says the design the start-up registers under
-(`2938a373`, `tests/test_l3_architecture.py` only). The gate's test
+(`2938a373`, `tests/test_l3_architecture.py` only; its module-level
+assertion collects the nodes unfiltered since `facafd27`, the final move).
+The gate's test
 `test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument`
 was RED at this head: it read the imports of `ready()`'s module level,
 where the start-up now imports the gateway, the interview, the jobs and
@@ -266,8 +269,8 @@ is asked again (`9744a6c6`; `tests/test_l3_job.py` +
 `travelbook/interview/l3_job.py`). The twin of L2's damaged-entry test
 (`tests/test_l2_job.py` around 431-484): Test
 `::test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again`
-damages the stored entry's `model_call_id` into a `[]` (an `l3_answers`
-that is not a mapping too). RED first — `AttributeError: 'list' object
+damages the stored entry's `model_call_id` into a `[]` (the container that
+is not a mapping is the sibling's, built in the final move). RED first — `AttributeError: 'list' object
 has no attribute 'replace'` at `l3_job.py:321`: the read of a kept
     entry sat inside the `try`, but the access that raised — `uuid.UUID(kept["model_call_id"])`
     of a `model_call_id` that is a `[]` — was outside the caught set, the
@@ -327,21 +330,24 @@ and this section.
 The code head of this round, before the records commit, is `86c4aef`; the
 lane sits on PR-10's head `1dc7f53d` through the Lead's clean merges of
 PR-09's head that merges, `5eff922c` (`11c4e052`), and of main `1cafc4f7` —
-the squash of PR-09 (`e615181e`; the lane's content did not change: its tree
-equals the tree of `11c4e052`). The head that merges is named in the pull
-request. One commit per ruling:
+the squash of PR-09 (`e615181e`: it re-added one stale sentence of
+`PROGRESS.md`, dropped again by `406e0819`; no code changed). The head that
+merges is named in the pull request. The line numbers below are those of
+the head that merges (`l3_job.py` moved six lines in this round's LOW 2).
+One commit per ruling:
 
 - N1 — the guard of the answers container is proved (`47ed40f3`,
   `tests/test_l3_job.py`). A sibling of the twin,
   `::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
   damages the job's result into `{l3_job.ANSWERS_KEY: ["damaged"]}` — a
-  list that is NOT empty, because the read at `l3_job.py:316` ends in
+  list that is NOT empty, because the read at `l3_job.py:322` ends in
   `or {}` and an empty list is absorbed there before the guard at
-  `:317-318` is reached (the Lead's correction of the review's `[]`).
-  RED first with `:317-318` deleted: the second run FAILED with
+  `:323-324` is reached (the Lead's correction of the review's `[]`; the
+  numbers are those of the head that merges — six lines higher when the red
+  ran). RED first with the guard deleted: the second run FAILED with
   `AttributeError: 'list' object has no attribute 'items'` at
-  `l3_job.py:317` — the failing assertion `assert Status.FAILED ==
-  Status.SUCCEEDED` at `tests/test_l3_job.py:872`; 1 failed, exit 1. The
+  `stored.items()` (`l3_job.py:325` at the head) — the failing assertion
+  `assert Status.FAILED == Status.SUCCEEDED` at `tests/test_l3_job.py:872`; 1 failed, exit 1. The
   guard restored byte-for-byte (the diff empty); green: SUCCEEDED, two
   asks, the plan names the fresh answer — 1 passed, exit 0.
 - L5 — the records say exactly what `result_accepted` is (`faa5b13`):
@@ -374,8 +380,15 @@ request. One commit per ruling:
   the fifth round's commits and its head `1dc7f53d` join the commit list
   above. Records only.
 - LOW 5 — one line in the open items (`86c4aef`): the residual
-  `(job.result or {}).get(ANSWERS_KEY)` at `l3_job.py:316` is outside any
+  `(job.result or {}).get(ANSWERS_KEY)` at `l3_job.py:322` is outside any
   guard but unreachable through the runner's own writers. Records only.
+- The Lead, after the last re-check (`85bde5ed`): the seam test reads the
+  module's top-level imports of the WHOLE file (`ast.parse(source).body`),
+  not only the text above `def ready` — an import written after the class
+  is module level too. RED once under a scratch `import json` appended to
+  `travelbook/interview/apps.py` (never committed; restored byte-for-byte,
+  the diff empty): `AssertionError: ['django.apps', 'json']`; green: the
+  file's 5 passed.
 
 The commit list of this round:
 
@@ -385,17 +398,25 @@ The commit list of this round:
 - `b340ef5a` PR-10: the stale sentences say what is true -- the registry and the gateway are imported only inside ready, the reason is kept for the trip but a conflict a pause or a wait keeps no failure, and result_accepted is a refusal of the second payment
 - `8a59db5a` PR-10: the records quote the assertions at the head -- test_l3_job.py:1339 and :821 -- the read that raised sat inside the try outside the caught set, and the fifth round's commits and head join the list
 - `86c4aef` PR-10: the open items record the residual unguarded read of the answers key -- unreachable through the runner's own writers (LOW 5)
-- this file's commit, `PR-10: the records of the final move` — the last; the head before it is `86c4aef`
+- `2bfae4be` PR-10: the records of the final move — the last commit of the coding agent; the code head before it is `86c4aef`
+- the Lead's, after the merges and the last re-check: `11c4e052` (the merge of PR-09's `5eff922c`), `e615181e` (the merge of main `1cafc4f7`), `406e0819` (the progress table drops the sentence the merge re-added), `1523004a` (the records name the base), `85bde5ed` (the seam test reads the whole file's top level), and the records commit that follows it
 
 The final proof, one line: `bash lanes/t2.sh B2 tests/test_l3_job.py
 tests/test_l3_interview.py tests/test_l3_architecture.py
 tests/test_jobs_worker.py tests/test_jobs_services.py
 tests/test_architecture.py tests/test_l2_job.py -q` → 307 passed, exit 0,
-on the code head `86c4aef`.
+on the code head `86c4aef`. The same seven files on the merged lane, before
+`85bde5ed`: 307 passed (the Lead); `tests/test_l3_architecture.py` after it:
+5 passed. The five static commands, once at the end of the coding agent's
+round and once more by the Lead on the head that merges: ruff check, ruff
+format --check, `makemigrations --check --dry-run`, the kit self-tests and
+the engineering kit — all green (the run is named in the pull request).
 
 The live truth: L3's contract is NOT verified live: no live gate of L3 has
 run; the module is tested offline against the contracts of PR-03 and
-stand-ins for the gateway, except the tests that drive the seam with PR-04.
+stand-ins for the gateway; two tests write their own asset rows, and the
+tests without stand-ins drive the real runner (PR-05) and the real
+completer over a scripted transport.
 
 ## What "in force" means (after O2)
 
@@ -520,7 +541,7 @@ and for the session of PR-11.
   paid. One more condition in the entry guard closes it; it is ruled
   for L2 and L3 together, in the shared helper of L4 (a follow-up from
   main). Not built in this round.
-- `(job.result or {}).get(ANSWERS_KEY)` at `travelbook/interview/l3_job.py:316`
+- `(job.result or {}).get(ANSWERS_KEY)` at `travelbook/interview/l3_job.py:322`
   is outside any guard, but the runner's own writers store a mapping or
   nothing under the key, so no other value is reachable (LOW 5, recorded,
   not built).
