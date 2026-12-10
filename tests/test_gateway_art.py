@@ -1514,6 +1514,21 @@ def test_the_gate_stops_on_a_refusal_of_the_credentials(settings, tmp_path, monk
     assert len(road.calls) == 1
 
 
+def test_the_gate_stops_on_a_refused_picture(settings, tmp_path, monkeypatch):
+    """L6: a picture the build refuses was paid for and is no answer -- the
+    gate stops instead of paying for the smokes that follow."""
+    configure(settings, tmp_path)
+    refusal = ApiError(
+        art.INVALID_OUTPUT, "the picture was refused", UNPROCESSABLE, {}, retryable=False
+    )
+    road = StubRoad([refusal, refusal])
+    art_probe = gated(settings, tmp_path, monkeypatch, road)
+    result = art_probe.run(stage="PR-22")
+    assert result["stopped"] == "invalid_output"
+    assert [smoke["smoke"] for smoke in result["smokes"]] == ["flux_text"]
+    assert len(road.calls) == 1  # the next smokes are not made
+
+
 def test_the_gate_records_an_overload_and_goes_on(settings, tmp_path, monkeypatch):
     """A rate limit or an overload ran nothing: the smoke is recorded with
     its code and the gate goes on to the next one."""

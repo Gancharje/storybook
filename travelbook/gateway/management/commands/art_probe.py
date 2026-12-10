@@ -72,11 +72,20 @@ MODEL_SETTINGS = {"art_scene": "RUNWARE_ART_COMPLEX_MODEL", "art_edit": "RUNWARE
 
 # What ends the gate: a refusal of the budget, a call of unknown fate (a 5xx
 # and an undocumented answer among them -- ruling 2), the provider refusing
-# the credentials (an invalid key would refuse every smoke that follows), and
-# a road that is disabled here. An overload or a rate limit ran nothing: its
-# smoke is recorded and the gate goes on.
+# the credentials (an invalid key would refuse every smoke that follows), a
+# picture the build refused after it was paid for (L6: the next smoke would
+# pay for what this build cannot accept again), and a road that is disabled
+# here. An overload or a rate limit ran nothing: its smoke is recorded and
+# the gate goes on.
 STOP = frozenset(
-    {budget.EXHAUSTED, budget.FROZEN, "outcome_unknown", "provider_refused", art.ART_DISABLED}
+    {
+        budget.EXHAUSTED,
+        budget.FROZEN,
+        "outcome_unknown",
+        "provider_refused",
+        art.INVALID_OUTPUT,
+        art.ART_DISABLED,
+    }
 )
 
 
