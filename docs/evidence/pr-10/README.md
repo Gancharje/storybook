@@ -325,9 +325,11 @@ and this section.
 ## The final move of 2026-12-10 (the eighth review's rulings and the final truthing)
 
 The code head of this round, before the records commit, is `86c4aef`; the
-lane sits on PR-10's head `1dc7f53d` through the Lead's clean merge of
-PR-09's head `a973f3f7` (`916b2fbf`), and the Lead's merge of main follows,
-named in the pull request. One commit per ruling:
+lane sits on PR-10's head `1dc7f53d` through the Lead's clean merges of
+PR-09's head that merges, `5eff922c` (`11c4e052`), and of main `1cafc4f7` —
+the squash of PR-09 (`e615181e`; the lane's content did not change: its tree
+equals the tree of `11c4e052`). The head that merges is named in the pull
+request. One commit per ruling:
 
 - N1 — the guard of the answers container is proved (`47ed40f3`,
   `tests/test_l3_job.py`). A sibling of the twin,
