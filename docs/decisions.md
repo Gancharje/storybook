@@ -1867,8 +1867,12 @@ may have queued a task, so a retry is never safe on its own.
    `2130706433`, a name that resolves into a private range, are all refused
    by it) — and behind that fence the request is asked the rule the process
    holds wherever it requests a URL: only `https`, and no localhost,
-   loopback, private, shared or reserved host. The HTTP step itself refuses
-   what the road may not post to as its own defence. The key is read
+   loopback, private, shared or reserved host. When the snapshot names no
+   readable `api_base`, the image road is refused by name (M1) whatever
+   `RUNWARE_BASE_URL` says: the host is the snapshot's alone to name, and
+   no other fence answers for a snapshot that names none. The HTTP step
+   itself refuses what the road may not post to as its own defence. The
+   key is read
    from the settings at call time and goes to the `Authorization` header
    alone; with no key the attempt is refused (`refused`) before any request
    is built. Polling posts `getResponse` under the same UUID with a bounded
