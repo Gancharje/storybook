@@ -539,6 +539,74 @@ def test_a_subject_binding_governs_only_the_roles_its_template_names():
     assert matched(result)
 
 
+def test_the_subject_binding_isolates_scope():
+    """The caption comparison is subject AND scope AND story, one at a time:
+    a caption that agrees in subject and story but sits in another scope
+    does not satisfy the binding."""
+    template = library.template("V00")
+    hero = a_candidate("hero", "V01", "hero", subject="hero-1", scope="s", story="t")
+    governed = a_candidate("cap", "T03", "caption", subject="hero-1", scope="OTHER", story="t")
+    refused = matcher.match_unit(
+        the_unit(template), template, (a_candidate("t", "T01", "title"), hero, governed)
+    )[0]
+    assert refused.status == matcher.NO_FIT
+    agreed = replace(governed, scope="s")
+    result = matcher.match_unit(
+        the_unit(template), template, (a_candidate("t", "T01", "title"), hero, agreed)
+    )[0]
+    assert matched(result)
+
+
+def test_the_subject_binding_isolates_story():
+    """The story field is compared on its own too: a caption that agrees in
+    subject and scope but tells another story does not satisfy the
+    binding."""
+    template = library.template("V00")
+    hero = a_candidate("hero", "V01", "hero", subject="hero-1", scope="s", story="t")
+    governed = a_candidate("cap", "T03", "caption", subject="hero-1", scope="s", story="OTHER")
+    refused = matcher.match_unit(
+        the_unit(template), template, (a_candidate("t", "T01", "title"), hero, governed)
+    )[0]
+    assert refused.status == matcher.NO_FIT
+    agreed = replace(governed, story="t")
+    result = matcher.match_unit(
+        the_unit(template), template, (a_candidate("t", "T01", "title"), hero, agreed)
+    )[0]
+    assert matched(result)
+
+
+def test_a_scope_binding_compares_the_scope_alone():
+    """No packaged template binds by scope yet; this record binds S04's
+    story slot to its title with ``same_scope_as``: candidates of one scope
+    take both slots whatever their subject and story, and another scope is
+    refused."""
+    template = library.template("S04")
+    pages = tuple(
+        replace(
+            page,
+            slots=tuple(
+                replace(slot, same_scope_as="title") if slot.id == "story" else slot
+                for slot in page.slots
+            ),
+        )
+        for page in template.pages
+    )
+    bound = replace(template, pages=pages)
+    unit = the_unit(bound)
+    same = (
+        a_candidate("t", "T01", "title", scope="s1", subject="x"),
+        a_candidate("s", "T07", "story", scope="s1", subject="y", story="own"),
+    )
+    result = matcher.match_unit(unit, bound, same)[0]
+    assert matched(result)
+    other = (
+        a_candidate("t", "T01", "title", scope="s1", subject="x"),
+        a_candidate("s", "T07", "story", scope="s2", subject="y", story="own"),
+    )
+    refused = matcher.match_unit(unit, bound, other)[0]
+    assert refused.status == matcher.NO_FIT
+
+
 # -- the panorama: one asset, two windows, the fold -------------------------
 
 
