@@ -827,6 +827,56 @@ def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
     assert plan.model_call_ids == [str(gateway.answers[1].model_call_id)]
 
 
+def test_an_answers_container_that_is_a_list_is_treated_as_empty(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(N1 of review v8, the sibling of the twin) An answers container of the
+    job's checkpoints that is a list, not a mapping, is treated as empty:
+    nothing is kept from it, the call is asked again -- two asks in all --
+    and the accepted plan names the fresh answer alone; the read escapes no
+    exception to the runner. A list that is not empty, because the read ends
+    in ``or {}`` and would absorb an empty one before the guard is reached."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    gateway = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(gateway, model_id=MODEL, checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The answers container of the job is damaged on the row: a list that is
+    # not empty, not the mapping the read of the kept answers expects (an
+    # empty list would be absorbed by the read's own `or {}` before the
+    # guard).
+    JobRow.objects.filter(pk=job.pk).update(result={l3_job.ANSWERS_KEY: ["damaged"]})
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # Nothing was kept from the damaged container: the one call was asked
+    # again, and the accepted plan names the fresh answer alone.
+    assert len(gateway.asked) == 2
+    plan = kept_plan(trip)
+    assert plan.model_call_ids == [str(gateway.answers[1].model_call_id)]
+
+
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
     """A wide plan that is wrong in every funnel: the failure kept names
     twenty problems, as a failure of L2 does."""
