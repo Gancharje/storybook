@@ -628,6 +628,37 @@ def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book, 
     assert Job.objects.filter(trip=book.trip, operation="l4").count() == 2
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pending(book, registered):
+    """A budget refusal is no failure of the extraction (J1-2): the runner
+    pauses the job with its reason, and nothing is kept for it -- no row of a
+    failure, and the answers wait for the resume."""
+    registered(
+        Gateway(
+            ApiError(
+                "budget_exhausted",
+                "The project budget has no room for this call.",
+                429,
+                retryable=False,
+            )
+        )
+    )
+    say(book, current(book), option_ids=["s1_taste"])
+    say(book, current(book), option_ids=["s2_spicy"])
+    say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
+    before = mine.counts(book.trip)
+    mine.walk_rest(book)
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert job.status == Status.PAUSED
+    assert "budget" in job.reason
+    # Nothing was paid for and nothing was kept: the answers wait behind no
+    # failure, and the state shows nothing failed.
+    assert mine.counts(book.trip) == before
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (4, 0)
+    assert state["last"] is None
+
+
 # --- The checkpoint of a paid call (J1-1) -------------------------------------------
 
 

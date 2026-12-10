@@ -255,14 +255,25 @@ def _keep_failure(
     """Keep why an attempt failed, for the trip and under the versions.
 
     A conflict is not a failure of the extraction: the revision moved on or
-    the trip went, and nothing is kept for it. When the reason itself cannot
-    be kept -- the database is gone, the revision moved on during the call --
-    the error still goes to the runner, which keeps its own. The attempt is
-    named when the caller knows it: the call of a refused answer stands in
-    the gateway's own ledger of calls, and the attempt names which one. A
-    refusal of the gateway carries the id of the call it refused in its
-    details; the row names it, as it names a call that was answered."""
+    the trip went, and nothing is kept for it. Nor is a refusal the gateway
+    pauses the job on (``PAUSE_CODES`` -- the budget has no room, spending is
+    frozen, an answer was accepted): that attempt paid nothing the job could
+    use, and the runner pauses it with the reason. Nor is a wait of the
+    gateway (``WAIT_CODES`` -- no place among the calls in flight, another
+    attempt of the same call still out): the call was never made, the runner
+    counts a wait and asks the job again at the wait it names, so no
+    extraction failed for it either. When the reason itself cannot be kept --
+    the database is gone, the revision moved on during the call -- the error
+    still goes to the runner, which keeps its own. The attempt is named when
+    the caller knows it: the call of a refused answer stands in the gateway's
+    own ledger of calls, and the attempt names which one. A refusal of the
+    gateway carries the id of the call it refused in its details; the row
+    names it, as it names a call that was answered."""
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    if isinstance(error, ApiError) and error.code in PAUSE_CODES:
+        return
+    if isinstance(error, ApiError) and error.code in WAIT_CODES:
         return
     failure = failure_of(error)
     if attempt is not None:
