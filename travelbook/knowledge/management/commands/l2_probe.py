@@ -22,11 +22,12 @@ the photos in scope and their accepted analyses of L1, the job's status and
 code (and the runner's ``reason`` when it paused), the grouping's status,
 its themes as ids with member counts, the photos outside every theme, the
 chunks and their sizes, every ModelCall row of the job with its outcome and
-cost, and their sum. It exits 0 only when THIS run's job SUCCEEDED and the
-grouping its calls made is accepted: a paused, failed or stale job proves
-nothing, and an older grouping of the trip -- however recent -- is another
-run's, never this one's. Anything else exits 1, with the document printed
-all the same.
+cost, and their sum. It exits 0 only when THIS process claimed and ran the job
+(``ran_here``), the job SUCCEEDED and the grouping its calls made is
+accepted: a job another worker took -- the claim refused here -- a paused,
+failed or stale job, and an older grouping of the trip -- however recent --
+prove nothing; the document says which, and that nothing else is this run's.
+Anything else exits 1, with the document printed all the same.
 A gate that cannot start says why and exits without a document, never a
 traceback; a mid-run error is a CommandError. Nothing of what the model
 answered reaches the document or a log.
@@ -197,8 +198,19 @@ def run(
         # run of the gate on the same trip does not run the trip's job again
         # -- what this run asked is said in the document, and the gate proves
         # nothing of its own.
+        outcome = None
         if made:
-            runner.execute(str(job.pk))
+            # Whether THIS process claimed and ran the job: ``enqueue`` hands
+            # the message to the broker at commit, so a worker on the same
+            # broker may take the job before this process's runner does --
+            # its rows would be another run's, and the proof is this run
+            # alone (L6). Eager (under the test profile) the delivery itself
+            # ran the job in this process at the commit; otherwise the
+            # runner's claim says which process did.
+            outcome = runner.execute(str(job.pk))
+    ran_here = (made and settings.JOBS_EAGER) or (
+        outcome is not None and outcome not in (runner.FENCED, runner.GONE)
+    )
 
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     calls = runtime.call_rows_of(job.pk)
@@ -263,6 +275,7 @@ def run(
             "status": None if kept is None else kept.status,
             "accepted_in_this_run": (
                 made
+                and ran_here
                 and row["status"] == "succeeded"
                 and kept is not None
                 and kept.status == "accepted"
@@ -278,6 +291,7 @@ def run(
             "failure": failure,
         },
         "asked_in_this_run": asked,
+        "ran_here": ran_here,
         "calls": calls["calls"],
         "calls_cost_usd": calls["cost_usd"],
     }

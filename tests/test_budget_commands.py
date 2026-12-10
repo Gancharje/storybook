@@ -2085,6 +2085,49 @@ def test_the_l2_probe_groups_whole_without_input_tokens(
     assert document["asked_in_this_run"] == 1
 
 
+@pytest.mark.django_db(transaction=True)
+def test_a_job_another_worker_took_is_said_and_exits_at_one(
+    caps, world, trip, private_media, monkeypatch, tmp_path
+):
+    """(L6 of the gate round) ``enqueue`` hands the message to the broker at
+    commit, so a worker on the same broker may claim the job before THIS
+    process's runner does -- outside the stage, with the rows of its own
+    run. The gate records whether THIS process claimed and ran the job
+    (``ran_here``), and an accepted grouping is this run's proof only then:
+    a job another process took -- the claim refused here, the rows written
+    by the stand-in worker all the same -- is said in the document, and the
+    gate exits at 1."""
+    from tests.l2 import cover
+    from travelbook.jobs import runner
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    every = [f"asset:a{number:03d}" for number in range(3)]
+    directory = l2_probe_fixtures(tmp_path / "whole", {"corpus": cover(every)})
+
+    real = runner.execute
+    # The claim is refused to this process: the eager task of the broker
+    # stands in for the other worker and runs the job (its rows are
+    # written), and this process's runner reports the claim was not its own.
+    monkeypatch.setattr(runner, "execute", lambda pk: (real(pk) or None, None)[1])
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT,
+        RUNWARE_MODEL_L1=GEMMA,
+        RUNWARE_MODEL_L2=GEMMA,
+        JOBS_EAGER=False,
+    ):
+        out, code = the_l2_probe_printed(
+            "--offline", "--trip", str(trip.id), "--fixtures", str(directory)
+        )
+
+    document = json.loads(out)
+    assert document["ran_here"] is False
+    assert document["job"]["status"] == "succeeded"  # the stand-in worker's run
+    assert document["grouping"]["status"] == "accepted"
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert code == 1
+
+
 def test_the_l2_probe_says_the_stages_the_process_knows(caps, tmp_path, monkeypatch):
     """(G3) A typo of the stage is refused before anything runs, with the
     labels the process knows -- it used to be refused by the guard only at
