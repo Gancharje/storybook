@@ -413,3 +413,66 @@ counts and exit codes the record carries. The per-ruling red and green runs
 went through `bash lanes/t2.sh B13 <the test or the file> -q` per this
 lane's rule, one process at a time; their counts and exit codes are not
 recorded.
+
+## 9. The move onto PR-12's head (2026-12-10)
+
+The lane's head `3f6f77b` was merged onto the base PR-12's head `f72bbaa9`
+(the new base: PR-09, PR-10, PR-11 and PR-12 as real commits, on main's
+PR-08); the merge base of the two sides is `40b84a9`. Seven files conflicted;
+every resolution keeps the incoming content plus PR-13's own changes on top,
+nothing of the base's behaviour undone, nothing of PR-13's own lost:
+
+- `docs/dependencies.md` -- both hunks: the base's table rows (row 08's
+  auto-merged change, row 14 with the replan note) and PR-12's paragraph stay
+  as the incoming side has them; PR-13's own row 13 (the `05 (the jobs sync,
+  with the runner)` Integrate) and PR-13's own paragraph are the lane's text,
+  PR-12's paragraph before PR-13's.
+- `tests/test_contracts.py` -- both sides added parametrized tests of
+  `unstorable`/`named` at the same spot; kept both: the incoming's
+  `test_the_one_rule_of_a_storable_text` block and PR-13's three
+  `test_unstorable_l4_*` tests after it.
+- `tests/test_knowledge.py` -- the same assertion line, rewritten differently
+  on both sides: the incoming wording wins; the incoming's added U+202E
+  assertion stays.
+- `tests/test_settings.py` -- both sides added parametrize rows; PR-13's own
+  `L4_INPUT_TOKENS` row stays in place, the incoming's `L2_*` rows after it.
+- `travelbook/catalog/services.py` -- both sides rewrote the same refusal
+  message differently: the incoming wording wins (`a character that cannot be
+  stored`); the import change was identical on both sides.
+- `travelbook/core/config.py` -- PR-13's own `L4_INPUT_TOKENS` cap row stays
+  in place, the incoming's `JOBS_*`, `L2_*` rows and the validation additions
+  after it.
+- `travelbook/knowledge/services.py` -- the incoming's `members` joins the
+  import (the base's `request_problems` reads it); the `_text` docstring and
+  the refusal message, rewritten differently on both sides, take the incoming
+  wording; PR-13's own `merge_memory`, `claims_standing`, `claims_of_subject`,
+  `memories_standing`, the `F` import and the `_evidence` read were
+  unconflicted and stand.
+
+After the merge (`0e3decd`, "PR-13: the move onto PR-12's head f72bbaa, the
+merge resolved"), the proof of the seven files was red at setup: 76 errors,
+all in PR-13's own three files, one cause -- the base's `l1_job.py` now
+refuses to run a paid call inside a transaction (`travelbook/knowledge/
+l1_job.py:333`, `connection.in_atomic_block`), a guard the base (PR-08) had
+landed and that PR-13's head never carried; the base had adapted its own
+interview tests with `runs_the_handler` (`tests/l2.py`), PR-13's three files
+predate it. Ruled: the three files get the base's own adaptation. Under the
+ruling, `tests/test_l4_validate.py`, `tests/test_l4_job.py` and
+`tests/test_l4_records.py` now carry the two `tests.l2` imports and
+`pytestmark = [pytest.mark.django_db, runs_the_handler]`, with the same
+three-line comment the base's file carries (`902f2f7`); no production code
+changed, no bound's number changed.
+
+The proof, once, after the adaptation:
+
+```
+bash lanes/t2.sh B13 tests/test_knowledge.py tests/test_contracts.py \
+     tests/test_settings.py tests/test_architecture.py tests/test_migrations.py \
+     tests/test_l4_job.py tests/test_l4_records.py tests/test_core_refs.py \
+     tests/test_interview_contract.py tests/test_interview_session.py \
+     tests/test_interview_stop.py tests/test_l3_architecture.py \
+     tests/test_l4_validate.py -q
+730 passed, 1 skipped in 513.76s          exit 0
+```
+
+(`tests/test_catalog.py` does not exist on this head and was not run.)
