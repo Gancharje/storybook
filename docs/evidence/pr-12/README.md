@@ -1,14 +1,16 @@
 # PR-12 evidence
 
 What was verified with Django's test client on the development machine
-(Windows x64) on 2026-12-08 and, after the integration, on 2026-12-09,
+(Windows x64) on 2026-12-08, after the integration on 2026-12-09, and after
+the last review on 2026-12-10 (the last section),
 against the lane's own PostgreSQL database (`lane_e`). The stand-in of
 `tests/interview_standin.py` is held to the real session of PR-11 (the
 barriers raise 409 by code from `interaction`, wrong member types are
 400 `invalid` naming the member, a finished interview is refused as not
-stopped, a replay after a stop is 409 `stopped`, any of the five skips is
-a way to leave any question, a context-only stage carries `context_only`);
-the two `_real` modules run the same walks against
+stopped, a replay after a stop is 409 `stopped`, any of the five skips is a
+way to leave any question — the skip a screen shows is `skip` on every
+question and is stored as `skipped` — a stale revision is refused before the
+barrier, a context-only stage carries `context_only`); the two `_real` modules run the same walks against
 `travelbook.interview.services` itself — unskipped since the integration
 onto PR-11, below. Nothing here contains secrets or personal data; every
 string on a screen is synthetic.
@@ -32,15 +34,21 @@ string on a screen is synthetic.
 
 ## The four commands
 
-- Answer: options, one photo by its exact reference, free text verbatim as
-  typed, the five skip statuses each as its own button and stored as its own
-  status; an unknown skip status of the plan draws no button and is refused
-  by the form; an unknown choice is 422, said in the page's words, with the
-  same question shown again.
+- Answer: options, one photo by its exact reference, free text as typed —
+  line breaks as LF, invisible characters removed (below) — and the skip
+  the session shows as one button: the real session shows `"skip"` on
+  every question and stores it as `skipped`, and accepts each of the five
+  skip statuses sent to it, storing each as its own status. The page
+  draws a skip button only when the session names one — a defensive
+  handling, for the real session names one on every question. An unknown
+  choice is 422, said in the page's words, with the same question shown
+  again.
 - One kind per answer: a status with anything else, an option with a photo,
-  an option or a photo with text is refused by the form before the session
-  is asked; typed words come back once, in their field where the question
-  asks for one, shown to be copied where it does not.
+  an option or a photo with text, and an answer with nothing in it, are
+  refused by the session (422 `invalid_input`) and said in the page's
+  words, with the same question again; typed words come back once, in
+  their field where the question asks for one, shown to be copied where it
+  does not.
 - Stop keeps every stored answer and shows the state; resume goes on at the
   same question; a resume refused on a screen that runs says the interview
   was already running; a resume the session refuses for now
@@ -76,13 +84,27 @@ string on a screen is synthetic.
   `trips.limits_of(trip).max_story_chars` — the same snapshot the session
   checks — on both text fields with a bilingual hint; a story one character
   over the limit is refused on the page (422) in both languages, with the
-  notice on the field and nothing sent to the session.
+  notice on the field and nothing sent to the session. The length is
+  measured on the words as they are sent — line breaks as LF and no
+  invisible character: a text one character over the limit before the
+  removal and at the limit after it is accepted, and a story with CRLF
+  line breaks at the limit is stored with LF
+  (`test_an_answer_at_the_limit_once_the_invisible_characters_are_out`,
+  `test_a_story_at_the_limit_with_line_breaks_is_saved_with_lf`). A story
+  the session itself refuses as too long is said on the field with the
+  limit (`test_a_story_the_session_refuses_as_too_long_says_the_limit`).
 - What nobody can see: a soft hyphen, a zero-width space and a control
   character are removed from an answer and from a story before anything is
-  sent — the characters the session's text rules refuse — the words are
-  stored as they look, and the screen says so once in both languages;
-  visible text goes as typed; a text that is nothing but such characters is
-  refused as an empty answer, the session not asked.
+  sent — the page's own rule, which follows the session's: the session
+  refuses such a text with 422 `invalid_input` naming `text`, while the
+  shared `unstorable()` of `core.text` keeps a soft hyphen and a zero-width
+  space. Proven against the real session by
+  `tests/test_web_interview_real.py::test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session`.
+  The words are stored as they look, and the screen says so once in both
+  languages — on a stored answer and on a refused one
+  (`test_a_refused_answer_with_invisible_characters_says_they_were_removed`);
+  visible text goes as typed; a text that is nothing but such characters
+  is refused as an empty answer.
 - A stage the plan marks context-only says what the flag means next to its
   photos, in both languages ("The photo chosen here shows the theme in its
   context — it does not lead the theme." / «Выбранное фото покажет тему в
@@ -105,20 +127,27 @@ string on a screen is synthetic.
   `trips.rules`; 129 and 200 are refused before the session is asked), a
   replayed answer named by `Idempotency-Key-Replayed`, and the error shape
   for every refusal, with 401/403/404/405 and malformed bodies as elsewhere.
-- The script's static checks: its text holds no `innerHTML`,
-  `insertAdjacentHTML` or `eval`; every guarded form carries the hidden
-  input that holds the pressed action for an old browser; the pageshow
-  handler returns unless the screen came back from the back/forward cache
-  (the "was not sent" notice survives the load); a submission in the first
-  moments of a fresh screen sends nothing (`performance.now() < 400`); kept
-  words carry the question they were typed for; a selected chip carries a
-  non-colour cue (a 2 px edge and bold words); the stylesheet's colours
-  live in the tokens; the trip page links to the interview.
+- The script's checks match whole statements (`tests/test_interview_script.py`,
+  since the last round; before it the checks were substrings read by the
+  page's own test file): the text holds no `innerHTML`, `insertAdjacentHTML`
+  or `eval`; the pageshow handler returns unless the screen came back from
+  the back/forward cache, and hides the guard only when it asks about unsaved
+  text (the "was not sent" notice survives the load and is said only on a
+  screen that holds the form that was not sent); a submission in the first
+  500 ms of a fresh screen sends nothing, and a click on a chip or a photo
+  tile in the same window takes no choice — the second click of a real
+  double click; kept words carry the question they were typed for, and the
+  story's words belong to the trip — they come back on any screen, with the
+  story opened. CI parses the script (`node --check`, in the `lint` job).
+  Every guarded form carries the hidden input that holds the pressed action
+  for an old browser; a selected chip carries a non-colour cue (a 2 px edge
+  and bold words); the stylesheet's colours live in the tokens; the trip
+  page links to the interview.
 - The real-session modules: `tests/test_web_interview_real.py` and
   `tests/test_api_interview_real.py` — 9 tests on the fix rounds' branch,
   all skipped then, with the reason naming the six functions that raised
   `NotImplementedError`. Since the integration onto PR-11 they run
-  unskipped — 15 tests: what a trip without a plan gives (the barrier's
+  unskipped — 17 tests since the last round (9 and 8): what a trip without a plan gives (the barrier's
   waiting screen beside the saved story, the barrier of an answer, the
   stop that begins the interview and the 409 `conflict`
   `{"reason": "not_allowed_now"}` of its resume) and the walks over a real
@@ -284,3 +313,90 @@ To repeat: serve a detached working copy of the head with the stand-in in
 place of `interview.services`, sign in, and read the POSTs in the server's
 log; one pass per start of the server, since the scripted session is one
 object.
+
+## The last round (2026-12-10)
+
+Three reviews ran at once on the head before it, `f546b3c5` — code (FIX
+FIRST: one medium, in the script), tests (FIX FIRST: three medium) and
+records (records only) — and their rulings were built in five parts on
+files that do not overlap. The commits, in the order of the parts, on the
+base `f546b3c5` with `main` `62685bf0` (the change of CI) merged first:
+
+- The stand-in, `7ea66fbf`: the skip a screen shows is always `"skip"` and a
+  skip is stored as `skipped`; a stale revision is refused before the
+  barrier; `expected_revision=""` is no revision; the hero's step is no
+  context-only step. Twelve tests that mirrored the old stand-in went red
+  by design (10 of the page, 2 of the endpoint) and were brought to the real
+  session by the two parts below.
+- The script, `7b82c540`: a story typed together with an answer is kept for
+  the trip and comes back on any screen, with the story opened; the guard
+  of a fresh screen is 500 ms — the double-click interval of Windows — and
+  swallows a click on a chip or a photo tile in that window; the note of a
+  button that was not sent is said only on a screen that holds that form
+  and survives a restoration from the back/forward cache.
+  `tests/test_interview_script.py`, NEW, eight checks that match whole
+  statements: RED — five failed, three passed — on the script as it was;
+  GREEN — eight — after. `7f19f576`: the two checks that read the script by
+  substrings are gone from the page's file, and CI parses the script
+  (`node --check`, in the `lint` job).
+- The real walk of the page, `eeea7249`, `08a816fe`, `12e00612`
+  (`tests/test_web_interview_real.py`, 8 → 9 passed):
+  `test_the_four_stages_of_the_page_walk_against_the_real_plan` posts the
+  second radio of the leading-photo stage and reads the hero back from the
+  rows — `["", "", hero, ""]` (RED: the reference of the first radio was the
+  one stored);
+  `test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session`
+  (RED: a text without the two characters lands on `?after=saved`);
+  `test_every_command_comes_back_to_a_screen_that_renders` asserts the
+  exact address each of the four commands lands on;
+  `test_a_trip_of_somebody_else_is_the_one_404_page_and_the_session_is_not_asked`
+  posts the four commands and asserts that no session row exists; the
+  walk compares the chips and the images with the interaction's own on
+  every screen.
+- The page, `b67f3921` … `f83916fe` (`tests/test_web_interview.py`, 121 →
+  131 passed; 10 red on the stand-in's change, green after): the notices of
+  the barriers say what is true on this base, and `invalid_contract` is said
+  as `invalid`
+  (`test_an_option_that_cannot_be_stored_is_the_sentence_of_invalid`); the
+  words are measured and sent with line breaks as LF and no invisible
+  character (three tests named in the section "Idempotency, staleness,
+  barriers"); a refused answer that shed invisible characters says so
+  (`test_a_refused_answer_with_invisible_characters_says_they_were_removed`);
+  the page's own refusals of an answer of two kinds, of an empty answer and
+  of a bad key are gone — the session's refusal is what the person sees
+  (`test_a_screen_with_nothing_chosen_is_refused_by_the_session`,
+  `test_an_answer_of_two_kinds_is_refused_by_the_session`); the screen
+  holds the deferred script (`test_the_screen_holds_the_deferred_script`);
+  the limit is read under `override_settings(MAX_STORY_CHARS=777)`.
+- The endpoint, `5ad80de4` … `0a48ec3e` (its two files, 69 → 72 passed):
+  its own copy of the rule of the key is gone — the session refuses a key
+  that is not one, with the same 400; the barrier of a fresh trip is
+  `analysis_incomplete`, exactly; an answer is replayed under its key with
+  the header and the first body
+  (`test_an_answer_is_replayed_under_its_key_with_the_header_and_the_first_body`,
+  shown red under a scratch change of the header, restored).
+- By the Lead, `94701ebc`: the notice of a mixed answer, which no code set
+  any more, is gone with its branch and its words; the comment of the
+  notices says what the barriers say.
+
+On the head after the merges, `d1d8c730` (20:46):
+
+```
+bash lanes/t2.sh E tests/test_web_interview.py tests/test_api_interview.py
+     tests/test_web_interview_real.py tests/test_api_interview_real.py
+     tests/test_interview_script.py tests/test_surface.py tests/test_architecture.py -q
+     → 285 passed in 36.14 s                                       exit 0
+```
+
+(256 on `603102e`.) `ruff check .` and `ruff format --check .` → clean (317
+files); `makemigrations --check --dry-run` → no changes;
+`python -I tools/test_check_engineering_kit.py` → OK;
+`python -I tools/check_engineering_kit.py .` → PASS; `node --check
+travelbook/web/static/web/interview.js` → exit 0; `python tools/check_pins.py`
+→ OK — all exit 0. After `94701ebc` the three files of the page and the
+script → 148 passed, exit 0. The full suite: in CI, on the head that is
+pushed.
+
+No model call and no paid call: the page and the endpoint make none, the
+tests run against the stand-in and the real session offline, and the money
+of this round is the coding agents' alone.

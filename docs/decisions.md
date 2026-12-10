@@ -2826,18 +2826,26 @@ refused, sent twice, or sent from a screen the trip has left behind.
    form per rendering — is the idempotency key of its command; `stop` and
    `resume` take no key in the contract, and one that comes again finds the
    interview stopped, or running, and changes nothing.
-3. What a form refuses itself — an answer of two kinds, or text longer than
-   the revision keeps (`trips.limits_of(trip).max_story_chars`, the same
-   snapshot the session checks, on both text fields, with a bilingual
-   hint) — is answered once, directly, with the words still in their field
-   and the refusal said on the field it named. The same direct render keeps
-   the words of a refused answer (the refusal's status) and a refused
-   story; words for a question that is gone, or that asks for no text, are
-   shown once to be copied, never dropped (ADR-0030). Invisible formatting
+3. What a form refuses itself is the length of a text — measured on the
+   words as they are sent, line breaks as LF and no invisible character, so
+   a text at the limit once they are put right is never refused for
+   characters that were not kept — against the revision
+   (`trips.limits_of(trip).max_story_chars`, the same snapshot the session
+   checks, on both text fields, with a bilingual hint): answered once,
+   directly, with the words still in their field and the refusal said on
+   the field. What else a command can do wrong is the session's refusal,
+   said in the page's words — an answer of two kinds, one with nothing in
+   it, a key that is not a key, an option the plan cannot store (the
+   sentence of `invalid`). The same direct render keeps the words of a
+   refused answer (the refusal's status) and a refused story — one the
+   session refuses as too long is said on the field with the limit; words
+   for a question that is gone, or that asks for no text, are shown once to
+   be copied, never dropped (ADR-0030). Invisible formatting
    characters — Unicode category `Cf`, a soft hyphen, a zero-width space —
    a person can neither see nor remove: the page takes them out before
-   anything is sent, stores the words as they look, and says so once; a
-   text that is nothing but them is an empty answer. The page holds that
+   anything is sent, stores the words as they look, and says so once — on
+   a stored answer and on a refused one; a text that is nothing but them
+   is an empty answer. The page holds that
    character set locally: the shared `unstorable()` of `core.text` keeps
    characters the session refuses (a soft hyphen, a zero-width space), and
    one rule for the two is owed. A replayed
@@ -2847,8 +2855,9 @@ refused, sent twice, or sent from a screen the trip has left behind.
    the caller's fault (the five codes of a plan not ready or gone stale, the
    session's 429, anything else of the kind) — are the waiting screen: each
    code its own truthful sentence, what happened and what the person can do
-   (the analysis and the grouping are run again from the trip page; the
-   plan is being made again; the 429 says to wait a moment), in both
+   (the analysis and the grouping take time and run on their own — the
+   interview is opened again later; the plan is being made, or made anew
+   after the photos changed; the 429 says to wait a moment), in both
    languages, with a link to the trip and a plain check again, and no form
    of the interview. That screen is answered 409, with no line in the log:
    the session's answer is the truth, and a 4xx is not a server fault. A
@@ -2871,13 +2880,17 @@ refused, sent twice, or sent from a screen the trip has left behind.
 **Consequences.** A screen is never a 500 because the session had nothing
 to show: the worst a barrier can do is say why there is no question. The
 page works without JavaScript; the script adds the once-per-form guard,
-holds a submission in the first moments of a freshly loaded screen (the
+holds a submission in the first 500 ms of a freshly loaded screen and takes
+no choice from a click on a chip or a photo tile in the same window (the
 second click of a real double click lands there; only a restoration from
 the back/forward cache releases the forms again), keeps unsaved words
 across the one navigation of "Save text" until they have a field of their
-own question to come back to, and says, in the words of the page, what
-"Save text" did instead of sending the pressed button — a notice that
-survives the load it was written on. The replay marker is part of what
+own question to come back to — the story's words belong to the trip, not
+to the question: they come back on any screen, with the story opened — and
+says, in the words of the page, what "Save text" did instead of sending
+the pressed button — a notice that survives the load it was written on
+and is said only on a screen that holds the form that was not sent. The
+replay marker is part of what
 PR-12 expects of the session's `answer` and `story` results
 (`"replayed": true` on a replay); if the session answers a replay with 409
 instead — which the contract allows — the header is simply never set. The
@@ -2930,6 +2943,43 @@ files of PR-12 → 256 passed (the two real modules 15 of them, none
 skipped), PR-10's seven files → 257 passed, PR-11's nine files and
 `test_migrations.py` → 233 passed, all exit 0, the test files of PR-10 and
 PR-11 byte-identical to the base.
+
+**The last round (2026-12-10), after three reviews at once — code, tests
+and records — on the head that merges.** The script no longer loses a
+story typed together with an answer: the story's words belong to the trip
+and come back on any screen, with the story opened. The guard of a freshly
+loaded screen is 500 ms, the double-click interval of Windows, and takes
+no choice from a click on a chip or a photo tile in that window. The note
+of a button that was not sent is said only on a screen that holds that
+form, and survives a restoration from the back/forward cache. The page and
+the endpoint keep no second copy of a rule the session decides: the five
+skips are the session's (`interview.rules.SKIPS`), and a key that is not a
+key is refused by the session, with the same 400. The words are measured
+and sent with line breaks as LF and no invisible character; a refused
+answer that shed some says so as a stored one does. The notices of the
+barriers say what is true on this base — the analysis and the grouping
+take time and run on their own; nothing sends the person to a control the
+trip page does not have — and a refusal of `invalid_contract` is said as
+`invalid`. The stand-in of the tests follows the real session in four
+points (the skip shown is always `skip` and is stored as `skipped`; a
+stale revision is refused before the barrier; `expected_revision=""` is no
+revision; the hero's step is no context-only step), and the tests that
+mirrored the old stand-in follow it. The real walk reads the hero the
+person chose back from the rows, and proves against the real session that
+the page strips what the session refuses. The checks of the script match
+whole statements (`tests/test_interview_script.py`), and CI parses the
+script (`node --check`).
+
+Not done here, and owed. The check of the phase of the trip at the entry
+points of the interview (ADR-0040, item 16) cannot be bound on this base:
+no service moves a trip into the phase of the interview, so every interview
+runs in the phase `draft`; PR-19, the lifecycle, gives that move, and the
+check with it. One rule of a storable text for the session, the page and
+the shared `unstorable()`. The `lang` of the `<html>` of the base template
+(the content of the interview carries its own) and a link that skips to
+the question belong to a later pull request of the interface. No test
+drives a browser: the pass of the Lead's hand is the only one. The order
+of a stop and a resume sent from one screen is PR-30's (ADR-0040, item 19).
 
 ## ADR-0042 — The suite of CI in three processes, a database for each
 
