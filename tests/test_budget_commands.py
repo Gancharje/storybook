@@ -1855,9 +1855,7 @@ def test_the_l2_probe_says_when_the_trip_already_holds_its_grouping(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_an_older_grouping_is_not_this_runs_proof(
-    caps, world, trip, private_media, monkeypatch
-):
+def test_an_older_grouping_is_not_this_runs_proof(caps, world, trip, private_media, monkeypatch):
     """(M1 of the gate round) A trip that already holds an accepted grouping
     of an earlier input, whose revision then advances: the new job's only
     call is refused by the budget, no new grouping is written, and the job is
