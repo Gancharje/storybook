@@ -587,6 +587,64 @@ def test_a_row_a_dead_worker_left_that_the_poll_cannot_settle_is_unknown(
     assert ledger.unknown_usd == budget.reserved_amount(FLUX_CEILING) and ledger.spent_usd == 0
 
 
+@pytest.mark.parametrize("status", [429, 401, 400])
+def test_a_dead_worker_s_poll_that_is_refused_ends_unknown(
+    settings, tmp_path, trip, guard, monkeypatch, status
+):
+    """F1: the recovery poll polls a task the provider accepted -- the worker
+    submitted it and died. A poll that answers 429, 401 or 400 says nothing
+    of the task's fate: the row ends UNKNOWN, the estimate stays held, the
+    refusal is not retryable, and no second task is ever made for it -- every
+    request the road makes is a ``getResponse`` under the UUID the row
+    keeps."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+    job = a_job(trip)
+    task_uuid = uuid.uuid4()
+    row = ModelCall.objects.create(
+        job=job,
+        operation="art_edit",
+        attempt=1,
+        model=FLUX,
+        request_fingerprint=digest_of(),
+        prompt_version="0" * 64,
+        config_version=config.version(),
+        price_snapshot=config.prices(FLUX).snapshot(FLUX),
+        estimated_cost_usd=FLUX_CEILING,
+        task_uuid=task_uuid,
+        started_at=timezone.now() - timedelta(seconds=1000),
+    )
+    guard.reserve(row)  # the reservation of the worker that died
+    seen = []
+
+    def http(url, headers, body, timeout):
+        seen.append(json.loads(body)[0]["taskType"])
+        return status, b"{}"
+
+    transport = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        # The failures of the polls end the attempt at their cap, before any
+        # deadline could: the category the poll raised is what this test reads.
+        poll_deadline=10.0,
+        poll_interval=0.01,
+    )
+    monkeypatch.setattr("time.sleep", lambda seconds: None)
+    monkeypatch.setattr("travelbook.jobs.clock.uniform", lambda low, high: low)
+    with pytest.raises(ApiError) as raised:
+        ask(road(transport, guard=guard), trip=trip, job=job)
+    error = raised.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+    assert set(seen) == {"getResponse"}  # polled only, never submitted again
+    assert ModelCall.objects.count() == 1
+    (call,) = ModelCall.objects.all()
+    assert (call.status, call.error_category) == ("unknown", "timeout")
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.unknown_usd == budget.reserved_amount(FLUX_CEILING) and ledger.spent_usd == 0
+
+
 def test_an_unknown_fate_is_never_resubmitted(settings, tmp_path, trip, guard):
     configure(settings, tmp_path)
     scripted = ScriptedImages(refused("timeout"))

@@ -75,6 +75,7 @@ from travelbook.gateway.transport import (
     NOT_RUN,
     PROTOCOL,
     QWEN_AIR,
+    TIMEOUT,
     ImageRequest,
     Transport,
     TransportError,
@@ -775,6 +776,16 @@ class _ArtRoad:
         try:
             response = poll(row.task_uuid)
         except TransportError as error:
+            if error.category in NOT_RUN:
+                # (F1) The task was accepted once -- the worker submitted it
+                # and died. A poll that fails as a request -- a rate limit, a
+                # refusal of the credentials or of the request -- says
+                # nothing of the task's fate: unknown, the estimate held, as
+                # ``infer_image`` reads its own polls. Settling failed at
+                # zero would free money the provider may bill, and the
+                # retryable refusal would have the runner ask for a second
+                # task.
+                error = TransportError(TIMEOUT, provider_request_id=error.provider_request_id)
             status, owed = _ended(error.category)
             self._end(row, started, status, error.category, owed, error.provider_request_id)
             raise api_error(error.category, row, job_id=job_id) from None
