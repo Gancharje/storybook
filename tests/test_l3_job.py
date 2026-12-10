@@ -943,6 +943,7 @@ def test_the_plan_is_registered_at_the_worker_start(world, trip, photos, monkeyp
     the completer it was given. Offline the completer exists when the start
     ends, and the start builds no network client."""
     from django.apps import apps
+
     from travelbook.gateway import runtime
     from travelbook.jobs import registry as job_registry
 
