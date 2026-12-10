@@ -161,11 +161,74 @@ jobs:
           echo "TRAVELBOOK_FONT_ROOT=$PWD/.fonts" >> "$GITHUB_ENV"
       - name: Models and migrations agree
         run: .venv/bin/python manage.py makemigrations --check --dry-run
+      - name: PostgreSQL without durability, for a database that lives one run
+        # The settings come from the image, and a ``-c`` of its own is not
+        # among the options the runner passes to a service: they are changed
+        # in the server itself and read back. A setting the server keeps is
+        # reported, and costs time only: it protects nothing here.
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          server() { docker exec "$POSTGRES" psql --username travelbook --dbname postgres "$@"; }
+          for setting in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            server --command "ALTER SYSTEM SET $setting"
+          done
+          server --command "SELECT pg_reload_conf()"
+          for setting in fsync synchronous_commit full_page_writes; do
+            value="$(server --tuples-only --command "SHOW $setting")"
+            echo "$setting: $value"
+            if [ "$value" != off ]; then
+              echo "::warning::$setting stayed $value: the tests run on a server with durability"
+            fi
+          done
       - name: Migrations apply to PostgreSQL
         run: .venv/bin/python manage.py migrate --noinput
-      - name: Tests with coverage
+      - name: Tests with coverage, three processes at once
+        # The files of the suite are in three shards of about the same size
+        # (tools/ci_test_shards.py). A shard runs in a process of its own,
+        # with a database of its own — pytest-django makes ``test_`` plus the
+        # name in its URL — and a coverage file of its own. The broker of a
+        # test run is in memory (travelbook/settings/test.py): the processes
+        # share nothing. The three end before the files are combined: the
+        # report is that of one run.
         run: |
-          .venv/bin/coverage run -m pytest
+          # The lists are read before any process starts. A shard without a
+          # file stops the step here: pytest given no file runs the whole
+          # suite, in every process. The names come one per line; they are
+          # read as the words of one line, or ``read`` keeps the first alone.
+          for shard in 1 2 3; do
+            list="$(.venv/bin/python tools/ci_test_shards.py "$shard")"
+            read -r -a "FILES_$shard" <<< "${list//$'\n'/ }"
+            eval "echo \"shard $shard: \${#FILES_$shard[@]} files\""
+          done
+          # The lists as read here hold what pytest collects: pytest is asked
+          # for the files of the whole suite, and a file in no list stops the
+          # step now, before a process starts.
+          .venv/bin/python tools/ci_test_shards.py --holds "${FILES_1[@]}" "${FILES_2[@]}" "${FILES_3[@]}"
+          run_shard() {
+            # What a shard printed is written when the shard ends, whole: the
+            # three runs do not interleave.
+            local -n files="FILES_$1"
+            local code=0
+            (
+              export DATABASE_URL="postgresql://travelbook@127.0.0.1:5432/travelbook_$1"
+              export COVERAGE_FILE=".coverage.shard$1"
+              .venv/bin/coverage run -m pytest "${files[@]}" > "$RUNNER_TEMP/shard-$1.log" 2>&1 || code=$?
+              cat "$RUNNER_TEMP/shard-$1.log"
+              exit "$code"
+            )
+          }
+          pids=()
+          for shard in 1 2 3; do
+            run_shard "$shard" &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          test "$status" = 0
+          .venv/bin/coverage combine
           .venv/bin/coverage report
       - name: The runtime dependency set alone starts a worker that answers
         # The image installs the project without the development group: a module
