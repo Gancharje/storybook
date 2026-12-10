@@ -53,9 +53,10 @@ from travelbook.trips.models import Asset, Trip
 # tests run outside one, as the tests of L1 and L2 do.
 pytestmark = [pytest.mark.django_db, runs_the_handler]
 
-# The broker of a test and the fixed clock of the jobs, as the tests of the
-# jobs share them (`tests.test_jobs_support`).
-broker, frozen = support.broker, support.frozen
+# The broker of a test, the fixed clock of the jobs and the registration of
+# a handler of a test, as the tests of the jobs share them
+# (`tests.test_jobs_support`).
+broker, frozen, handlers = support.broker, support.frozen, support.handlers
 
 ACCEPTED, FAILED = "accepted", "failed"
 BACK = "$.funnels[1].steps[2].variants[0].next_stage"
@@ -1149,6 +1150,51 @@ def test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler(
     assert tasks.run(str(job.pk)) == Status.SUCCEEDED
     assert len(gateway.asked) == 1
     assert counts(trip)[:3] == (1, 0, 3)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(L1 of the fourth round) The gateway had no place for the call
+    (``busy``): nothing was asked, nothing was written. The runner counts a
+    wait, not an attempt, and asks the job again at the wait it names -- so
+    the plan keeps no failed row for it, and the page and the API may not say
+    the plan failed. (The twin of L2's
+    ``test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attempt``.)"""
+    from tests.test_gateway_transport import Scripted
+    from travelbook.gateway import limiter
+    from travelbook.gateway.completer import make_completer
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    never_asked = Scripted()  # asked, it would fail loudly: no place, no call
+    gate = limiter.Limiter(vision=1, text=1, art=1)
+    with gate.place("text", seconds=30):  # the one place of the kind is taken
+        # The start registered l3; this test runs its own handler under the name.
+        job_registry._handlers.pop("l3", None)
+        handlers(
+            l3_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l3"
+        )
+        Grouped(world, trip, photos)
+        job, made = services.enqueue(trip, operation="l3")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+
+        row = support.fresh(job)
+        # The wait costs no attempt: the count stands, and the wait is counted
+        # on the job; the job is asked again at the wait it was named.
+        assert (row.status, row.attempts, row.waits, row.retryable) == (
+            Status.FAILED,
+            1,
+            1,
+            True,
+        )
+        assert row.error_code == "busy"
+        assert row.retry_after is not None
+        assert Plan.objects.filter(trip=trip).count() == 0
+        assert never_asked.requests == []
 
 
 def test_the_service_validators_of_the_job_check_the_trip_too(book):

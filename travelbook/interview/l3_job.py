@@ -45,6 +45,7 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Answer, Completer, Validator, response_format
 from travelbook.interview import l3, planning
 from travelbook.jobs.interface import Handler, Job
+from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.knowledge import analysis, grouping
 from travelbook.trips import services as trips
 
@@ -146,11 +147,23 @@ def _keep_failure(
     """Keep why an attempt failed, for the trip and under the versions.
 
     A conflict is not a failure of the plan: the revision moved on or the trip
-    went, and nothing is kept for it. When the reason itself cannot be kept --
-    the database is gone, the revision moved on during the call -- the error
-    still goes to the runner, which keeps its own.
+    went, and nothing is kept for it. Nor is a refusal the gateway pauses the
+    job on (``PAUSE_CODES`` -- the budget has no room, spending is frozen, an
+    answer was accepted): nothing was paid that the job could use, and the
+    runner pauses it with the reason. Nor is a wait of the gateway
+    (``WAIT_CODES`` -- no place among the calls in flight, another attempt of
+    the same call still out): the call was never made, the runner counts a
+    wait and asks the job again at the wait it names, so no plan failed for
+    it either (as the base's L1 and L2 keep their own). When the reason
+    itself cannot be kept -- the database is gone, the revision moved on
+    during the call -- the error still goes to the runner, which keeps its
+    own.
     """
     if isinstance(error, ApiError) and error.status == errors.CONFLICT:
+        return
+    if isinstance(error, ApiError) and error.code in PAUSE_CODES:
+        return
+    if isinstance(error, ApiError) and error.code in WAIT_CODES:
         return
     with contextlib.suppress(Exception):
         planning.record_failure(
