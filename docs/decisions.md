@@ -1065,6 +1065,864 @@ and the deletion leaves a file without a row: both wait for the cleanup
 job of PR-30. The own-trip prefix of a storage key is enforced by the
 service and the storage, not by a constraint of the table.
 
+## ADR-0034 — A job is one row, and the database alone says what ran
+
+*Status: accepted (PR-05)*
+
+**Context.** Five layers work on a trip and most of their steps are paid
+calls. The revision of a trip moves while a model answers, a worker dies,
+a message is delivered twice or not at all, and a person stops or resumes
+the work. Before this record a photo was decoded inside the request
+(ADR-0033) and nothing durable existed. The specification asks for durable
+jobs whose commit is a compare-and-set on the revision.
+
+**Decision.**
+
+1. `jobs.Job` is one row per logical key — trip, revision, operation,
+   `input_hash`, `prompt_version`, `config_version` — unique in the
+   database (`jobs_job_key`). `enqueue` answers the row and whether it made
+   it: a job that exists is answered as it is, ended or not, and only
+   `retry` or `resume` makes it run again. The broker carries the id of the
+   row and nothing else; the message is handed over at the commit of the
+   transaction that made the row, by the one caller that made it, never
+   before.
+2. What a row may hold is decided by the database, not by a caller: the
+   state (`queued`, `running`, `succeeded`, `failed`, `paused`, `canceled`,
+   `stale`), the attempts, the lease, the reason of a pause, `retryable`
+   and `retry_after`, the shape of `payload` and `result`. `error` is
+   written for the person and names nothing internal — no path, no secret,
+   no traceback; the traceback goes to the log of the worker.
+3. The worker's sequence, in this order. **Claim**: one statement, `queued`
+   becomes `running` with a lease and a worker token, only where the job is
+   queued, its time has come and its trip is active at the revision in
+   force — which is read first, without a lock, so that the claim stays one
+   statement on the row of the job alone. **Heartbeat**: a thread extends
+   the lease while the handler runs; when it can no longer, the worker
+   knows it lost the job. **Handler**: outside any transaction, with no row
+   lock held; it opens its own short transactions and makes its paid calls
+   in between. **Finish**: the trip's row is locked, then the job's, and
+   the write holds to the lease: a worker that was replaced changes
+   nothing; a trip on another revision, or deleted, ends the job `stale`
+   and its result is dropped.
+4. What the runner does with what a handler raises. A 409 ends the job
+   `stale`, nothing kept. A 422, an operation without a handler, and a
+   refusal that says `retryable: false` fail the job once — a paid call
+   whose fate is unknown is never asked again by itself. `budget_exhausted`
+   and `budget_frozen` pause the job with the reason kept, until a person
+   resumes it. Anything else fails the attempt and asks again after a wait
+   of the base doubled for every failed attempt, moved by a third up or
+   down and never above the cap (`JOBS_RETRY_BASE_SECONDS`,
+   `JOBS_RETRY_MAX_SECONDS`), or after the wait the provider named
+   (`retry_after_seconds`, capped). A blank code or message of a handler is
+   replaced by the runner's own. When the attempts are used up
+   (`JOBS_MAX_ATTEMPTS`) the job stays `failed` and a person decides.
+5. The reconciler (`manage.py reconcile_jobs`; the periodic task runs it
+   every minute; its message never expires): a `running` job whose lease
+   ran out is queued again; a `failed` job whose `retry_after` passed is
+   queued again; a `queued` job whose message never came is handed over
+   again. Every change is one statement that holds to the state it saw, so
+   of two reconcilers, or a reconciler and a worker, only the one that saw
+   the job first changes it. A job of a revision its trip left, or of a
+   trip that is not active, is ended `stale` by any of the three and is
+   never handed to a worker.
+6. `jobs.revision_advanced`, written by the service that advances the
+   revision, in its transaction, ends the jobs of the revision the trip
+   left — queued, paused, and failed while they wait for another attempt —
+   as `stale`.
+7. Locks are taken in one order everywhere: the row of the trip, then the
+   row of the job. `jobs` imports nothing of `trips`; both are reached
+   through `Job.trip`. A request that names a job of another trip is
+   refused without locking that trip.
+8. `JOBS_EAGER` is the adapter of the tests: a queued job runs in the
+   process at the commit, through the same claim, heartbeat and finish.
+   The production profile fixes it to false, as it fixes `DEBUG`.
+   `JOBS_SMOKE` registers the handler of the smoke test of the Compose
+   stack; it is off in every profile and set for the worker container of
+   the CI alone.
+9. Over HTTP: the jobs of a trip, one job made to run again, one job
+   stopped. The two changes are answered through the record of the trip's
+   request under its lock, so that a replay returns the first answer.
+
+**Consequences.** A result never overwrites that of a newer revision, and
+a job of a revision the trip left is never run: not after a failure that
+waits, and not by a claim that read a stale revision. A worker that dies
+costs one attempt more and loses no job. A call that a dead worker paid
+for is paid again when the job is queued again; what keeps a finished call
+from being paid twice is the record of the gateway (PR-06) and
+`jobs.services.checkpoint`, not the runner. One case keeps its narrow
+window: the first job of a trip is made by a road that cannot lock the trip
+first, and a caller that holds the trip's row can be held by it on the key
+of the new row; PostgreSQL ends one of the two, and `enqueue` asks once
+more — only when no transaction of a caller is open. A pass of the
+reconciler that waited behind a long backlog runs late and costs a few
+queries. No handler is registered by this record: every layer registers its
+own from PR-08 on.
+
+## ADR-0035 — One gate for every call to the model
+
+*Status: accepted (PR-06); amended in the branch (the classes of a
+provider failure, the cap of two attempts per logical call across re-runs,
+no blind retry after a dead worker, the guard required structurally, two
+figures of cost, the estimate and its assumptions, the snapshot digest and
+its bounds, the raw answer kept by the handler, the seams of the repair
+and of the accepted-result cache; and, at the second review: a prepared
+row always blocks, only sent rows are attempts, a retry does not reset
+the count, the caller's check before every attempt, and the settlement
+written once)*
+
+**Context.** Five layers ask a model for JSON. The provider is reached
+over a network with a key; a call costs money; an answer can be cut,
+malformed or a tool call; a request can be lost after the provider
+received it. The owner funded the provider's account and authorized
+spending only through named caps. The specification (spec/07) asks for no
+retry of the client library, no guessed usage, strict local validation, an
+offline mode for the tests and the CI, and a dated snapshot of the models
+in place of a table built into the code.
+
+**Decision.**
+
+1. `gateway.runtime.default_completer()` is the one accessor of a
+   completer, and a layer speaks `gateway.interface` only. A layer hands
+   over a prompt, the name of its contract and its own validator, and gets
+   back an answer that satisfies all three — or an `ApiError`. A layer
+   never imports an adapter, never sees a provider address and never holds
+   a key; outside the gateway only its interface and its runtime are
+   imported, and that is an import rule the test suite enforces
+   (`tests/test_architecture.py`). The budget guard is required
+   structurally: `make_completer` refuses to wrap a transport that can pay
+   unless a guard is given, so no path to the provider exists without one.
+   The capability probe that first lived beside this switch is deleted:
+   PR-07's live gate (the command `gateway_probe`) makes its own guarded
+   calls, each with a row and a reservation.
+2. The model configuration is read from the dated snapshot
+   `config/runware_models.json`: the handoff's file byte for byte, checked
+   by hash, the one file of `config/` that ships in the image. Nothing is
+   inferred, completed from a built-in table or routed to another model. A
+   model the snapshot does not list is not used; an operation whose setting
+   is empty has no model; a process refuses to start on a broken snapshot —
+   on a file larger than a snapshot can be, on a version longer than the
+   column of a row keeps, on a default model a role names that differs from
+   the setting, as well as on a model it does not list. A changed file is a
+   different configuration even on the same date: `config_version` of a row
+   is the SHA-256 of the bytes of the snapshot file, the date it gives
+   itself stays beside the prices (`price_snapshot`), and start-up writes
+   both to the log. Its prices and context sizes are the candidate values
+   of the day, not measured limits.
+3. A transport sends one request and returns one answer, or raises
+   `TransportError`. It never retries: the client library's own retries are
+   off, the client follows no redirect (a 3xx is one answer to read, and
+   exactly one request is made), and there is no second model and no
+   cheaper route. The client is made once for a transport, never once a
+   call. `RunwareTransport` is the OpenAI SDK with an explicit timeout and
+   no streaming; an image travels as a data URI of bytes the caller gave —
+   never an address — and only after those bytes are read: they must be the
+   JPEG, the PNG or the WebP the media type claims, and within the byte
+   cap of the gateway (`MAX_IMAGE_BYTES`, the upload cap — no size of a
+   proxy is defined in this lane yet; the asset pipeline names its own
+   when it arrives); L1 reads one photo a call. `FixtureTransport` is the
+   offline
+   adapter: it answers from recorded fixtures, opens no socket, and raises
+   `no_fixture` when nothing fits; it never invents an answer. A
+   `TransportError` is a category of a fixed list and a fixed sentence: the
+   key, a header, the body of the provider and the prompt never reach its
+   text, and the loggers of the SDK and of its HTTP library are pinned at
+   WARNING whatever the root logger says.
+4. A failure of the provider has one of two meanings. A 503 is the
+   provider's explicit refusal before it ran the request: the attempt ends
+   `failed` at the known cost of 0, the row is a record and not an attempt,
+   and the call may be asked again within its attempts, after the
+   `Retry-After` when there is one — the completer writes the asked
+   seconds, with a jitter of at most a third, where the job runner reads it
+   (`details["retry_after_seconds"]`). Every other 5xx, a 408, a timeout, a
+   lost connection and an answer the API does not document are of unknown
+   fate: the row ends `unknown`, the estimate stays charged, the error is
+   not retryable, the job fails once, and a person ends the held call
+   (PR-07's `budget_resolve`) and retries the job. Nothing is retried
+   automatically after one of these. The gateway's own answers to its
+   caller carry the same two meanings, and are recorded here as the 503
+   is: the provider's 503 is answered 503 (`provider_overloaded`,
+   retryable, the wait named); every other 5xx and an unreadable answer
+   are answered 502, a timeout and a lost connection 504 — of unknown
+   fate, never retried on their own. And the words say so where the
+   refusal is raised: `attempts_exhausted` names the truth that a `retry`
+   of the job does not give the call its attempts back — the count
+   stands — and names the way to ask again, a new revision of the input,
+   which is another logical call. A person's authorization for one more
+   attempt is a capability of the jobs runner (PR-05), an integration
+   item of this record, not of the gateway and not in its words yet.
+5. `ModelCall` is one row per attempt. It is written once as `prepared`
+   before the provider is asked — the fingerprint of the request, the
+   versions, the model, the price snapshot, the bounds of the estimate
+   (`input_bound`, `output_bound`) and an estimate that is an upper bound —
+   and settled once, field by field. It holds no key, no prompt text, no
+   answer and no image; `error_category` is of a fixed list. Two figures of
+   cost are kept, never one: the actual cost computed from the reported
+   usage at the prices of the snapshot — what the budget settles at — and
+   the cost the provider itself stated, `provider_cost_usd`, kept beside
+   it, with `cost_source` naming where the actual figure comes from
+   (`usage`, `provider`, `unknown`). A cost of 0 the provider returned,
+   with no usage to compute from, is not a known cost until the snapshot
+   says the model was verified live. Every figure is bounded — a finite
+   decimal of at most 12 integer digits — and an absurd figure is a fault
+   of the gateway, never a settlement. A row has no relation of its own to
+   the trip: it leaves only with its job, and a job with its trip; a row
+   without a job is kept.
+6. The attempts of one logical call are counted across the re-runs of its
+   job, not only inside one call. A logical call is named by its job, its
+   operation and its request fingerprint — a hash without a salt of what
+   the request is made of, schema, output bound, prompt version, selector
+   and response format included — and its rows carry it. A row is an
+   attempt when it was started — it has a `started_at` — and it is not a
+   refusal before the request ran (`failed` of a `NOT_RUN` category); a
+   row that was never started is never an attempt, in this run or in a
+   later one, and it uses up nothing. The number of a new row is one more
+   than the started rows its key already has; when two exist, the call is
+   refused (`attempts_exhausted`, not retryable) before anything is
+   written or asked. A transport that can pay refuses a call without a job
+   before any row: a paid attempt without the record of its logical call
+   could not be counted, settled or ended by a person. A row of the key
+   that still stands `prepared` always blocks, and nothing is asked while
+   it stands: the wait is counted from `started_at` when the row has one,
+   from `created_at` when it does not. Inside the timeout of the transport
+   the row may still be answered by its worker, and the refusal
+   (`attempt_underway`) is retryable and names what is left of the
+   timeout; it costs the job one attempt of its own, counted by the
+   runner, which asks the job again after the named wait. Past the timeout
+   a row that was started was sent and never answered — it is settled
+   `unknown`, its estimate stays charged, the guard is told, and the new
+   call is refused (`outcome_unknown`), not retryable. A row that was
+   never started is settled `failed` at the known cost of 0, the guard
+   told as for any end, and the call goes on. *Amended (PR-07, third
+   round): an `attempt_underway` wait costs the job no attempt — the count
+   the claim made is given back, the wait is counted on the job as a wait,
+   bounded (`MAX_WAITS`), and the runner asks again after the wait the
+   refusal names.* The number of a row is the
+   number of its run: rows of different runs may carry the same number,
+   and the identity of a row is its `id`.
+7. The sequence of a logical call. Nothing is written or asked while the
+   call cannot be made, and before every attempt — the repair included —
+   the completer runs the check the caller hands in (`still_held`, with
+   the job as its argument): it raises when the job is no longer held or
+   its revision is no longer in force, and the gateway then writes nothing
+   and asks nothing; the gateway imports nothing new, and the handlers of
+   PR-08 and PR-09 pass the runner's read. The row is written. The guard
+   reserves (PR-07). One attempt is made with no database lock held, and
+   any fault of the attempt — `BaseException` included — ends the row
+   (`unknown` where the fate is not known) and tells the guard once before
+   a non-retryable `outcome_unknown` is raised in its place: a settle never
+   hangs, and nothing stays `prepared`. The settlement is written once —
+   the statement holds to the row it saw, so of two ends of one row the
+   first writes and only it tells the guard, and a guard whose own
+   bookkeeping raises is logged where the settlement stands. The answer is
+   checked for a complete finish, one JSON object, the whole contract —
+   its schema and the envelope rules of `contracts.checks`: a local ID used
+   once, references written correctly, the rules of the layer — and the
+   layer's validator, before it is accepted; an output that fails the
+   envelope gets the one repair instead of being recorded as succeeded and
+   refused by the layer afterwards. When it is refused and an attempt is
+   left, one repair is made: the same request with the problems added.
+   There is no third call. Every row is settled with what the provider
+   reported, and the guard is told once. A validator of the layer that
+   raises instead of returning problems ends the row `failed` for what the
+   answer cost, and is raised as a non-retryable `validator_fault` with the
+   id of the row: asking the job again would raise the same fault, so the
+   runner does not queue it again.
+8. The gateway stores no raw answer. What a paid call gave a handler, the
+   handler keeps itself, through `jobs.services.checkpoint`, fenced by the
+   lease; the row keeps the figures and the fingerprint, and the answer
+   lives with the job. A cancel or a stale revision between the attempts
+   of a call pays nothing more: the caller's check (`still_held`) runs
+   before every attempt, the repair included. And the cache of accepted
+   results that PR-07's `budget.accepted` begins keeps a second call from
+   being paid at all when the same logical call was accepted already.
+9. `LLM_MODE` has two values and no way from one to the other at run time.
+   Offline — the default — a completer answers from fixtures and nothing
+   of the live transport is made: no client, no socket, no key. Live needs
+   the key and a guard.
+10. `gateway.interface.Guard` and `Transport.infer_image` are the seams of
+   this record: the declarations exist, and PR-07 and PR-22 write them.
+
+**Consequences.** A layer is tested with a stand-in completer and works
+with the real one without a change; a layer is integrated, not finished,
+until the real gateway has run through it. No live call was made under
+this record: the live gate waits for a key and an authorized session, and
+the parameters the provider accepts (`response_format`, reasoning, the
+maximum completion) are probed under a cap and written into a later
+snapshot. The estimate of a call is a bound, not a guess: one token per
+UTF-8 byte of the text — a byte is never fewer than a token, and the
+bound is about twice the handoff's earlier figure of a token a character,
+on purpose and until PR-07 measures the real count — the framing of every
+message on top, and for a picture the planning value of the specification
+(2,270 tokens, the prompt included). It is not a provider constant and
+not a measurement, and reasoning beyond the output cap is unmeasured
+until the live gate measures it; the bounds stand on the row, where
+PR-07's cap on tokens counts them. A lost request stays charged at its
+estimate until a person ends it (PR-07's `budget_resolve`).
+
+**Left open.** The runner's lease (60 s) is shorter than the vision
+timeout (90 s), against `architecture-review.md`: PR-05 lengthens it or
+bounds the call, and PR-05 owns a fenced "still held" read and the
+`retry` of an exhausted call, with a person's authorization of one more
+attempt. `still_held` stays optional on a transport that can pay until
+PR-05 has that fenced read; then it is required, as `job` is. PR-08 and
+PR-09 pass `job=` with its trip and `still_held` on every call, take
+`prompt_version` of 64 hex characters from every prompt source, make the
+prompt a pure function of the job's input, and checkpoint the answer
+right after the call. PR-07 makes `BudgetGuard.settle` idempotent per
+`ModelCall.id` and never raising, with a settlement row per call id, and
+consults its accepted-result cache before paying when a `succeeded` row
+exists for the key. PR-32 verifies the role pins, the byte-identical
+snapshot and the one file of `config/` at the release gate.
+
+## ADR-0036 — The budget ledger: what is counted, who decides, what pauses a job
+
+*Status: accepted (PR-07). The live gate was run once, by the Lead, on the
+round's head of 2026-12-09 (point 12); the run on the final head and the
+entry in the ledger file are the Lead's.*
+
+**Context.** Live calls cost money the owner authorized once: 5 USD for all of
+development (ADR-0008), shared by every PR, session and environment, with
+stage caps kept in the ledger file. The gateway's calls are reserved before
+they are made and settled after (ADR-0035), and a settlement can end in
+exactly the states a person must decide about: a call whose fate is unknown, a
+cost above what was reserved, a reservation a worker abandoned. The
+specification asks for an atomic reservation against caps, a settlement that
+never reads an unknown outcome as zero, and telemetry a deployment can act on.
+
+**Decision.**
+
+1. The ledger is one row of the database (`gateway.BudgetLedger`), one per
+   deployment. It counts what was spent at a known cost, what is reserved for
+   calls in flight -- the estimate of the call with its margin
+   (`ESTIMATE_MARGIN`, a quarter, never rounded down; ruling M6) -- and what
+   is held unknown: a request whose fate is unknown stays charged, never
+   settled to zero. It counts logical calls -- one key of job, operation and
+   request fingerprint, counted once whatever re-runs made rows of it -- paid
+   attempts, accepted outputs, and the tokens the provider reported. The
+   totals are never recomputed from `ModelCall` rows: a deleted trip takes its
+   rows with it, and that frees nothing. Money is `Decimal` of eight places
+   everywhere, and the rounding of what is written and read is stated:
+   quantized to eight places, ties half up (ruling L9).
+2. The caps, in the order they are checked: frozen spending;
+   `PROJECT_BUDGET_USD` (unset: live calls are blocked); the stage of the call
+   when stage caps are configured; the price of the dated snapshot the row
+   carries; then the room, each against what counts for it plus the
+   reservation: the project cap, the stage's cap, the development cap,
+   `MAX_LLM_CALLS` and `MAX_PROJECT_TOKENS` -- the token cap counting the
+   bounds of the calls still in flight (ruling M2). A refusal is a typed 429
+   that is not retryable (`budget_exhausted`, `budget_frozen`) with the
+   numbers of the cap that refused; the reservation is checked and written in
+   ONE transaction that locks the row, and no provider is asked under a lock.
+3. The development authorization of record is 5 USD
+   (`AUTHORIZED_DEV_TOTAL_USD`, ADR-0008): `DEV_TOTAL_BUDGET_USD` may name it
+   or less, never more -- a larger figure is refused when the process starts
+   and again when the guard reads the caps. The development cap counts what
+   the ledger file (`DEV_STAGE_BUDGETS_PATH`; `docs/budget-ledger.json` of the
+   repository, or the deployment's own) has charged already -- the live runs
+   it records, local and deployed -- on top of this database's row, so the one
+   authorization is shared. The cap of a deployment (`PROJECT_BUDGET_USD`) is
+   the quota of that deployment alone; a figure for it is the owner's, set by
+   PR-35. There is no per-user budget in the MVP: hosted paid execution is
+   invite-only (spec/06:22). `budget_report` prints everything and exits with
+   2 when spending is frozen or the ledger stands at the project cap, so a
+   deployment can alert on it; where the alert watches the exit is PR-36's to
+   decide.
+   *Amended (PR-07, third round): while a stage file stands
+   (`DEV_STAGE_BUDGETS_PATH`), it blocks every product call that names its
+   operation as its stage (ruling L11) until the file lists that stage -- so
+   PR-35 and PR-36 list the operations of the deployment in the file, or no
+   product call is made. A database whose spend is written into the ledger
+   file as well is counted twice of the one authorization -- the file's
+   charged totals and the database's row -- which can only refuse sooner,
+   never overspend; recorded here, not changed.*
+4. `BudgetGuard.settle` is idempotent per attempt and never raises on what it
+   cannot read: an attempt that has not ended, or a figure that is not a
+   number, is settled as unknown with one ERROR line, and the reservation
+   stays charged until a person ends the call. The figures a settlement moves
+   come from the row of the call, never from the caller's mapping (ruling a,
+   L1). The raises stay for the operator commands.
+5. An attempt that cost more than was reserved for it charges the difference
+   and freezes spending: no new paid attempt is made until a person lifts it.
+   What a person decided is kept in `gateway.BudgetDecision` -- append-only in
+   the database, a trigger refusing UPDATE and DELETE (ruling M7) -- with who
+   ran the command, when, and why. The reason is required for every manual
+   move (`budget_resolve` at a figure or as unchanged, `budget_unfreeze`,
+   `budget_accept`; ruling L7), and `budget_report` lists the decisions.
+6. A person ends a call whose fate or cost the ledger still holds
+   (`budget_resolve`), by its id: at the provider's figure, or as unchanged.
+   It is decided once (ruling M1): a second resolve of the same call is
+   refused and moves nothing, and a call that succeeded and settled at a
+   known cost is refused as well -- the money stands as it settled (ruling
+   V2 of the second review); one that succeeded without a cost the ledger
+   ever learned is ended at the person's figure (V2), and a person's accept
+   of a call is no resolve, and does not stand in the way of one (V3). It
+   refuses a prepared row younger than the timeout of the transport (ruling
+   L5) and a row that holds nothing. The listing (`budget_reconcile`)
+   classifies a prepared row by the rule of PR-06's own fourth review
+   (ruling d) and says what the LEDGER holds, the reservation with its
+   margin (V4). The hold of a call that belongs to no job is listed by
+   `unended()` and ended as any other. The hold of a row whose trip is gone
+   is not endable by id: the row leaves with its trip (the cascade of the
+   job), and the guard settles such a call from what it kept -- a row
+   deleted mid-call is settled at the real outcome, the hold never kept
+   (V1). What the ledger still holds for no row -- the difference between
+   the ledger and the calls the listing can name -- `budget_reconcile`
+   prints as held for no row, and a person releases it with
+   `budget_resolve --uncharged --reason`: the decision names no call, its
+   `model_call_id` is NULL (V1; where L13 left the hold charged, a person
+   ends it now).
+7. Which codes pause a job: `budget_exhausted` and `budget_frozen`, the
+   gateway's own refusals, and `result_accepted` -- a call that was made and
+   accepted already, whose second payment the gateway refuses (ruling c) until
+   a person frees the key with `budget_accept`. The guard's `details` reach
+   the operator's report and the log only: the row of a paused job carries the
+   sentence, never the figures (ruling L8). A call names its stage: the job's
+   operation when the caller set none (ruling L11).
+8. A wait of the gateway is not one of the job's attempts: `busy` -- no place
+   among the calls in flight -- and `attempt_underway` -- another worker's
+   attempt of the same call still out -- cost nothing and are bounded by
+   `MAX_WAITS`; past the bound the job pauses with the reason a person can act
+   on (ruling M3, L14). `PAUSE_CODES` is defined once, in the job runner
+   (ruling L10), and one test holds it, and the waits, to the codes the
+   gateway refuses with (V8). The wait the limiter invents (`busy`) is drawn
+   with the jitter of the runner, a third up or down; a wait the provider
+   named, and one that names what is left of a timeout, are kept as they
+   stand (V7).
+9. The limiter's store is PostgreSQL (`gateway.CallPlace`, in PR-07's own
+   migration): one row per kind of paid call, the place taken by ONE
+   conditional UPDATE under the lock of the row, the hold given the transport
+   timeout as its expiry and given back in `finally` -- a worker that died
+   gives its place back with time. The row keeps the greater expiry of the
+   holds it carries, and a give-back for a hold past its own expiry reclaims
+   nothing: the place was freed with the row's expiry (V7). The bound holds
+   across processes, with no new dependency (ruling M3); the limiter of a
+   process is made once, under a lock, when its completer is made (ruling
+   L12).
+10. The accepted result of a logical call is kept by the key of the logical
+    call -- the job, the operation and the request fingerprint, the response
+    format included in the fingerprint -- and is consulted before anything is
+    written or paid; a person's accept sets the key free, and asking the call
+    again pays for it (ruling c).
+11. In a paid mode the caps are read when Django starts
+    (`GatewayConfig.ready`, ruling L4): what cannot be read stops the process
+    before a transport exists. Offline nothing can be spent, and unreadable
+    caps are left to the completer, which refuses when it is asked.
+12. The live gate (`gateway_probe --live --stage PR-07 --trip <id> --model
+    google:gemma@4-31b --model deepseek:v4@flash`) was NOT run: the provider
+    key does not exist on this machine, and no live call was made for this
+    pull request. Its result, the entry in `docs/budget-ledger.json`, and the
+    report and reconciliation after it remain for the Lead's authorized
+    session, with room in the stage's cap. The anchor trip the calls leave
+    with is named by its id (`--trip <id>`), made ONCE by the operator
+    through `trips.services.create_trip(user, *, language, consent=True)` --
+    a user of their own and a trip in its first revision; the command writes
+    no user and no trip of its own, and the records of its calls read the
+    revision through the anchor trip's own row (`jobs.services.trip_state`),
+    never by a label lookup (ruling V11 of the second review; the
+    architecture test refuses `get_model(` in domain code). The rehearsal
+    names an anchor too; its rows are rolled back.
+    *Amended (PR-07, fourth round, the Lead's live run of 2026-12-09 on
+    `09a557b`): the anchor is made once by the operator and serves many runs
+    -- a run draws its own id, printed as `"run"` in the document, and the
+    hash of every call's input names it -- so each run's records are its own
+    logical calls: a re-run pays again and counts again under the calls cap.
+    A record that cannot be made is a clean refusal, never a traceback:
+    `record` raises `LookupError` naming the key a record already holds (one
+    key, one record), and the gate answers a refused record with a document
+    that says `record_refused` and the exit 1, before the next paid call of
+    that run.*
+
+**Consequences.** A deployment alerts by the exit of `budget_report`; a person
+sees what to act on from `budget_reconcile` and from the decisions of the
+report. The bounds of an estimate stay ADR-0035's; the margin of the
+reservation is what the caps count and what the freeze compares against. The
+`import random` the first review named for PR-22's lane (its L15) stays that
+lane's item: recorded here, not changed here.
+## ADR-0037 — PR-08: what L1 stores of a photo, one generation in force, the paid call outside any transaction
+
+*Status: accepted (PR-08); amended in the sync onto PR-07's final head — a
+refusal the runner pauses on, and a wait of the gateway, are no failure of
+the photo; K6 closed: a started process resolves its completer without a
+`ConfigError`*
+
+**Context.** L1 analyses each accepted photo (spec/03): a description,
+observations with their certainty, object candidates with a box or none, and
+the component requests the photo asks for. The gateway (PR-06, PR-07), the
+durable runner (PR-05) and the review of this module were written in
+parallel with it; this record states what the module itself decides, so that
+the integration has a contract to be checked against.
+
+**Decision.**
+
+1. What L1 stores: one `PhotoAnalysis` row per attempt — accepted, or failed
+   with a reason that is safe to show (a stable code, a sentence, the
+   problems of a refused output, never the text of an unexpected error) —
+   and, for an accepted one, its observations and object candidates, one
+   evidence row each (the `original_text` or `original_data` as the model
+   gave it), and the component requests the answer asked for, all written
+   once in the revision in force. The result a job keeps holds identifiers
+   and the mapping of the response's local IDs, no text of the analysis.
+2. The reuse key is `(trip, asset_ref, content_hash, prompt_version,
+   config_version)`; the prompt version is the SHA-256 of the copied runtime
+   prompts, the config version digests the schema, the component registry,
+   the offered types and the model. A photo with an accepted analysis under
+   these versions is not asked of the model again, in whichever revision it
+   was made.
+3. One writer per photo: `accept` takes a PostgreSQL advisory transaction
+   lock for the trip and photo, inside the transaction that writes. A job
+   delivered twice stores nothing twice; runs that come back together go one
+   after the other, and the second finds what the first wrote.
+4. Parity between validator and storage: the validator the gateway is given
+   before the call is exactly what `accept` applies when it stores — the
+   output contract, the rules of the role, and the service validators of the
+   records to be written (what the services refuse when they store, the
+   validator refuses first, and both apply the one rule of a storable text:
+   `core.text.unstorable` — the rule lives in the lowest layer, which every
+   app may import, and `contracts.checks` hands it on — refuses exactly a
+   lone surrogate (Cs), a
+   control character (Cc) other than `\n`, `\t` and `\r`, and the bidi
+   controls of Cf — U+202A, U+202B, U+202C, U+202D, U+202E, U+2066, U+2067,
+   U+2068, U+2069 — and names the code point it refuses; every other
+   character of Cf (the zero width joiner and non-joiner, the zero width
+   space, the soft hyphen, U+200E and U+200F) is storable and is kept as
+   typed: a family emoji is joined by U+200D. A carriage return is storable:
+   a text may hold CRLF). The verdicts are compared for every fixture case,
+   accepted and refused; the tests fail on a disagreement instead of
+   branching around it, because a disagreement costs a paid call.
+5. The paid call runs outside any transaction: the handler refuses to run
+   inside an atomic block, before it reads the revision in force — the read
+   locks the row of the trip (`ADR-0032`, item 8), and a lock held over a
+   model call is forbidden (spec/01). A blank `RUNWARE_MODEL_L1` — or an
+   explicitly blank model id — is refused when a handler is made, where the
+   runner registers them: a failed attempt cannot name a model that was
+   never configured. Without a model the progress route answers 503
+   `not_configured` and the page renders the same message, instead of a 500
+   that hides it. The 503 is a deviation from the list of statuses of
+   spec/02 (line 30): the one who must act is the deployment, not the
+   person, and the owner's isolation is kept — a trip that is not theirs is
+   a 404 under a blank setting, as it is with one.
+6. A new generation supersedes the earlier one, and an earlier version
+   coming back takes its generation back into force: in three places (the
+   handler's check before anything is paid, `accept`'s reuse path under the
+   lock, and `accept`'s branch for a writer that did not take the lock), the
+   records of the generation the versions in force select are set
+   active and every other accepted generation's are set inactive — so that
+   exactly one generation is in force, whichever version is back, and no
+   photo but the analysed one is touched. The analysis rows and the evidence
+   are written once and stay as they were. Each generation makes its own
+   request for the photo itself (V01), so the analysis in force always has
+   one of its own; the requests of a superseded generation are not ended
+   here — `RequestStatus` is written by the host only — which waits for the
+   component lifecycle (PR-19).
+7. The prose rules of spec/03 line 13 — no name, no nationality, no
+   relationship, no feeling — are prompt-only: the host applies the one
+   structured gate (`identity_known` is false on V05) and refuses no prose
+   for what it means. The rule rests on the prompt that is sent (gate G1)
+   and on live and human review (gate G4), which the fixtures mark
+   `semantic: not_run`.
+8. `manage.py l1_overlay` is a diagnostic command. The overlay of an accepted
+   analysis is written under a key derived from the analysis itself
+   (`core.storage.derived_key`, written through `LocalStorage.save_as`): a
+   second run replaces the same file instead of leaving a new one behind
+   every run. It does not count against the byte quota, and what it wrote is
+   not taken back by this pull request: the overlays of superseded
+   generations, of removed photos and of deleted trips stay on the disk until
+   the cleanup job reclaims them (PR-30). `save_as` is on the local backend
+   only, and the interface of the storage (`PrivateStorage`) stays as it was:
+   a derived file under a given name is what the local disk alone is asked
+   for, until a second backend exists.
+9. A photo is read only as PR-04 keeps it: the oriented proxy by its key,
+   under the photo's own trip, and its dimensions as the proxy's — never an
+   original, never an address.
+
+**Waiting for integration.** The registration of the `l1` and `l1_barrier`
+handlers is done — `travelbook.knowledge.apps` makes and registers both at
+the worker's start (`apps.py`), where the runner of PR-05 finds them; what
+waits is only the merge order of the pull requests. The two meanings of a
+409 from this module: `conflict` — the revision moved on
+(a stale result, thrown away), the photo was removed, or the photo is not
+ready yet — the details say which (`reason: removed` / `reason: not_ready`,
+or the revision that is in force), and the runner can tell the three apart;
+`analysis_incomplete` — the barrier blocks, and what is run again is the
+photos that are not accepted, never one that is. A second worker for the
+same photo while the first is in flight is refused by the gateway before a
+row is written or a request is sent: a second worker of the same logical
+call meets the first's prepared row (`attempt_underway`, retryable) or its
+accepted result (`result_accepted`, which pauses the job for a person), and
+the attempts of one logical call are counted across the re-runs of the job —
+no second payment. `trips.services.assets_active` counts every photo that is not
+removed, whatever its readiness, so the barrier refuses while a photo of
+the trip is not ready yet; what the analysis may open stays
+`trips.services.assets_ready`, and PR-05 brings the statuses between.
+
+*Amended in the sync onto PR-07's merged base (`main` at `df872d1`), one
+commit per item (`009def6`, `b80d0d4`, `7cbcb6f`, `c7b7dbf`).* Item (e) of
+the sixth round is closed as the base made it: a refusal
+the runner pauses on — `budget_exhausted`, `budget_frozen`,
+`result_accepted` — is no longer kept as a failure of the photo. The guard
+refuses the reservation before the transport is asked, at the known cost of
+0; the error goes on to the runner, which pauses the job with the gateway's
+sentence for the person; no failed analysis row is kept for a call that
+never ran, and the runner asks a paused job again only when a person
+resumes it — so the refusal costs no second call. The handler reads the
+runner's one definition of the set (`jobs.runner.PAUSE_CODES`, held to the
+codes the gateway refuses with by one test of PR-07's lane); a refusal that
+is not of the budget still fails the photo exactly as it did. The same
+check took in the waits (V7): `busy` and `attempt_underway` reach the
+handler for the first time on this base, and they are no failure either —
+nothing was written and nothing was asked, the wait costs the job no
+attempt, and a row here would pile one failure on the photo for every wait
+(`jobs.runner.WAIT_CODES`, the same one definition). V5 needed no change:
+the calls cap admits by the counter's own predicate inside the guard, which
+the handler never touches. K6 is closed by reading the base's wiring, case
+(a): everything the first resolution of a live completer reads — the mode
+and the credential (`core.config.validate_settings`, raised by
+`travelbook.apps` before any app's `ready`), the snapshot and its models
+(`config.verify`), the caps the guard is made with
+(`budget.read_caps` in a paid mode) — the start validates first, so a
+started process resolves without a `ConfigError`; two tests hold it, the
+start refusing at its gates before any handler is registered, and the first
+resolution of a started process raising nothing. The laziness itself stays:
+only a process that runs a live job makes the live client, the guard and
+the limiter. And in an offline deployment the registration still builds the
+completer of the mode at the start, so an `l1` job runs and ends FAILED
+`no_fixture` — one `ModelCall` row and one failed analysis per run; what
+the rebase onto main brought stands as it was.
+
+*Amended in the eighth round, after the Lead's live probe of 2026-12-09
+(17:57–18:06, the first real paid L1 calls, on head `a74d7ef`, stage `PR-08`
+of the ledger; every output scanned for the key before it was read, nothing
+of a person sent).* The probe made the pipeline's first live proof, and it
+found that the pipeline could not pass live:
+
+1. **The JSON output format is part of what an L1 call is.** Without
+   `response_format {"type": "json_object"}` the provider answers a correct
+   object inside a Markdown fence; the parser — which reads one bare JSON
+   object and stays strict — refuses it `not_json`, and the one repair is
+   fenced too: four runs, eight paid calls, no accepted analysis. Ruled: the
+   handler asks its logical call inside the gateway's own frame
+   (`gateway.interface.response_format`, re-exported by `gateway.completer`;
+   a layer imports only `interface` and `runtime` of the gateway, so the
+   frame lives on the public face). Every attempt and the repair carry the
+   format, which feeds the fingerprint, and the offline fixture road is
+   unchanged.
+2. **The prompt states the form of a new local id.** With the format asked,
+   the answer came back bare JSON and the validator refused one thing: the
+   model wrote `obs:1` — a colon is the mark of a typed id that already
+   exists (`asset:p01`). Ruled: the prompt (a new version, `e3873986…` after
+   `10ae7b9a…`; the v1.3 baseline stays the immutable A/B baseline of
+   `docs/handoff-baseline.sha256`, the revision is recorded in
+   `tests/handoff.PROMPT_REVISIONS`) states the form in one sentence with
+   examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
+   The schema and the validator are unchanged.
+3. **The accepted answer is checkpointed before it is committed** (M6). A
+   paid answer whose `accept` did not commit used to leave the job paused on
+   `result_accepted`, and the road on was `budget_accept` and a second
+   payment. The handler now writes the completer's accepted answer to the
+   job's checkpoint (`jobs.services.checkpoint`, fenced by the lease) before
+   it calls `accept`; a redelivery finds the checkpoint, validates the kept
+   answer read-only, and commits it — the transport's request count stays at
+   one. The jobs interface names the lease token (`lease_owner`) the fence
+   holds to.
+4. **The start reads what the completer reads** (M4). `config.problems`
+   calls `capability()` and `prices()` for every configured model: a price
+   that is not a figure, a `verified_live` that is not true or false, a
+   context size or a modality list that is not one — these broke the first
+   job as an internal error with its retries; the start refuses them now.
+   PR-07's residual on this ground is closed by PR-08.
+5. **Open items.** The repair answered `{}` after one refused field (3
+   output tokens, refused `missing_field`) — one observation, for PR-32's
+   calibration to weigh; nothing changed in the gateway's repair. A budget
+   refusal of a retryable failure costs the job one attempt — the pause
+   branch keeps the attempt where the wait branch gives it back (M5) —
+   carried to the jobs follow-up PR from `main`; a person can still retry.
+6. **The gate.** `manage.py l1_probe --live --trip <anchor trip id> --asset
+   <asset ref> [--stage <label>]` (and `--offline` over the fixture answers)
+   runs ONE analysis of one photo through the real handler and the real
+   runner, prints the job, the analysis row and the call rows with their
+   costs, and exits 0 only when the analysis is ACCEPTED. The records it
+   reads pass the gateway's public face (`gateway.runtime.call_rows_of`);
+   the jobs registry lends a one-shot process its handler for one run
+   (`jobs.registry.handed`) and puts the start's registration back. The Lead
+   re-runs the probe on the round's head: an accepted analysis is the proof
+   of items 1 and 2 — nothing less is recorded as proven.
+
+**Consequences.** A photo is analysed once per content and versions; a
+change of prompt, contract, catalog or model analyses it again and puts the
+earlier generation out of force without rewriting a row. Everything the
+analysis said is traceable to the call that said it (model, prompt version,
+input hash, attempt), and a refused answer costs one call and leaves a
+readable reason for the person. The module stays behind its seams — the
+completer and the handler interface — until the gateway and the runner have
+run through it.
+
+## ADR-0038 — PR-09: the photos of a trip are grouped together — chunks and the manifest, one transaction, reuse before any call
+
+*Status: accepted (PR-09)*
+
+**Context.** L2 reads what L1 saw of every active photo of a trip (spec/01,
+spec/03) and writes topics, their members, the relations between them and
+visual group requests. A corpus of up to 200 photos does not always fit one
+call; a result made while the trip changes must not be written; a second run
+for the same photos must not pay twice; and an answer must be refused, not
+repaired, when it does not cover the corpus. The independent review of the
+pull request asked for the revision to be read again between paid calls, a
+cap on how many calls a plan may cost, a budget that holds the whole call,
+the same rule of a text before and after a call, and tests for what was
+promised without one.
+
+**Decision.**
+
+1. Chunks and the manifest. The corpus is sent whole when the estimate of
+   the data message fits what is left of `L2_INPUT_TOKENS` after the system
+   message and the reserve `L2_OUTPUT_TOKENS` for the answer; otherwise the
+   photos go in chunks, oldest first and in order, each as full as that room
+   allows, so every photo is in exactly one chunk and nothing is cut; one
+   more call of the same role reconciles the chunks from the complete index.
+   The fit of the index is estimated after every chunk: an index that is
+   already over the budget stops the job there, before the chunks after it
+   are paid for. A plan of more chunks than `L2_MAX_CHUNKS` allows is refused
+   (422 `too_many_chunks`, not retryable) before the first call. The grouping
+   keeps the coverage manifest: which accepted analysis each photo was taken
+   from, `whole` or `chunked`, and which photos each chunk held —
+   identifiers only. The estimator of a call's size takes a run of ASCII
+   letters or digits — an identifier or a reference is one — for one token
+   between two of its characters and every other character for one of its
+   own. It is not a proven upper bound: no tokenizer of a provider runs
+   here, and the measured numbers for the model in use come with the live
+   gate of PR-32. The reserve is not derived from what an answer can hold:
+   the operator chooses it, and at integration the gateway binds its maximum
+   output for a call of `l2` to it.
+2. One transaction under the trip row lock. `grouping.apply` reads the
+   corpus again from the trip — nothing a caller says it showed the model is
+   believed — checks the answer against it, and writes everything in one
+   transaction: the grouping, its topics, their members, the relations and
+   the requests, and the taking of the place. An advisory lock
+   (`travelbook:l2-grouping:<trip>`) and a unique constraint of the database
+   let two writers that come back together store one grouping: the second
+   finds the first and reuses it. A result made for a revision that is not
+   in force is discarded with 409; a refused answer stores nothing.
+3. Reuse before any call; superseding; the barrier. A job for photos and
+   analyses that already have an accepted grouping under the versions in
+   force makes no call and stores no new grouping, whatever revision it was
+   made in — an analysis of L1 counts for a later revision the same way. It
+   is not a no-op on the records: the grouping found is put in force, which
+   may retract the topics of another grouping and deactivate its relations,
+   and bring its own back, in one transaction. Under other versions, or for
+   other photos, the grouping applied next takes the place of the one before
+   it: the topics of the earlier are retracted and its relations inactive,
+   in the same transaction; put back in force under its versions again, it
+   counts again, and `grouping_in_force` says None while its every topic is
+   retracted. The barrier of L2 for the later roles is `grouping.barrier`:
+   the accepted grouping for the photos and analyses the trip has now, under
+   the versions in force, whose topics are the ones in force — or
+   `GroupingBlocked`, which says whether there is none yet or the one on
+   record is not about the photos of now, and how many photos the trip waits
+    to have grouped. The barrier reads the revision and looks for the
+    grouping in one transaction under the lock of the trip row, and 409s when
+    the trip is not at the revision the caller names.
+4. Between paid calls. The job reads the revision again under the lock of
+   the trip row before every call: an edit of the trip while a chunk was on
+   its way stops the job before the next call is paid for, and a conflict is
+   kept for nobody. The calls are made outside any transaction, and the
+   handler refuses to pay inside one. An output that is not one JSON object
+   is a refusal and not a failure to run again: it leaves the handler as the
+   422 a refused answer leaves as, so a runner does not pay for the same cut
+   output once more. The attempt of the job is kept on the grouping it made
+   when there was more than one, on a column of its own that is not part of
+   what identifies a grouping, and a failed attempt keeps the number of the
+   attempt that failed the same way; the first attempt is not kept.
+5. The one rule of a text. What a title, a summary, a relation description
+   or the texts of a request may hold as characters is one rule
+   (`travelbook.contracts.checks.unstorable`): it refuses exactly a lone
+   surrogate, a control character other than newline, tabulator and return,
+   and the bidirectional controls (U+202A–U+202E, U+2066–U+2069), which can
+   make text read other than it is; the refusal names the code point. Every
+   other format character is kept as it was typed — the zero-width joiner of
+   a family emoji, the zero-width non-joiner, the zero-width space, the soft
+   hyphen, the marks U+200E and U+200F — and the carriage return with them:
+   a text with CRLF line endings is a person's text as typed, where the rule
+   of PR-03 refused the carriage return. The rule is said by the validators
+   the gateway runs on the answer — so a broken answer is refused before
+   anything is written or another call is paid for — and said again by the
+   services when they write; the contract bounds and requires the texts
+   themselves.
+6. Versions. `PROMPT_VERSION` is the layer's own SHA-256 of `common.md`
+   followed by `l2.md`, not a per-file digest of
+   `docs/handoff-baseline.sha256`, which checks the copies only; a change of
+   either file is a new prompt version. `config_version` hashes the
+   contract, the component registry, the types a grouping may ask for and
+   the model; how the corpus is split is not part of it.
+
+**The integration onto the final PR-05, PR-06/07 and PR-08 (2026-12-09).**
+The lane moved onto the head that carries the three (`7605a96`) and the
+integration made one implementation of them. The runner's own services are
+the handler's seams now: `register` makes the handler at the application's
+start (offline the completer of the mode is built there, live one resolved
+at the first job, a blank `RUNWARE_MODEL_L2` refused at the start) and the
+runner enters the handler outside any transaction, where it pays. A blocked
+barrier is not a stale writer: `analysis_incomplete`, `not_grouped` and
+`grouping_stale` pause the job with the sentence the layer wrote, until a
+person resumes it, while a real `conflict` stays stale. The gateway's pause
+codes are no failure of the grouping: nothing was paid that the job could
+use, and no grouping failed for a budget refusal. The gateway binds the
+call of `l2` to the budget the layer plans with — the completion bound and
+the reserve are `L2_OUTPUT_TOKENS`, and the input budget holds to what the
+dated snapshot documents for the configured model when it is smaller (the
+measured numbers stay PR-32's). The validator of the layer hands the
+gateway at most `MAX_REPORTED` problems, as many as an error answer carries.
+Every validator that names an unstorable character says it with the words
+the writers write the record with (`services._text`), and the rule itself is
+the one copy the base hands on (`core.text.unstorable` through
+`contracts.checks`); the corpus is what `trips.services.assets_ready` hands
+over, so a photo still being normalised is counted among the waiting, not
+grouped quietly without. The attempt of a job is kept only as the column
+holds it (1 < attempt ≤ 32767, else None), and a delivery past the runner's
+cap (`max_attempts`) pays for no new call. The checkpoint of PR-05 keeps the
+answer of every paid call with the job, keyed by the exact bytes of its
+prompt under the versions in force — the model, the prompt version and the
+configuration are part of the key (W3 of the integration round, as PR-08
+binds its own checkpoint): what another set of versions kept is not kept, and
+the grouping is never stamped with one model over an answer another gave. An
+attempt that runs again answers the chunks it paid for from what is stored —
+a prompt of one job is paid for once (PR-07's note (c)) — and where the
+stored answer of an asked prompt cannot be read again it is not kept: the
+call is asked again, the answer then written takes its place, and what a
+committed answer that could not be written is, is the gateway's own
+`result_accepted` pause (W4); no pause of this layer's own remains for an
+unreadable entry. Every attempt of a logical call, the repair included, is
+asked in the JSON output format (T2), and the completer holds the same read
+of the revision in force before the repair as before the first attempt (W2).
+
+**Still waiting (named, not built here).** The enqueuer that passes
+`{"input_hash": …}` in the payload of the job — the L2 versions ride in the
+payload, because the stable key of a job hashes the payload (spec/01) — and
+who moves the trip on to grouping; a layer changes no phase. The component
+requests of a superseded grouping stay `candidate` and point at topics that
+are retracted now: naming them is PR-19's integration, none is invented
+here. A refusal the gateway counts as a wait (`busy`, `attempt_underway`)
+is not an attempt of the job, and the layer keeps no failure of the grouping
+for it either: the call was never made, the runner counts the wait, gives the
+attempt count back and asks the job again at the wait it names — a page may
+not say the grouping failed while nothing was asked (W1 of the integration
+round, as PR-08 keeps its own). The measured tokens and the reserve against a
+verified context are PR-32's live gate.
+
+**Consequences.** A corpus that fits no chunk and an index that fits no
+reconciliation fail with `context_exceeded` and nothing stored: fail rather
+than silent truncation. The tests that run the handler — and, on the final
+PR-08, the fixtures that pay for the analysis of L1 — run outside
+transactions (one mark, `runs_the_handler`), two tests drive the seam with
+PR-04 on real uploaded rows, and the size tests derive their budgets from
+the same estimator the plan uses — a known limit of the tests, recorded
+with the pull request's evidence. The budgets remain estimates until PR-32
+measures them; a smaller documented context of the snapshot holds at run
+time, and start-up refuses a reserve that leaves no room for the system
+message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
+`L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number
+of at least one is refused by the validation of the settings when Django
+starts. No topic is made by the host, to fill a gap or for any other reason.
+
 ## ADR-0039 — The plan of the interview: its shape, its budget, and what stands around it (PR-10)
 
 *Status: accepted (PR-10)*
@@ -1420,15 +2278,20 @@ parallel; L4 and the adaptive branches come later.
     -- The stages a funnel passes over before its first prompt are charged
     nothing from the reservation on, and `remaining` counts what can still
     be shown.
-    -- The cap of initial funnels of the revision: a plan may hold more
-    active funnels than the budget admits (the validation of L3 counts steps
-    only), so the walk answers the cap the way it answers the steps cap --
-    the interview finishes, with everything it answered --, and
-    `start_funnel` refuses a start past the cap with a readable 422
-    `invalid_contract` (`{"reason": "funnel_limit"}`), the way a branch of
-    PR-14 starts a funnel. The validation of L3 (PR-10) must not accept a
-    plan with more active funnels than the cap; that is PR-10's change, not
-    here.
+    -- The cap of initial funnels of the revision: the walk answers the cap
+    the way it answers the steps cap -- the interview finishes, with
+    everything it answered --, and `start_funnel` refuses a start past the
+    cap with a readable 422 `invalid_contract` (`{"reason": "funnel_limit"}`),
+    the way a branch of PR-14 starts a funnel. The validation of L3 (PR-10)
+    accepts no plan with more active funnels than the cap: true on this
+    head, `interview/l3.py` adds a `too_many_funnels` problem for an active
+    order past the budget's funnels, and `planning._over_the_cap` takes a
+    plan made under a richer revision out of force -- so the walk's own cap
+    is reached only when funnels beyond the plan's own count are started, a
+    branch of PR-14 (proved on rows written by hand, item 17). (The clause
+    this replaces -- "the validation of L3 counts steps only; that is
+    PR-10's change, not here" -- was true when the item was written; the
+    fix round after the integration review corrected it, item 17.)
 14. Not here, and owed by the integration: the rows of a plan -- its
     variants, its stages, its funnels -- are not write-once yet (migration
     `0005` of knowledge covers the plan row alone); they become write-once
@@ -1520,7 +2383,13 @@ parallel; L4 and the adaptive branches come later.
     base (migration `0002_plan_tables_written_once`): the debt of item 14
     is settled there, and the models of the app live in one module --
     `Stamped` under every record, one `_AppendOnly` under the plan's rows
-    and the answers alike.
+    and the answers alike. The numbers of the records written before the
+    integration are left as they were written: item 15's migration `0007`
+    (the one-photo constraint) and its migration `0005` (the key column),
+    sections 4-5 of `docs/evidence/pr-11/README.md` and the PR-11 rows of
+    `PROGRESS.md` before the integration name the pre-integration
+    numbering -- each is true for the tree it was written on, and since the
+    integration the interview's own migrations are `0005`-`0011`.
     -- The scope rule is one rule on both sides: the session applies
     `planning.subject_in_scope` (a revision number) instead of a rule of
     its own; the trip-context funnel keeps its own rule, and a memory
@@ -1546,6 +2415,106 @@ parallel; L4 and the adaptive branches come later.
     before any plan stands, and the explicit check against the phase of the
     trip is PR-12's entry points to bind; the one-record idempotency of the
     project (item 14) stays an integration item of the runner.
+17. The fix after the integration review (2026-12-09), on the rulings of
+    the Lead, binding. The review found no behavioural defect; what it
+    asked for are proofs that prove, records true for the head, and two
+    refusals that were not named:
+    -- The barrier refuses the answer as it refuses the display, and the
+    proofs say so: at the plan that stood on a memory gone, `answer` on the
+    prompt that waits is refused `plan_stale` with the cause named, nothing
+    is stored, and the prompt still waits, unanswered; the same at each of
+    the three barriers of a photo added under way (the analysis of L1, the
+    grouping of L2, the plan). A refusal's counts are compared with what
+    stood before it, not with themselves.
+    -- The walk's own cap of funnels is proved on rows written by hand: a
+    plan whose next funnel would pass the cap starts no funnel -- the
+    interview ends with everything the funnels before it showed, and
+    nothing is reserved or displayed of the one past the cap. Such a plan
+    cannot stand (`apply` refuses it, the barrier takes it out of force),
+    so the branch is reached on this head only when funnels beyond the
+    plan's own count are started -- a branch of PR-14; the test drives the
+    walk as the services drive it and says so.
+    -- `resume_allowed` is the very room test `resume` refuses by: one
+    function (`_resumable`) answers it for both, so the state never offers
+    a resume the walk would refuse with 409 -- the budget that leaves the
+    next funnel no room refuses it before a button promises it.
+    -- A funnel beside the active order -- the way a branch of PR-14 starts
+    one -- is 409 `funnel_not_active`, naming the funnel, where a bare
+    `ValueError` was raised; the place of the funnel is asked before the
+    session changes at all, and the session row is saved only with the
+    display -- a refused start reserves nothing in the database. The key one
+    past the cap is
+    129 characters (the cap of the project is 128; the test carried a key
+    of 201 from the longer cap before the integration). Both photos in one
+    answer are refused by the `interview_answer_one_photo` constraint
+    itself, on insertion -- an update of a stored answer is refused by the
+    written-once trigger first, and no longer passes for the constraint's
+    proof.
+    -- A refusal of a draft says where and why: the memory funnel's output
+    refusal asserts the path and the "lies outside the scope" of its
+    message; a hand-written memory funnel with a chip about another memory
+    refuses the answer at the session, the cause in the message; and the
+    wrapper that turns a `knowledge.services` refusal into 422
+    `invalid_contract` naming the option is reached by a test -- a rating
+    whose number is not the value of the claim of the same option.
+    -- Migration `0005_initial` carries no `initial = True`: it is the
+    app's fifth migration, and under `--fake-initial` its constraints and
+    triggers would be skipped. Only the app's first migration is initial.
+    -- Recorded, no code: "fewer than four steps left gives no replan" is
+    built as "the replacement starts no funnel", so a replan of such a walk
+    would be paid for and start nothing -- the integration item of PR-14
+    (the PR that enqueues replans), with a test that the gateway stand-in
+    is not called (item 16).
+    -- Records true for this head: item 13's stale clause is corrected in
+    place; item 15's migration numbers and the sections of the evidence
+    README before the integration carry the pre-integration numbering (the
+    note stands in item 16); the lane's `tests/test_l3_*.py` are EIGHT --
+    `test_l3_scale.py` was in neither command of the integration, and ran
+    on this head (14 passed).
+    Left open: the replan payment of PR-14 above; the phase check of a
+    resume and the one-record idempotency (item 16).
+18. The lows round (2026-12-10), on the rulings of the Lead after the fourth
+    review (which found the code and the ten rulings of item 17 good), one
+    commit per ruling, binding:
+    -- A start that is refused is named before the session changes at all:
+    `start_funnel` asks for the funnel's place (`_place`) before the first
+    mutation of the session, and its docstring names the 409
+    `funnel_not_active`. A caller that catches the refusal and saves the
+    session it holds -- the way a caller of PR-14 might -- reserves nothing
+    in the database: a test saves exactly such a caller's session and the
+    row comes out exactly as it was (proved red first: the reservation the
+    start had made in memory persisted through the save). The wording of the
+    test and of the clause of item 17 says what is true -- the session is
+    saved only with the display, so a refused start reserves nothing; the
+    clause said the reservation went with the transaction.
+    -- The proofs of the resume refusals pin their premise: the plan in
+    force is asserted where "no plan in force" refuses the same way "no
+    room" does, and the budget-spent resume keeps its budget at five steps,
+    where the plan holds its one funnel and the refusal is the room test's
+    -- with the cap at two the plan was out of force by the cap (proved red
+    first), and the docstring said the walk's own answer refused.
+    -- The both-photos refusal is matched by the name of the constraint
+    (`interview_answer_one_photo`): no other refusal of the database passes
+    for it.
+    -- The test of the walk's own cap says what its plan is -- the trip's
+    only plan, written by hand, not a replacement -- and asserts
+    `stale_cause` "cap" before the walk: the premise the hand-driven walk
+    bypasses, pinned.
+    -- An explicit `initial = True` is guarded by a test that reads the
+    migration files (`makemigrations --check` does not read `initial`): the
+    mark appears only where no dependency names the migration's own app,
+    so `--fake-initial` cannot skip what a dependency follows. What a file
+    alone cannot name -- a dependency put together at run time -- the test
+    does not see, as the architecture test says of its own blind spots.
+    -- The records: the replan item is pointed at its record (item 17, not
+    16) in the evidence README, and named in `docs/dependencies.md` in the
+    Integrate column of PR-14 -- the row said none.
+    Recorded, no code: the ninth commit of item 17's round, `be6c189` -- the
+    imports of `tests/test_interview_session.py` in the shape ruff keeps --
+    was written after that round's records; the battery of the rulings ran
+    again on the final head (section 9 of the evidence README).
+    Left open: what item 17 left open -- the replan payment of PR-14, the
+    phase check of a resume and the one-record idempotency (item 16).
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge

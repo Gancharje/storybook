@@ -61,8 +61,6 @@ DROP_FUNCTION = "DROP FUNCTION IF EXISTS travelbook_interaction_shown_once()"
 
 
 class Migration(migrations.Migration):
-    initial = True
-
     dependencies = [
         ("interview", "0004_plan_replacement"),
         ("knowledge", "0002_evidence_written_once"),

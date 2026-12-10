@@ -6,7 +6,7 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import interview, trips
+from travelbook.api import interview, jobs, l1, trips
 
 urlpatterns = [
     path("trips", trips.TripsView.as_view()),
@@ -40,9 +40,23 @@ urlpatterns += [
     path("trips/<uuid:trip_id>/assets/<uuid:asset_id>/", trips.AssetView.as_view()),
 ]
 
-# Lane B — PR-08
-from travelbook.api import l1  # noqa: E402
+# Lane A — PR-05
+# The jobs of a trip: where they are, one made to run again, one stopped. The
+# two changes take the Idempotency-Key header (spec/02).
+urlpatterns += [
+    path("trips/<uuid:trip_id>/jobs", jobs.JobsView.as_view(), name="api_jobs"),
+    path("trips/<uuid:trip_id>/jobs/", jobs.JobsView.as_view()),
+    path("trips/<uuid:trip_id>/retry", jobs.RetryView.as_view(), name="api_jobs_retry"),
+    path("trips/<uuid:trip_id>/retry/", jobs.RetryView.as_view()),
+    path(
+        "trips/<uuid:trip_id>/jobs/<uuid:job_id>/cancel",
+        jobs.CancelView.as_view(),
+        name="api_job_cancel",
+    ),
+    path("trips/<uuid:trip_id>/jobs/<uuid:job_id>/cancel/", jobs.CancelView.as_view()),
+]
 
+# Lane B — PR-08
 urlpatterns += [
     path("trips/<uuid:trip_id>/analysis/l1", l1.L1ProgressView.as_view()),
     path("trips/<uuid:trip_id>/analysis/l1/", l1.L1ProgressView.as_view()),

@@ -8,16 +8,23 @@ one accepted analysis for a photo, the hash of its content and the versions it
 was made under: a second run finds that one and writes nothing, and two runs
 that come back together take one lock per photo in turn. A job the runner
 delivers twice therefore stores nothing twice; what can still grow is said by
-``accept``.
+``accept``. An analysis under other versions supersedes the earlier generation
+of the photo: its observations and object candidates are deactivated in the
+transaction that writes the new one, so that exactly one generation is in
+force -- the analysis rows and the evidence are written once and stay, and
+ending the requests of the earlier generation waits for PR-19.
 
 ``coverage`` counts the active photos against their accepted analyses. The
 barrier passes only when every active photo has one (spec/01): 17 of 18 and
 199 of 200 block, and what is run again is the photos that are not accepted,
-never one that is.
+never one that is. A photo that is not ready yet (still being normalised) is
+counted among the waiting: the barrier refuses while any active photo of the
+trip is not ready.
 
-The active photos come from the trips module (``trips.services.assets_ready``:
-active, normalised, oldest first). This module never looks at an asset record
-itself and names a photo by its typed reference only.
+The photos come from the trips module (``trips.services.assets_ready``, the
+ones it may analyse, and ``trips.services.assets_active``, every one it
+counts). This module never looks at an asset record itself and names a photo
+by its typed reference only.
 """
 
 from __future__ import annotations
@@ -95,18 +102,43 @@ def active_assets(trip) -> list:
 
 
 def active_asset(trip, asset_ref: str) -> object:
-    """The one of them that ``asset_ref`` names; 409 when the trip no longer
-    waits for an analysis of it."""
+    """The one of them that ``asset_ref`` names. 409 ``conflict`` that says
+    which when the trip no longer waits for an analysis of it: the photo was
+    removed, or is not removed but not ready to be analysed yet (still being
+    normalised). The details let the runner tell the two apart, and both from
+    a stale revision, which names the revision instead."""
     for asset in active_assets(trip):
         if asset_ref_of(asset) == asset_ref:
             return asset
-    raise conflict("The photo is no longer waiting for an analysis.")
+    if trips.asset_waiting(trip, str(Ref.parse(asset_ref).id)):
+        raise conflict(
+            "The photo is not ready to be analysed yet.",
+            {"asset_ref": asset_ref, "reason": "not_ready"},
+        )
+    raise conflict(
+        "The photo is no longer waiting for an analysis.",
+        {"asset_ref": asset_ref, "reason": "removed"},
+    )
 
 
 def private_storage() -> LocalStorage:
     """The private storage of the deployment: where a proxy is read and an
     overlay is written. The one place this module chooses the backend."""
     return LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+
+
+# The message of a deployment without a model, in both languages of the
+# pages: what the progress route and the page send when nothing is configured.
+NOT_CONFIGURED = "No model is configured for the analysis. Для анализа не настроена модель."
+
+
+class NotConfigured(ApiError):
+    """No model is configured for L1 (``RUNWARE_MODEL_L1``): nothing can be
+    analysed or counted, and the deployment must set one. Not retryable --
+    the setting is the deployment's to fix, not the person's to repeat."""
+
+    def __init__(self):
+        super().__init__("not_configured", NOT_CONFIGURED, 503, None, retryable=False)
 
 
 def versions_in_force() -> l1.Versions:
@@ -122,8 +154,10 @@ def versions_in_force() -> l1.Versions:
 def find_accepted(
     trip, asset_ref: str, *, content_hash: str, prompt_version: str, config_version: str
 ) -> PhotoAnalysis | None:
-    """The accepted analysis of the photo for this content and these versions,
-    whichever revision it was made in; None when there is none."""
+    """The accepted analysis of the photo for this content and these versions
+    -- the analysis in force, the one these versions select -- whichever
+    revision it was made in; None when there is none. The database allows one
+    per photo, content and versions; the query takes it by its moment."""
     return (
         PhotoAnalysis.objects.filter(
             trip_id=trip.id,
@@ -156,13 +190,11 @@ def _provenance(
 
 
 def _photo_request(trip, description: str, asset_ref: str):
-    """The request for the photo itself, made by the host (spec/03): once for
-    a photo, whatever revision analysed it again."""
-    already = PhotoAnalysis.objects.filter(trip_id=trip.id, asset_ref=asset_ref).exclude(
-        photo_request=None
-    )
-    if already.exists():
-        return None
+    """The request for the photo itself, made by the host (spec/03): one per
+    generation, carrying that generation's description, so that the analysis
+    in force always has a request of its own for its observation. The request
+    of a superseded generation is not ended here: ending the requests of a
+    superseded generation waits for the lifecycle of the catalog (PR-19)."""
     item = {
         "type": PHOTO_REQUEST_TYPE,
         "role": PHOTO_REQUEST_ROLE,
@@ -195,6 +227,47 @@ class Applied:
     analysis: PhotoAnalysis
     local: LocalIds
     reused: bool
+
+
+def generation_in_force(
+    trip,
+    asset_ref: str,
+    *,
+    content_hash: str,
+    prompt_version: str,
+    config_version: str,
+) -> PhotoAnalysis | None:
+    """The accepted analysis of the photo that these versions select, with its
+    generation set in force: its records are the active ones and every other
+    accepted generation's are not -- whichever version is back (a rollback
+    re-activates an earlier generation). None when the photo has no accepted
+    analysis under these versions. The one-writer lock is taken for the photo,
+    so a job delivered twice answers the same and changes nothing else."""
+    with transaction.atomic(), _one_writer(trip, asset_ref):
+        kept = find_accepted(
+            trip,
+            asset_ref,
+            content_hash=content_hash,
+            prompt_version=prompt_version,
+            config_version=config_version,
+        )
+        if kept is not None:
+            _chosen(trip, asset_ref, kept)
+        return kept
+
+
+def _chosen(trip, asset_ref: str, chosen: PhotoAnalysis) -> None:
+    """``chosen`` is the generation the versions in force select: its records
+    are the ones in force and every other accepted generation's are not --
+    whichever version is back (a rollback re-activates an earlier generation).
+    The rows themselves are written once; only the flag moves, under the
+    one-writer lock, and no photo but this one is touched."""
+    others = PhotoAnalysis.objects.filter(trip=trip, asset_ref=asset_ref, status=ACCEPTED).exclude(
+        pk=chosen.pk
+    )
+    for model in (Observation, ObjectCandidate):
+        model.objects.filter(analysis__in=others, active=True).update(active=False)
+        model.objects.filter(analysis=chosen, active=False).update(active=True)
 
 
 @contextmanager
@@ -235,9 +308,16 @@ def accept(
     observations, objects, evidence and requests are written only in the
     transaction that inserts the analysis, and two runs that come back
     together are taken one after the other. A second accepted analysis is made
-    only under other versions (another prompt, registry or model): its records
-    are new rows next to the earlier ones, and the request for the photo itself
-    is not made again.
+    only under other versions (another prompt, registry or model), and it
+    supersedes the earlier generation of the photo; when the versions in
+    force select an earlier generation again, that one comes back into force.
+    In both paths, under the lock, the records of the generation the versions
+    select are active and every other accepted generation's are not, so that
+    exactly one generation is in force, whichever version is back. Each
+    generation makes its own request for the photo itself, so the analysis in
+    force always has one of its own. The analysis rows and the evidence are
+    written once and stay as they were; ending the requests a superseded
+    generation made waits for the lifecycle of the catalog (PR-19).
     """
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
@@ -267,6 +347,7 @@ def accept(
             with _one_writer(trip, asset_ref), transaction.atomic():
                 again = find_accepted(trip, asset_ref, **versions)
                 if again is not None:
+                    _chosen(trip, asset_ref, again)
                     return Applied(again, LocalIds(), True)
                 request = _photo_request(trip, response["description"], asset_ref)
                 analysis = PhotoAnalysis.objects.create(
@@ -281,6 +362,9 @@ def accept(
                     photo_request=request,
                     **versions,
                 )
+                # This generation is the one the versions select: what the
+                # earlier generations had in force goes out of force here.
+                _chosen(trip, asset_ref, analysis)
                 local = LocalIds()
                 for item in response["observations"]:
                     record = _linked(
@@ -321,11 +405,14 @@ def accept(
                     local.declare("request", item["local_id"], services.ref_of(record))
                 return Applied(analysis, local, False)
         except IntegrityError:
-            # A writer that did not take the lock: the database still allows
-            # one accepted analysis, and this run keeps what it wrote.
+            # A writer that did not take the lock: the constraint found what
+            # the first writer committed, and this attempt -- rolled back with
+            # the savepoint -- keeps nothing of its own. The generation it
+            # kept comes into force here, as in the reuse path above it.
             again = find_accepted(trip, asset_ref, **versions)
             if again is None:
                 raise
+            _chosen(trip, asset_ref, again)
             return Applied(again, LocalIds(), True)
 
 
@@ -423,8 +510,10 @@ def _under(trip, versions: l1.Versions, status: str):
 
 
 def coverage(trip, versions: l1.Versions) -> Coverage:
-    """The state of every active photo under the versions in force. Two queries:
-    what is accepted, and the last failure per photo."""
+    """The state of every active photo under the versions in force, the ones
+    still being normalised among them (waiting, so that the barrier cannot
+    pass while a photo is not ready): what is accepted and the last failure
+    per photo, in two queries, and the readiness from the trips services."""
     accepted = set(_under(trip, versions, ACCEPTED).values_list("asset_ref", "content_hash"))
     failures = dict(
         _under(trip, versions, FAILED)
@@ -432,10 +521,13 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
         .distinct("asset_ref")
         .values_list("asset_ref", "failure")
     )
+    ready = {asset_ref_of(asset) for asset in active_assets(trip)}
     states = []
-    for asset in active_assets(trip):
+    for asset in trips.assets_active(trip):
         asset_ref = asset_ref_of(asset)
-        if (asset_ref, content_hash_of(asset)) in accepted:
+        if asset_ref not in ready:
+            states.append(AssetState(asset_ref, "pending"))
+        elif (asset_ref, content_hash_of(asset)) in accepted:
             states.append(AssetState(asset_ref, ACCEPTED))
         elif asset_ref in failures:
             states.append(AssetState(asset_ref, FAILED, failures[asset_ref]))

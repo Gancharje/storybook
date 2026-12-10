@@ -1,8 +1,12 @@
 """Migrations: complete, applied in order, and nothing left to generate."""
 
+import ast
 import uuid
+from pathlib import Path
 
 import pytest
+from django.apps import apps
+from django.conf import settings
 from django.core.management import call_command
 from django.db import IntegrityError, connection
 from django.db.migrations.executor import MigrationExecutor
@@ -118,3 +122,89 @@ def test_the_reverse_of_the_replacement_migration_refuses_rather_than_loses(trip
     )
     assert (kept_first.pk, kept_second.pk) == (first.pk, second.pk)
     assert (kept_second.replacement, kept_second.supersedes_id) == (1, first.pk)
+
+
+# --- What the migration files say ---------------------------------------------
+#
+# ``makemigrations --check`` does not read ``initial``: what a migration file
+# writes about itself is read here, from the files alone.
+
+
+def project_migrations() -> list[tuple[str, Path]]:
+    """``(app label, path)`` of every migration module of the project's apps,
+    ``__init__`` excepted."""
+    found = []
+    for config in apps.get_app_configs():
+        if not config.name.startswith("travelbook"):
+            continue
+        for path in sorted((Path(config.path) / "migrations").glob("*.py")):
+            if path.name != "__init__.py":
+                found.append((config.label, path))
+    return found
+
+
+def module_assign(tree: ast.Module, name: str) -> ast.expr | None:
+    """The value the file's ``Migration`` class assigns to ``name``, or None:
+    ``initial``, ``dependencies`` and the rest are attributes of that class."""
+    for node in tree.body:
+        if not (isinstance(node, ast.ClassDef) and node.name == "Migration"):
+            continue
+        for statement in node.body:
+            if isinstance(statement, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == name for target in statement.targets
+            ):
+                return statement.value
+    return None
+
+
+def assigns_initial_true(tree: ast.Module) -> bool:
+    """Whether the migration module writes ``initial = True`` explicitly."""
+    value = module_assign(tree, "initial")
+    return isinstance(value, ast.Constant) and value.value is True
+
+
+def dependency_apps(tree: ast.Module) -> set[str]:
+    """The app labels the migration's ``dependencies`` name: each entry is a
+    pair ``("app", "0001_name")``, or the argument of a call such as
+    ``swappable_dependency`` -- ``settings.AUTH_USER_MODEL`` included, read
+    from the settings. What the file alone cannot name is not seen, as the
+    architecture test says of its own blind spots."""
+    found: set[str] = set()
+    dependencies = module_assign(tree, "dependencies")
+    if not isinstance(dependencies, ast.List | ast.Tuple):
+        return found
+    for entry in dependencies.elts:
+        if isinstance(entry, ast.Call) and entry.args:
+            entry = entry.args[0]
+        if isinstance(entry, ast.Attribute) and entry.attr == "AUTH_USER_MODEL":
+            found.add(settings.AUTH_USER_MODEL.split(".", 1)[0])
+            continue
+        try:
+            value = ast.literal_eval(entry)
+        except ValueError:
+            continue
+        if isinstance(value, str) and "." in value:
+            found.add(value.split(".", 1)[0])
+        elif isinstance(value, tuple | list) and value and isinstance(value[0], str):
+            found.add(value[0])
+    return found
+
+
+def test_an_explicit_initial_is_true_only_where_no_dependency_names_its_own_app():
+    """Under ``--fake-initial`` a migration marked ``initial`` is skipped when
+    its tables are there already. A migration that a dependency of its own app
+    follows is not the first state of that app: skipping it would leave what
+    it applies undone -- the fifth migration of the interview carried the mark
+    once (ADR-0040 item 17), and nothing keeps it from coming back. An
+    explicit ``initial = True`` appears only where no dependency names the
+    migration's own app."""
+    marked, problems = [], []
+    for app_label, path in project_migrations():
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        if app_label in dependency_apps(tree):
+            if assigns_initial_true(tree):
+                problems.append(f"{app_label}:{path.name} marks initial and depends on its own app")
+        elif assigns_initial_true(tree):
+            marked.append(f"{app_label}:{path.name}")
+    assert marked, "no migration is marked initial: the walk found nothing"
+    assert problems == []

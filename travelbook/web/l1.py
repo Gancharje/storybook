@@ -3,7 +3,9 @@
 The page asks the trips services whose trip it is, and ``travelbook.knowledge``
 for the count. It changes nothing: any method but GET and HEAD is 405, and no
 cache keeps it. A trip that is not theirs is a 404 page, as is every other
-page of a trip.
+page of a trip. Without a model configured the page answers 503 with the
+message of ``analysis.NotConfigured`` -- the deployment's to fix -- instead
+of a 500 that hides it.
 """
 
 from django.contrib.auth.decorators import login_required
@@ -30,11 +32,20 @@ def progress(request, trip_id):
         if error.status in NOT_YOURS:
             raise Http404() from None
         raise
+    try:
+        versions = analysis.versions_in_force()
+    except ValueError:
+        return render(
+            request,
+            "web/l1_progress.html",
+            {"trip": owned, "not_configured": True, "message": analysis.NOT_CONFIGURED},
+            status=503,
+        )
     return render(
         request,
         "web/l1_progress.html",
         {
             "trip": owned,
-            "progress": analysis.progress(owned, analysis.versions_in_force()),
+            "progress": analysis.progress(owned, versions),
         },
     )

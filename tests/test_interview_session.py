@@ -13,6 +13,8 @@ import uuid
 import pytest
 from django.test import override_settings
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import MODEL as L3_MODEL
 from tests.l3 import answer as l3_answer
 from tests.l3 import move_on
@@ -29,6 +31,7 @@ from tests.test_interview_kit import (
     option,
     refused,
     say,
+    waiting,
     walk,
 )
 from tests.test_interview_kit import (
@@ -42,7 +45,10 @@ from travelbook.interview import l3, planning, services
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 STAGES = [(1, "impression"), (2, "attributes"), (3, "hero"), (4, "memory")]
 LABELS = ["Первое впечатление", "Детали", "Главное фото", "Воспоминание"]
@@ -294,22 +300,46 @@ def test_a_trip_without_photos_shows_nothing_either(trip):
 def test_each_barrier_in_turn_refuses_the_display_and_nothing_is_shown(book):
     """A photo added under way: the analysis of L1, the grouping of L2 and the
     plan each say in turn that the trip is not as it was, and nothing new is
-    shown until all three are ready."""
+    shown -- the display and the answer of the prompt that waited alike --
+    until all three are ready."""
     book.plan(book.fixtured("pe-07.json")["funnels"][0], active=["f01"])
     shown = current(book)
     assert shown is not None
 
+    def answer():
+        # The revision moved with the photo, so the answer names none: the
+        # barrier is what refuses it, and nothing is stored.
+        return services.answer(
+            book.trip,
+            interaction_id=shown["interaction_id"],
+            question_version=shown["question_version"],
+            option_ids=["s1_taste"],
+            idempotency_key=new_key(),
+        )
+
     added = book.add_photos(PHOTOS[2])
     refused(lambda: current(book), "analysis_incomplete")
+    before = counts(book.trip)
+    refused(answer, "analysis_incomplete")
+    assert counts(book.trip) == before
     book.analyse(added)
     refused(lambda: current(book), "grouping_stale")
+    before = counts(book.trip)
+    refused(answer, "grouping_stale")
+    assert counts(book.trip) == before
     book.group([book.uploads])
     refused(lambda: current(book), "plan_stale")
+    before = counts(book.trip)
+    refused(answer, "plan_stale")
+    assert counts(book.trip) == before
 
-    # The prompt that waited is still the only one; nothing else was shown.
+    # The prompt that waited is still the only one, and it still waits,
+    # unanswered.
     assert [row.id for row in Interaction.objects.filter(trip=book.trip)] == [
         uuid.UUID(shown["interaction_id"])
     ]
+    kept = waiting(book)
+    assert (kept.pending, kept.answered_at) == (True, None)
 
 
 # --- A stale revision, another plan -----------------------------------------
@@ -402,12 +432,13 @@ def test_a_plan_replaced_under_the_same_identity_takes_the_session_over(book):
 
     # The revision moves and keeps eleven steps: the plan that stood does not
     # fit any more, and nothing is answered or shown until a plan stands.
+    before = counts(trip)
     was = trip.current_revision
     with override_settings(MAX_SYSTEM_STEPS=11):
         assert move_on(trip) == was + 1
     error = refused(lambda: current(book), "plan_stale")
     assert error.details == {"reason": "stale", "cause": "cap"}
-    assert counts(trip) == counts(trip)
+    assert counts(trip) == before
 
     # The replacement: one funnel and the context, eight steps, of the same
     # identity -- the topics, the scope and the language of the call did not

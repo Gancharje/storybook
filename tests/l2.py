@@ -65,6 +65,20 @@ def models_in_settings():
         yield
 
 
+@pytest.fixture
+def paid_calls_outside_a_transaction(transactional_db):
+    """A database the tests of the handler use outside a transaction. The
+    handler of L2 refuses to pay for a call inside one (``l2_job._ask``), as
+    the gateway requires of a paid call; ``transactional_db`` takes
+    precedence over a plain ``django_db`` mark (pytest-django)."""
+
+
+# What the tests that run a handler (``run``, or a helper that calls it) are
+# marked with: they alone need the database outside a transaction, and the
+# tests that only read or write records keep the faster rolled-back one.
+runs_the_handler = pytest.mark.usefixtures("paid_calls_outside_a_transaction")
+
+
 def cases() -> list[dict]:
     """The case specifications as the fixtures carry them."""
     book = json.loads((FIXTURES / "cases.json").read_bytes())
@@ -263,11 +277,14 @@ def cover(assets: Sequence[str], groups: Sequence[Sequence[str]] | None = None, 
 @dataclass
 class Job:
     """A job as its handler sees it (``jobs.interface.Job``): its trip, the
-    revision it was made for, and the attempt. The job of L2 reads no payload."""
+    revision it was made for, the attempt, and the cap of attempts the runner
+    enforces. The job of L2 reads no payload."""
 
     trip: object
     revision: int = 1
     attempts: int = 1
+    max_attempts: int = 4
+    result: Mapping = field(default_factory=dict)
     id: uuid.UUID = field(default_factory=uuid.uuid4)
     payload: Mapping = field(default_factory=dict)
 
@@ -420,12 +437,19 @@ def failed_of(trip) -> Grouping:
 
 def budget_of(trip, *, parts: int) -> int:
     """A budget of one call under which the corpus of the trip -- photos of
-    one size -- is split into ``parts`` chunks: room for a ``parts`` of the
-    photos and one more."""
+    one size -- is split into ``parts`` chunks: the system message, the
+    reserve for the answer, the contract, a ``parts`` of the photos, and room
+    for one more."""
     found = grouping.snapshot(trip, analysis.versions_in_force())
     sizes = [l2.estimate_tokens(l2.serialize(entry)) + 1 for entry in found.photos]
     empty = l2.estimate_tokens(l2.serialize(l2.build_context(language=LANGUAGE, photos=[])))
-    return empty + sum(sizes) // parts + max(sizes)
+    return (
+        l2.estimate_tokens(l2.system_prompt())
+        + l2.output_reserve()
+        + empty
+        + sum(sizes) // parts
+        + max(sizes)
+    )
 
 
 def split_of(trip) -> list[list[str]]:

@@ -27,9 +27,11 @@ from tests.l2 import (
     in_threes,
     ref_of,
     run,
+    runs_the_handler,
     the_accepted,
 )
 from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.core import refs as core
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Verdict
@@ -85,6 +87,7 @@ def overview_of(trip) -> dict:
 # --- The reference of a topic ----------------------------------------------------
 
 
+@runs_the_handler
 def test_a_topic_in_force_resolves_to_its_record(world, trip, photos):
     kept, _ = grouped(world, trip, photos, 6)
     [first, second] = kept.topics.order_by("position")
@@ -97,6 +100,7 @@ def test_a_topic_in_force_resolves_to_its_record(world, trip, photos):
         assert found.record == topic
 
 
+@runs_the_handler
 def test_a_topic_that_is_no_record_of_the_trip_is_dangling(world, trip, photos):
     kept, _ = grouped(world, trip, photos, 3)
     [topic] = kept.topics.all()
@@ -113,6 +117,7 @@ def test_a_topic_that_is_no_record_of_the_trip_is_dangling(world, trip, photos):
     assert core.reason(found) == f"{absent} is not a record of this trip"
 
 
+@runs_the_handler
 def test_a_topic_taken_out_of_force_is_inactive(world, trip, photos, monkeypatch):
     first, _ = grouped(world, trip, photos, 3)
     [old] = first.topics.all()
@@ -127,6 +132,7 @@ def test_a_topic_taken_out_of_force_is_inactive(world, trip, photos, monkeypatch
     assert core.resolve(trip.id, refs.topic_ref(new), revision=1).verdict is Verdict.RESOLVED
 
 
+@runs_the_handler
 def test_a_topic_made_in_a_later_revision_is_stale_for_an_earlier_one(world, trip, photos):
     first, corpus = grouped(world, trip, photos, 3)
     [old] = first.topics.all()
@@ -161,6 +167,7 @@ def test_the_kind_of_a_topic_has_one_owner_and_a_relation_is_no_kind():
 # --- What the services refuse ----------------------------------------------------
 
 
+@runs_the_handler
 def test_a_topic_is_written_only_as_the_contract_allows(world, trip, photos):
     kept, _ = grouped(world, trip, photos, 3)
     given = {
@@ -210,6 +217,7 @@ def test_a_topic_is_written_only_as_the_contract_allows(world, trip, photos):
     assert counts(trip) == (2, 3, 0, 0, 1, 1)
 
 
+@runs_the_handler
 def test_what_is_made_for_a_revision_that_moved_on_is_not_written(world, trip, photos):
     kept, _ = grouped(world, trip, photos, 3)
     [topic] = kept.topics.all()
@@ -241,6 +249,7 @@ def test_what_is_made_for_a_revision_that_moved_on_is_not_written(world, trip, p
     assert counts(trip) == before
 
 
+@runs_the_handler
 def test_a_member_is_a_photo_of_the_grouping_and_an_object_lies_in_a_member_photo(
     world, trip, photos
 ):
@@ -311,6 +320,7 @@ def test_a_member_is_a_photo_of_the_grouping_and_an_object_lies_in_a_member_phot
 # --- What the database refuses ---------------------------------------------------
 
 
+@runs_the_handler
 def test_the_database_refuses_a_topic_without_text(world, trip, photos):
     kept, _ = grouped(world, trip, photos, 3)
     given = {"trip": trip, "revision": kept.revision, "grouping": kept, "position": 9}
@@ -320,6 +330,7 @@ def test_the_database_refuses_a_topic_without_text(world, trip, photos):
     assert trip.topic_set.count() == 1
 
 
+@runs_the_handler
 def test_the_database_refuses_a_member_that_is_not_shaped(world, trip, photos):
     kept, corpus = grouped(world, trip, photos, 3)
     [topic] = kept.topics.all()
@@ -350,6 +361,7 @@ def test_the_database_refuses_a_member_that_is_not_shaped(world, trip, photos):
 # --- What is in force ------------------------------------------------------------
 
 
+@runs_the_handler
 def test_the_topics_in_force_are_the_ones_of_the_grouping_applied_last(
     world, trip, photos, monkeypatch
 ):
@@ -376,6 +388,38 @@ def test_the_topics_in_force_are_the_ones_of_the_grouping_applied_last(
     assert [topic.retracted for topic in first.topics.order_by("position")] == [False, False]
 
 
+@runs_the_handler
+def test_a_grouping_whose_topics_are_all_retracted_is_not_the_one_in_force(
+    world, trip, photos, monkeypatch
+):
+    """The grouping that is found again under its versions is not the one in
+    force while another grouping holds the topics of the trip: it counts again
+    when it is put back in force (ADR-0038)."""
+    first, _ = grouped(world, trip, photos, 3)
+    baseline = l2.PROMPT_VERSION
+    old_versions = l2.Versions(MODEL, baseline, l2.config_version(MODEL))
+    assert grouping.grouping_in_force(trip, old_versions) == first
+
+    monkeypatch.setattr(l2, "PROMPT_VERSION", "f" * 64)
+    run(trip, Model(in_threes))
+    second = newest(trip)
+    # Under the first versions the grouping of the first versions is found --
+    # and is not in force, for the topics of the second are the only ones held.
+    assert grouping.grouping_in_force(trip, old_versions) is None
+    assert [topic.grouping for topic in grouping.topics_in_force(trip)] == [second] * len(
+        grouping.topics_in_force(trip)
+    )
+    with pytest.raises(grouping.GroupingBlocked) as caught:
+        grouping.barrier(trip, old_versions)
+    assert caught.value.details == {"reason": "stale", "photos": 3}
+
+    # Back under the first versions, it is found again and in force again.
+    monkeypatch.setattr(l2, "PROMPT_VERSION", baseline)
+    again = run(trip, Model(in_threes))
+    assert (again["grouping_id"], again["reused"]) == (str(first.id), True)
+    assert grouping.grouping_in_force(trip, old_versions) == first
+
+
 # --- What a person is told -------------------------------------------------------
 
 
@@ -398,6 +442,7 @@ def test_before_any_grouping_the_overview_says_so(world, trip, photos):
     }
 
 
+@runs_the_handler
 def test_the_overview_tells_each_topic_with_its_photos_and_which_saw_uncertainly(
     world, trip, photos
 ):
@@ -440,6 +485,7 @@ def test_the_overview_tells_each_topic_with_its_photos_and_which_saw_uncertainly
     ]
 
 
+@runs_the_handler
 def test_the_overview_names_the_objects_a_topic_holds(world, trip, photos):
     corpus = Corpus(world, trip, photos, 3)
     objects = corpus.objects_of(trip)
@@ -456,6 +502,38 @@ def test_the_overview_names_the_objects_a_topic_holds(world, trip, photos):
     assert counts(trip) == (1, 6, 0, 0, 1, 0)
 
 
+@runs_the_handler
+def test_the_overview_of_a_topic_of_each_photo(world, trip, photos):
+    """Each topic of the overview holds its own members alone, whatever the
+    number of the topics, and the relations between them are listed."""
+    Corpus(world, trip, photos, 4)
+    every = [ref_of(number) for number in range(4)]
+
+    def one_topic_each(prompt):
+        return cover(
+            held(prompt),
+            [[asset] for asset in held(prompt)],
+            relations=[
+                {
+                    "left_ref": "topic:t0",
+                    "right_ref": "topic:t1",
+                    "kind": "shared_subject",
+                    "source_refs": [every[0]],
+                    "description": "Together",
+                }
+            ],
+        )
+
+    run(trip, Model(one_topic_each))
+    found = overview_of(trip)
+    assert [topic["assets"] for topic in found["topics"]] == [
+        [{"asset_id": asset, "uncertain": False}] for asset in every
+    ]
+    assert [topic["objects"] for topic in found["topics"]] == [[], [], [], []]
+    assert len(found["relations"]) == 1
+
+
+@runs_the_handler
 def test_a_grouping_that_is_not_about_the_photos_of_now_is_stale(world, trip, photos):
     _, corpus = grouped(world, trip, photos, 3)
     assert overview_of(trip)["state"] == "current"
@@ -481,6 +559,7 @@ def test_a_grouping_that_is_not_about_the_photos_of_now_is_stale(world, trip, ph
     assert len(found["topics"]) == 2
 
 
+@runs_the_handler
 def test_under_other_versions_the_grouping_is_not_up_to_date(world, trip, photos, monkeypatch):
     grouped(world, trip, photos, 3)
     monkeypatch.setattr(l2, "PROMPT_VERSION", "f" * 64)
@@ -492,6 +571,7 @@ def test_under_other_versions_the_grouping_is_not_up_to_date(world, trip, photos
     )
 
 
+@runs_the_handler
 def test_the_overview_is_about_the_grouping_in_force(world, trip, photos, monkeypatch):
     """Put back in force under its versions again, a grouping made before
     another one is the one the person is told of."""
@@ -515,6 +595,7 @@ def test_the_overview_is_about_the_grouping_in_force(world, trip, photos, monkey
     ]
 
 
+@runs_the_handler
 def test_the_overview_says_why_the_latest_attempt_failed_and_only_then(world, trip, photos):
     _, corpus = grouped(world, trip, photos, 3)
     assert overview_of(trip)["failure"] is None
@@ -545,6 +626,7 @@ def test_the_overview_says_why_the_latest_attempt_failed_and_only_then(world, tr
     assert (found["failure"], found["state"], found["photos"]["covered"]) == (None, "current", 4)
 
 
+@runs_the_handler
 def test_the_overview_of_a_grouping_made_in_chunks(world, trip, photos):
     Corpus(world, trip, photos, 6)
     with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=2)):

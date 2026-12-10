@@ -67,6 +67,23 @@ FAILED = Grouping.Status.FAILED
 WHOLE = "whole"
 CHUNKED = "chunked"
 
+# What the ``attempt`` column of a grouping holds at most
+# (``PositiveSmallIntegerField``).
+MAX_KEPT_ATTEMPT = 32767
+
+
+def attempt_kept(attempt: int | None) -> int | None:
+    """The attempt number the records keep: an attempt after the first, and
+    no more than the column holds -- anything else is not kept (review v4,
+    Q2). The attempt is not part of what identifies a grouping."""
+    if (
+        isinstance(attempt, int)
+        and not isinstance(attempt, bool)
+        and 1 < attempt <= MAX_KEPT_ATTEMPT
+    ):
+        return attempt
+    return None
+
 
 def versions_in_force(model_id: str | None = None) -> l2.Versions:
     """The versions a grouping counts under: the prompt as deployed, the
@@ -421,7 +438,7 @@ def apply(
             model_id=model_id,
             prompt_version=prompt_version,
             input_hash=input_hash,
-            attempt=attempt,
+            attempt=attempt_kept(attempt),
         )
         try:
             # One lock and one savepoint: the database refuses a second
@@ -446,6 +463,9 @@ def apply(
                     model_id=model_id,
                     prompt_version=prompt_version,
                     config_version=config_version,
+                    # The attempt of the job, kept when there was more than
+                    # one; it is not part of what identifies a grouping.
+                    attempt=attempt_kept(attempt),
                     snapshot=found.manifest(plan.chunks),
                 )
                 local = _write(trip, grouping, response, provenance_value)
@@ -535,12 +555,14 @@ def record_failure(
     failure: Mapping[str, Any],
     input_hash: str | None = None,
     model_call_ids: Sequence = (),
+    attempt: int | None = None,
     expected_revision: int | None = None,
 ) -> Grouping:
     """Keep why one attempt on the photos of a trip failed, in the revision in
     force. A failure is a row of its own and never touches an accepted
-    grouping. What was sent is kept when something was sent; None means
-    nothing was."""
+    grouping, and it keeps the number of the attempt that failed, as an
+    accepted grouping keeps its. What was sent is kept when something was
+    sent; None means nothing was."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         return Grouping.objects.create(
@@ -552,6 +574,7 @@ def record_failure(
             model_id=model_id,
             prompt_version=prompt_version,
             config_version=config_version,
+            attempt=attempt_kept(attempt),
             failure=dict(failure),
         )
 
@@ -595,27 +618,51 @@ def topics_in_force(trip) -> list[Topic]:
     return topics
 
 
-def grouping_in_force(
+def _the_grouping_of_now(
     trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None
-) -> Grouping | None:
-    """The accepted grouping of the trip that was made for exactly the photos
-    and analyses the trip has now, under the versions in force; None when
-    there is none. ``AnalysisBlocked`` when a photo has no accepted analysis."""
+) -> tuple[Grouping | None, int]:
+    """The accepted grouping that was made for exactly the photos and
+    analyses the trip has now, under the versions in force, and whose topics
+    are the ones in force -- None when there is none, or when another
+    grouping holds the topics, on record though this one is -- and the number
+    of the photos it must cover. What ``grouping_in_force`` reads and what
+    ``barrier`` waits for is this one look, not two."""
     found = snapshot(trip, l1_versions or analysis.versions_in_force())
-    return find_accepted(
+    grouping = find_accepted(
         trip,
         input_hash=found.input_hash(trip.language),
         prompt_version=versions.prompt_version,
         config_version=versions.config_version,
     )
+    if grouping is not None:
+        held = Topic.objects.filter(trip_id=trip.id, retracted=False)
+        if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
+            grouping = None
+    return grouping, len(found.photos)
+
+
+def grouping_in_force(
+    trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None
+) -> Grouping | None:
+    """The accepted grouping of the trip that was made for exactly the photos
+    and analyses the trip has now, under the versions in force, and whose
+    topics are the ones in force; None when there is none. A grouping whose
+    every topic another grouping has taken the place of is on record and is
+    not in force: it counts again when it is put back in force (``in_force``,
+    or the run that finds it under its versions again). ``AnalysisBlocked``
+    when a photo has no accepted analysis."""
+    grouping, _photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
+    return grouping
 
 
 class GroupingBlocked(ApiError):
     """The barrier of L2: the trip has no grouping for the photos and analyses
     it has now under the versions in force, so a later role does not start.
-    Not retryable as it is: what is run again is the grouping itself."""
+    Not retryable as it is: what is run again is the grouping itself. It says
+    whether there is none yet or the one on record is not about the photos of
+    now, and how many photos the trip waits to have grouped."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, photos: int):
         messages = {
             "missing": "The photos of the trip are not grouped yet.",
             "stale": "The photos of the trip are not grouped as they are now.",
@@ -624,28 +671,31 @@ class GroupingBlocked(ApiError):
             "not_grouped" if reason == "missing" else "grouping_stale",
             messages[reason],
             CONFLICT,
-            {"reason": reason},
+            {"reason": reason, "photos": photos},
             retryable=False,
         )
 
 
-def barrier(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = None) -> Grouping:
+def barrier(
+    trip,
+    versions: l2.Versions,
+    *,
+    l1_versions: l1.Versions | None = None,
+    expected_revision: int | None = None,
+) -> Grouping:
     """The grouping in force of the trip, or ``GroupingBlocked``. It passes
     when the accepted grouping for the photos and analyses the trip has now,
     under the versions in force, exists and its topics are the ones in force
-    (``AnalysisBlocked`` first, when a photo has no accepted analysis)."""
-    found = snapshot(trip, l1_versions or analysis.versions_in_force())
-    grouping = find_accepted(
-        trip,
-        input_hash=found.input_hash(trip.language),
-        prompt_version=versions.prompt_version,
-        config_version=versions.config_version,
-    )
+    (``AnalysisBlocked`` first, when a photo has no accepted analysis). The
+    revision is read and the grouping is looked for in one transaction, under
+    the lock of the trip row, as every writer holds it: the grouping read is
+    the one of the revision the lock was held at, and 409 when the trip is
+    not at ``expected_revision`` (or was deleted)."""
+    with transaction.atomic():
+        trips.revision_in_force(trip, expected_revision=expected_revision)
+        grouping, photos = _the_grouping_of_now(trip, versions, l1_versions=l1_versions)
     if grouping is None:
-        raise GroupingBlocked("missing" if latest(trip) is None else "stale")
-    held = Topic.objects.filter(trip_id=trip.id, retracted=False)
-    if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
-        raise GroupingBlocked("stale")
+        raise GroupingBlocked("missing" if latest(trip) is None else "stale", photos)
     return grouping
 
 
@@ -701,6 +751,11 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
 
     topics = list(grouping.topics.filter(retracted=False).order_by("position"))
     members = list(TopicMembership.objects.filter(topic__in=topics).order_by("created_at", "pk"))
+    # Indexed once by topic, as ``topics_in_force`` does: a topic reads its
+    # own members instead of the page scanning every member for every topic.
+    by_topic: dict[uuid.UUID, list[TopicMembership]] = {}
+    for member in members:
+        by_topic.setdefault(member.topic_id, []).append(member)
     analyses = {
         entry["asset_id"]: uuid.UUID(entry["analysis_id"]) for entry in grouping.snapshot["assets"]
     }
@@ -722,7 +777,7 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
     )
     union: set[str] = set()
     for topic in topics:
-        mine = [member for member in members if member.topic_id == topic.pk]
+        mine = by_topic.get(topic.pk, [])
         photos = [member for member in mine if not member.object_ref]
         union.update(member.asset_ref for member in photos)
         payload["topics"].append(
@@ -793,6 +848,7 @@ __all__ = [
     "ACCEPTED",
     "CHUNKED",
     "FAILED",
+    "MAX_KEPT_ATTEMPT",
     "PRODUCER",
     "WHOLE",
     "Applied",
@@ -800,6 +856,7 @@ __all__ = [
     "Snapshot",
     "add_member",
     "apply",
+    "attempt_kept",
     "barrier",
     "find_accepted",
     "grouping_in_force",

@@ -149,12 +149,22 @@ def kinds_in(pattern: str) -> tuple[str, ...]:
 
 
 def test_the_copies_are_byte_identical_to_the_baseline():
+    """Every copy is what the handoff had -- except a prompt a ruled revision
+    made into a new version in code (``handoff.PROMPT_REVISIONS``): its copy
+    is pinned to the hash of that revision, and the baseline keeps the v1.3
+    hashes as the immutable A/B baseline."""
     recorded = handoff.baseline()
     for path, digest in handoff.digest_of_copies().items():
-        assert digest == recorded[path], path
+        revised = handoff.PROMPT_REVISIONS.get(path)
+        if revised is None:
+            assert digest == recorded[path], path
+        else:
+            assert digest == revised[1], path
 
 
 def test_the_loaders_read_the_copied_bytes():
+    """What a loader reads is the copy: a prompt's version is its bytes' hash
+    -- the baseline's, or that of the ruled revision that replaced it."""
     recorded = handoff.baseline()
     for name in (*loader.SCHEMA_NAMES, loader.PAYLOAD_SCHEMA):
         assert loader.digest(name) == recorded[f"contracts/{name}.schema.json"]
@@ -164,8 +174,11 @@ def test_the_loaders_read_the_copied_bytes():
         # A versioned successor of a runtime prompt (``l3_v2`` after ``l3``)
         # is this repository's own artifact: the handoff pins the version it
         # shipped, and the layer's tests pin the successor's bytes.
-        if f"prompts/runtime/{name}.md" in recorded:
-            assert version == recorded[f"prompts/runtime/{name}.md"]
+        revised = handoff.PROMPT_REVISIONS.get(f"prompts/runtime/{name}.md")
+        if revised is not None:
+            assert version == revised[1], name
+        elif f"prompts/runtime/{name}.md" in recorded:
+            assert version == recorded[f"prompts/runtime/{name}.md"], name
         assert text.strip()
 
 
@@ -177,6 +190,7 @@ def test_nothing_else_was_copied():
             handoff.ROOT / "travelbook/contracts/schemas",
             handoff.ROOT / "travelbook/contracts/prompts",
             handoff.ROOT / "travelbook/catalog/data",
+            handoff.ROOT / "config",
             handoff.EXAMPLES,
         )
         for path in folder.iterdir()
@@ -963,3 +977,84 @@ def test_values_of_a_wrong_type_are_reported_and_never_raise():
     assert [problem.code for problem in checks.layer_problems("l3", l3)] == ["scope"]
     l4 = {"memories": [{"event_asset_ids": [{"id": "asset:p01"}], "context_asset_ids": ["a"]}]}
     assert checks.layer_problems("l4", l4) == []
+
+
+# Every member of Cc the rule refuses, C0 and C1 alike: the control
+# characters except the line breaks a record keeps (tabulator, line feed,
+# carriage return). One row each, so the rule is said for the whole class
+# (review v4, Q3).
+REFUSED_CC = [chr(code) for code in range(0x00, 0x20) if chr(code) not in "\t\n\r"]
+REFUSED_CC += [chr(code) for code in range(0x7F, 0xA0)]
+_CC_ROWS = [(character, character) for character in REFUSED_CC]
+_CC_IDS = [name for name, _text in _CC_ROWS]
+
+_STORABLE_ROWS = [
+    ("ordinary text", None),
+    ("tab\tline\nbreak\rand another", None),
+    ("zero width space \u200b", None),
+    ("soft hyphen \u00ad", None),
+    ("non-joiner \u200c joiner \u200d", None),
+    ("directional marks \u200e and \u200f", None),
+    ("a family emoji \U0001f468\u200d\U0001f469", None),
+    ("a presentation selector \ufe00", None),
+    ("lone surrogate \ud800", "\ud800"),
+    ("right-to-left override \u202e", "\u202e"),
+    ("left-to-right embedding \u202a", "\u202a"),
+    ("right-to-left embedding \u202b", "\u202b"),
+    ("embedding end \u202c", "\u202c"),
+    ("left-to-right override \u202d", "\u202d"),
+    ("left isolate \u2066", "\u2066"),
+    ("pop isolate \u2068", "\u2068"),
+    ("right isolate \u2069", "\u2069"),
+    ("first strong isolate \u2067", "\u2067"),
+    ("zero width space, then null \u200b\x00", "\x00"),
+    ("", None),
+    (None, None),
+    (7, None),
+]
+_STORABLE_IDS = [
+    "text",
+    "the three whitespace controls",
+    "zero-width-space-storable",
+    "soft-hyphen-storable",
+    "joiners-storable",
+    "directional-marks-storable",
+    "family-emoji-storable",
+    "variation-selector-storable",
+    "lone-surrogate-refused",
+    "right-to-left-override-refused",
+    "left-to-right-embedding-refused",
+    "right-to-left-embedding-refused",
+    "embedding-end-refused",
+    "left-to-right-override-refused",
+    "left-isolate-refused",
+    "pop-isolate-refused",
+    "right-isolate-refused",
+    "first-strong-isolate-refused",
+    "first-refusal-wins",
+    "empty-storable",
+    "none-storable",
+    "a-number-storable",
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "refused"),
+    [*_STORABLE_ROWS, *_CC_ROWS],
+    ids=[*_STORABLE_IDS, *_CC_IDS],
+)
+def test_the_one_rule_of_a_storable_text(text, refused):
+    """``unstorable`` returns the first character it refuses -- exactly a lone
+    surrogate, a control character other than tabulator, line break and
+    carriage return (every member of Cc, C0 and C1 alike), and the nine bidi
+    controls of Cf (U+202A–U+202E, U+2066–U+2069) -- and None when every
+    character is kept as typed. Every other format character of Cf -- the
+    zero width joiner and non-joiner, the zero width space, the soft hyphen,
+    U+200E and U+200F -- is text like any other: a family emoji is joined by
+    U+200D. ``named`` says the code point a refusal shows, ``U+`` and four
+    upper-case hex digits."""
+    assert checks.unstorable(text) == refused
+    if refused is not None:
+        assert checks.named(refused) == f"U+{ord(refused):04X}"
+        assert len(checks.named(refused)) == 6
+        assert checks.named(refused).startswith("U+")

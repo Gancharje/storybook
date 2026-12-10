@@ -66,6 +66,7 @@ MAX_DESCRIPTION = 1024
 AUTHORIZED_TOTAL = Decimal("5.00")
 STAGE_CAPS = {
     "PR-07": Decimal("0.25"),
+    "PR-08": Decimal("0.10"),
     "PR-22": Decimal("0.50"),
     "PR-32": Decimal("1.50"),
     "PR-33": Decimal("2.00"),

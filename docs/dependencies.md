@@ -22,13 +22,13 @@ registry, knowledge records and the reference resolution.
 | 05 Jobs | base | — | 04 | — |
 | 06 Gateway | base, 05 | — | 05 | key for a live check (07, 32) |
 | 07 Budget | 06 | — | 06 | live gate ≤ $0.25 |
-| 08 L1 analysis | base | 04, 05, 07 | 07 | — |
+| 08 L1 analysis | base, 07 | 04, 05 | 07 | — |
 | 09 L2 grouping | base | 08 | 08 | — |
 | 10 L3 funnels, planner | base | 05, 06, 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
 | 13 L4 extraction | base | 11, 07 | 11 | — |
-| 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
+| 14 L4 dispatch | 10, 11, 13 | 11 (a replan whose replacement starts no funnel is not paid for) | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
 | 16 L5 plan | base | 15, 07 | 15 | — |
 | 17 L5 writing | base, the plan unit of schema `l5_plan` | 16, 07 | 16 | — |

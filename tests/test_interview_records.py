@@ -356,7 +356,7 @@ def test_a_key_is_one_command_for_one_trip(trip):
     assert story(other, idempotency_key="one-command").idempotency_key == "one-command"
 
 
-@pytest.mark.parametrize("bad", ["", "a key with spaces", "ключ", "x" * 201, "line\nbreak"])
+@pytest.mark.parametrize("bad", ["", "a key with spaces", "ключ", "x" * 129, "line\nbreak"])
 def test_a_key_that_is_not_a_key_is_refused(trip, bad):
     refused_by_database(story, trip, idempotency_key=bad)
 
@@ -412,7 +412,9 @@ def test_a_hero_is_kept_as_a_reference_to_a_photo(trip):
 def test_one_photo_in_one_answer_and_none_on_a_story_or_a_skip(trip):
     """The hero and the context choice are one at a time, and neither is
     carried by a story or by a way of not answering: the database refuses
-    what the services never write."""
+    what the services never write. Both photos in one answer are refused by
+    the constraint itself, on a row of their own -- the update of an answer
+    already stored would be refused by the written-once trigger first."""
     held = session_of(trip)
     row = prompt(held)
     kept = reply(row, hero_ref="asset:p01")
@@ -425,6 +427,10 @@ def test_one_photo_in_one_answer_and_none_on_a_story_or_a_skip(trip):
             )
         )
     assert Answer.objects.get(pk=kept.pk).context_ref == ""
+    # Both photos in one answer: the constraint refuses the row on insertion,
+    # by its own name -- no other refusal of the database passes for it.
+    with pytest.raises(IntegrityError, match="interview_answer_one_photo"), transaction.atomic():
+        reply(answered(held), hero_ref="asset:p01", context_ref="asset:p02")
     # A story is words alone; a way of not answering carries no photo.
     refused_by_database(story, trip, held, context_ref="asset:p01")
     refused_by_database(reply, answered(held), status="skipped", context_ref="asset:p01")

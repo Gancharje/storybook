@@ -22,7 +22,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from tests.l1 import Photos, codes, delete_trip
-from tests.l2 import Model, cover
+from tests.l2 import Model, cover, runs_the_handler
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import run as run_l2
 from tests.l3 import (
     MEMORY,
@@ -54,7 +55,10 @@ from travelbook.trips import models as trips_models
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 ACCEPTED, FAILED = "accepted", "failed"
 # The bounds of the readers on the hot path (``in_force``, ``barrier``): the
@@ -63,6 +67,21 @@ ACCEPTED, FAILED = "accepted", "failed"
 # limits and the memories it stands on.
 IN_FORCE_QUERIES = 33
 BARRIER_QUERIES = 40
+
+
+def reads_of(captured) -> int:
+    """The statements the readers issue: the SELECTs alone, without the
+    ``BEGIN``, ``COMMIT``, ``SAVEPOINT`` and ``RELEASE`` entries the database
+    logs around the handlers' own transactions -- the tests of the handler
+    run outside a transaction, and the count the bounds pin is the count of
+    the reads, not of the transaction control around them."""
+    return sum(
+        1
+        for query in captured.captured_queries
+        if not query["sql"].startswith(("BEGIN", "COMMIT", "SAVEPOINT", "RELEASE"))
+    )
+
+
 THE = "$.funnels[0]"
 TOPIC_FUNNEL = "$.funnels[1]"
 FIRST_OPTION = f"{TOPIC_FUNNEL}.steps[0].variants[0].options[0]"
@@ -1296,11 +1315,11 @@ def test_the_readers_of_a_plan_are_bounded_in_queries(book):
     versions = book.versions()
     with CaptureQueriesContext(connection) as captured:
         assert planning.in_force(trip) == plan
-    in_force = len(captured)
+    in_force = reads_of(captured)
     assert in_force <= IN_FORCE_QUERIES, in_force
     with CaptureQueriesContext(connection) as captured:
         assert planning.barrier(trip, versions) == plan
-    barrier = len(captured)
+    barrier = reads_of(captured)
     assert barrier <= BARRIER_QUERIES, barrier
     print(f"L3 READERS OF A PLAN: in_force {in_force} queries, barrier {barrier} queries")
 
