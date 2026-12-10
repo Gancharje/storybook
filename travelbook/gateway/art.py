@@ -491,8 +491,9 @@ class _ArtRoad:
             )
         hashes = tuple(hashlib.sha256(image.data).hexdigest() for image in references)
         with self._held(job_id):
-            if still_held is not None and job is not None:
-                # (L7) The caller's check before the one paid attempt: a job
+            if still_held is not None:
+                # (L7) The caller's check before the one paid attempt, with
+                # a job or without one (L3, as the completer runs it): a job
                 # that is no longer held, or of a revision no longer in
                 # force, pays nothing more. The fault is the caller's own
                 # (the runner's conflict), and it propagates: nothing was

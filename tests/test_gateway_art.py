@@ -1365,6 +1365,26 @@ def test_a_delivery_of_a_job_whose_revision_moved_pays_nothing(settings, tmp_pat
     assert budget.unended() == []
 
 
+def test_still_held_runs_without_a_job_and_a_refusal_pays_nothing(
+    settings, tmp_path, trip, guard
+):
+    """L3: the caller's ``still_held`` check runs whenever one is given,
+    with a job or without one, as the completer's does -- a refusal of it
+    with ``job=None`` makes no request and writes no row and holds
+    nothing."""
+    configure(settings, tmp_path)
+
+    def stale(job_):
+        assert job_ is None
+        raise ValueError("the revision moved under the delivery")
+
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    with pytest.raises(ValueError, match="revision moved"):
+        ask(road(scripted, guard=guard), trip=trip, job=None, still_held=stale)
+    assert scripted.requests == [] and ModelCall.objects.count() == 0
+    assert budget.unended() == []
+
+
 def test_a_job_of_another_trip_is_refused_before_a_row(settings, tmp_path, trip):
     """L7, as the completer refuses: a job of another trip than the one
     given is a mistake of the caller, refused before any row is written and
