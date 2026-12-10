@@ -13,7 +13,8 @@ tables `interview_plan`, `interview_funnel`, `interview_stage`,
 ## Commits (branch head after this round)
 
 Each commit of the branch once, in order; the records commit is the last,
-and the head it names is `dd31542`.
+and the head it names is the one this round lands on. The fifth round
+(2026-12-10) starts from `6a71d0c`.
 
 - `411530e` PR-10: The plan and its funnels
 - `627485c` PR-10: The L3 contract and what code proves
@@ -128,7 +129,8 @@ repair included — and `Repairing.__call__` in `tests/l3.py` takes
 (a scripted transport whose first answer moves the trip to revision 2
 (`move_on`) and answers NOT_JSON, whose second is valid): red first at
 `assert len(transport.requests) == 1` — `assert 2 == 1` — green after:
-exactly 1 request, one `ModelCall`, no plan row; the whole file 45 passed.
+exactly 1 request, one `ModelCall`, no plan row; the file passed 41 at
+this commit (40 at the base; the M1 commit added the one test).
 (Today the second attempt was paid after the revision had moved;
 `planning.apply` then conflicts with the moved revision anyway, so the
 "stored plan" the review expected is not what happens — the red was
@@ -144,10 +146,10 @@ for what its exact prompt paid for on an earlier attempt (`ANSWERS_KEY =
 (`planning.apply` raises once after the call was accepted; the handler is
 run twice on one job row): red first at the new signature —
 `TypeError: make_handler() got an unexpected keyword argument 'checkpoint'`
-(a `planning.apply` that raises once was paid for twice at the head: what
-the call bought was never kept before the commit) — green after: one
-call, the kept answer committed on the second run (`reused == False`, one
-accepted plan).
+(the red seen is the signature's only — the handler took no `checkpoint`
+and was refused before anything ran; nothing else was observed) — green
+after: one call, the kept answer committed on the second run
+(`reused == False`, one accepted plan).
 
 M3 — the live half of `ready()` is run by a test, and a delivered job runs
 through the real runner (`201d88a3`). The three twins of L2's registration
@@ -155,9 +157,10 @@ tests: (a) a blank `RUNWARE_MODEL_L3` — `ready()` on a cleared registry
 raises naming the setting and registers nothing; (b) live mode with
 `runtime.default_completer` stood in for by one that raises when called —
 `l3` is registered, the stand-in is not called; (c) an `l3` job delivered
-through the REAL runner on the registered handler (offline fixture
-completer) — one call, one plan row. Red once for (a): `ready()` made a
-bare `return` — `assert 'l3' in ('l1', 'l1_barrier', 'l2')`; red once for
+through the REAL runner on the registered handler, the test standing
+`tests.l3.Model(about)` in for `runtime.default_completer` — one call,
+one plan row. Red once for (a): `ready()` made a bare `return` — `DID
+NOT RAISE ValueError`; red once for
 R1's format test: the `with response_format(JSON_OUTPUT):` at the call site
 dedented — `assert None == {'type': 'json_object'}`; both restored
 byte-for-byte (the diffs empty) and green after (45 passed at the commit).
@@ -199,6 +202,104 @@ called).
 
 Carried, not built, recorded: nothing enqueues `l3` — PR-11/PR-19 say who
 does (the delivered-job test of M3 enqueues a job of its own).
+
+## The fifth round of 2026-12-10 (H1, M1, L1–L5; on the records head `6a71d0c`)
+
+H1 — the gate's test says the design the start-up registers under
+(`2938a373`, `tests/test_l3_architecture.py` only). The gate's test
+`test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument`
+was RED at this head: it read the imports of `ready()`'s module level,
+where the start-up now imports the gateway, the interview, the jobs and
+the L1 completer. It now says the whole ruled design: the module level
+of `travelbook.interview.apps` imports `django.apps` alone (run the same
+`imports_of` on the source above `def ready`); inside `ready` the bases
+are EXACTLY `{"travelbook.gateway", "travelbook.interview",
+"travelbook.jobs", "travelbook.knowledge.l1_job"}` (equality, not a
+subset — a new base is a decision); and `travelbook.knowledge.apps`
+carries no handler of the plan any more. Its RED was the head's own:
+the old subset check at the working file's line 99 — 1 failed, 4 passed,
+exit 1; green: 5 passed, exit 0. The file joins the lane's final proof
+(below).
+
+M1 (a) — the checkpoint of a plan is proved on the road the runner runs
+(`72e86e2e`, `tests/test_l3_job.py`). Test
+`::test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs`
+delivers an `l3` job through the REAL runner on the handler `ready()`
+registers: `planning.apply` raises once after the call was accepted —
+`tasks.run` ends the job FAILED, `support.fresh(job).result` holds the
+ONE entry under `l3_answers` — `services.retry` — the next `tasks.run`
+SUCCEEDED with ONE call in total (`assert len(gateway.asked) == 1`; one
+accepted plan and the failed row of the first attempt:
+`counts(trip)[:3] == (1, 1, 3)`). RED first under the mutation —
+`checkpoint=job_services.checkpoint` deleted from `interview/apps.py` —
+the test failed at `assert len(kept) == 1` (the working file's line
+1189): `assert 0 == 1`, nothing was kept without the wiring. The file
+was restored byte-for-byte (`git -C lanes/B2 diff --
+travelbook/interview/apps.py` prints nothing) and never committed;
+green: 1 passed, exit 0.
+
+M1 (b) — an answer kept under another model is not kept (`3e5a5355`).
+The twin of L2's binding test (`tests/test_l2_job.py` around 335-375):
+Test `::test_an_answer_kept_under_another_model_is_not_kept` — model-a
+fails at `apply`, model-b asks again: the kept entry of model-a is not
+read under model-b's key — the call is made once more, and the plan is
+stamped with model-b (`plan.model_id == "model-b"`, its
+`model_call_ids` name the fresh answer). Green as written: 1 passed, 50
+deselected, exit 0.
+
+M1 (c) and L3 — a kept answer that cannot be read is not kept, the call
+is asked again (`9744a6c6`; `tests/test_l3_job.py` +
+`travelbook/interview/l3_job.py`). The twin of L2's damaged-entry test
+(`tests/test_l2_job.py` around 431-484): Test
+`::test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again`
+damages the stored entry's `model_call_id` into a `[]` (an `l3_answers`
+that is not a mapping too). RED first — `AttributeError: 'list' object
+has no attribute 'replace'` at `l3_job.py:321`: the read of a kept
+entry sat BEFORE the `try`, and a damaged entry escaped the `except
+(KeyError, TypeError, ValueError)` — no exception escapes, the job was
+FAILED (`assert Status.FAILED == Status.SUCCEEDED`, the test's line
+818; 1 failed, 51 deselected, exit 1). The read now guards the whole
+entry (an `l3_answers` that is not a mapping is treated as empty;
+`AttributeError` is in the caught set; a damaged entry is not kept —
+W4, the call is asked again, nothing escapes): green — SUCCEEDED, two
+calls, the plan names the fresh answer — 1 passed, 51 deselected,
+exit 0.
+
+L2 — the answer that came too late keeps nothing for the trip
+(`0f317a6d`, `travelbook/interview/l3_job.py`). The module docstring
+said a late answer's "reason is kept for the trip" — `_keep_failure`
+keeps nothing for a conflict. One true sentence now: a late answer is
+refused and nothing is kept for it — "a conflict is no failure of the
+plan, and the error goes on to the runner." Proved by the two tests of
+the moved revision
+(`::test_a_revision_that_moved_during_the_call_refuses_the_late_answer`,
+`::test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt`):
+2 passed, 50 deselected, exit 0.
+
+L4 — carried, recorded, not built this round: `_prompt_key`,
+`_kept_answers` and the read loop exist twice (L2 and L3) and L1 keeps
+a third shape; one helper in `jobs.interface` is a follow-up from main
+after PR-10 and PR-11 merge (recorded under Known not done).
+
+L5 — the nits (`cd259a56`): `checkpoint` is typed with the module's
+`Checkpoint`; `l3.build_prompt(call)` is built once and passed to both
+the prompt key and the ask; the duplicate `import json` of the
+moved-revision test is gone, and that test now asserts the 409 of the
+hook — `assert caught.value.details == {"revision": 2,
+"expected_revision": 1}` (the line that proves the 409 is the hook's);
+and `docs/decisions.md` item 13 says exactly what was paid for: a wait
+or a refusal of the budget paid nothing the job could use, while an
+answer the gateway accepted (`result_accepted`) is kept on the
+checkpoint for the next delivery. Green: the five tests of the kept
+answer and the moved revision — 5 passed, 47 deselected, exit 0.
+
+L1 — the records (this commit): the fourth round's claims corrected
+(lines 15-16 name the round's head and its start `6a71d0c`; M1's "45
+passed" is 41 at that commit; M2's red is the signature's `TypeError`;
+M3 (a)'s red is `DID NOT RAISE ValueError` — the quoted line belonged
+to another test — and test (c) stands `Model(about)` in for
+`runtime.default_completer`), the mutation red of M1 (a) recorded above,
+and this section.
 
 ## What "in force" means (after O2)
 
@@ -257,8 +358,31 @@ Through the lane wrapper, one pytest process at a time:
 - `python -m ruff check .` → `All checks passed!`, exit 0. `python -m ruff format --check .` → 226 files already formatted, exit 0 (after reformatting `tests/test_migrations.py`).
 - `python manage.py makemigrations --check --dry-run` → `No changes detected`, exit 0.
 - `python -I tools/test_check_engineering_kit.py` → `OK` (35 tests), exit 0. `python -I tools/check_engineering_kit.py .` → `PASS`, exit 0.
-- The fourth round's proofs, through the lane wrapper (`bash lanes/t2.sh B2 <the tests of each ruling> -q`), red then green: M1 `assert 2 == 1`; M3 (`a`) `assert 'l3' in ('l1', 'l1_barrier', 'l2')` and the R1 format mutation `assert None == {'type': 'json_object'}` — both restored byte-for-byte, diffs empty, re-green; L1 `assert 1 == 0`; M2 `TypeError: ... unexpected keyword argument 'checkpoint'`; L2 and L3 `DID NOT RAISE`; M3 (b)/(c) and L4 green as written. Red exits 1, green exits 0; the whole `tests/test_l3_job.py` grew 45 → 46 → 48 → 49 passed over the round.
-- The final proof on the round's head (before the records commit): `bash lanes/t2.sh B2 tests/test_l3_job.py tests/test_l3_interview.py tests/test_jobs_worker.py tests/test_jobs_services.py tests/test_architecture.py -q` → 264 passed, exit 0. Static once at the end of the round: the five commands of the engineering rules → `All checks passed!` and format clean and `No changes detected` and `OK` and `PASS`, all exit 0.
+- The fourth round's proofs, through the lane wrapper (`bash lanes/t2.sh B2 <the tests of each ruling> -q`), red then green: M1 `assert 2 == 1`; M3 (`a`) `DID NOT RAISE ValueError` (a bare `return` in `ready()`) and the R1 format mutation `assert None == {'type': 'json_object'}` — both restored byte-for-byte, diffs empty, re-green; L1 `assert 1 == 0`; M2 `TypeError: ... unexpected keyword argument 'checkpoint'`; L2 and L3 `DID NOT RAISE`; M3 (b)/(c) and L4 green as written. Red exits 1, green exits 0; the whole `tests/test_l3_job.py` grew 45 → 46 → 48 → 49 passed over the round.
+- The final proofs on the round heads (before the records commits): the
+  fourth round ran `bash lanes/t2.sh B2 tests/test_l3_job.py
+  tests/test_l3_interview.py tests/test_jobs_worker.py
+  tests/test_jobs_services.py tests/test_architecture.py -q` → 264
+  passed, exit 0; the fifth round ran the same final proof with
+  `tests/test_l3_architecture.py` joined in (the H1 gate is the lane's
+  own now — the file joins the lane's final proof) → 272 passed, exit 0.
+  Static once at the end of the round: the five commands of the
+  engineering rules → `All checks passed!` and format clean and `No
+  changes detected` and `OK` and `PASS`, all exit 0.
+- The fifth round's proofs (2026-12-10), through the lane wrapper, red
+  then green: H1 `bash lanes/t2.sh B2 tests/test_l3_architecture.py -q`
+  → 1 failed, 4 passed, exit 1 (the old subset check at line 99), then 5
+  passed, exit 0; M1 (a) under the `apps.py` mutation (the `checkpoint=`
+  wiring deleted) → the checkpoint test failed at `assert 0 == 1` (its
+  line 1189 — nothing kept without the wiring), exit 1, the file restored
+  byte-for-byte, the test re-ran 1 passed, exit 0; M1 (b) the model-b
+  test → 1 passed, 50 deselected, exit 0; M1 (c) before the fix → 1
+  failed, 51 deselected, exit 1, after → 1 passed, 51 deselected, exit 0;
+  L2 the two moved-revision tests → 2 passed, 50 deselected, exit 0; L5
+  the five tests of the kept answer and the moved revision → 5 passed,
+  47 deselected, exit 0. `python -m ruff check .` was red once over the
+  long line of the plan-proved test (exit 1), formatted, re-green (`All
+  checks passed!`, exit 0).
 
 ## Decisions recorded
 
@@ -284,6 +408,10 @@ and for the session of PR-11.
   `stage_status` of `planning_interview` is the runner's (PR-05).
 - `job.payload` carries `spent_steps` and `selected_heroes` when PR-11
   supplies them at a replan.
+- The kept-answer read is duplicated: `_prompt_key`, `_kept_answers`
+  and the read loop exist twice (L2 and L3) and L1 keeps a third shape
+  — one helper in `jobs.interface` is a follow-up from main after
+  PR-10 and PR-11 merge (L4, carried and recorded, not built).
 - The compaction budget, framing and rung measures are re-tuned at
   integration with the model's verified context (spec/07).
 - Identical request blocks sent once as a type with its references: not
