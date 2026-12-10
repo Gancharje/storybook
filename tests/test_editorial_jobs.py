@@ -40,6 +40,7 @@ def sparse() -> dict:
     return json.loads((FIXTURES / "sparse_snapshot.json").read_bytes())
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_budget_refusal_pauses_the_job_and_keeps_no_failure_of_the_plan(trip, broker, handlers):
     """The guard refuses the reserve (PR-07): the runner pauses the job -- no
     attempt of the call was made, so nothing is charged and nothing is a
@@ -66,6 +67,7 @@ def test_a_budget_refusal_pauses_the_job_and_keeps_no_failure_of_the_plan(trip, 
     assert EditorialPlan.objects.count() == 0 and NarrativeUnit.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_a_config_error_first_seen_in_the_job_is_a_failure_that_is_asked_again(
     trip, broker, handlers
 ):
@@ -92,6 +94,7 @@ def test_a_config_error_first_seen_in_the_job_is_a_failure_that_is_asked_again(
     assert ModelCall.objects.count() == 0
 
 
+@pytest.mark.django_db(transaction=True)
 def test_in_live_mode_the_process_starts_and_pays_nothing(
     trip, broker, handlers, settings, monkeypatch
 ):
