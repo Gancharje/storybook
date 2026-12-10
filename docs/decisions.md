@@ -3045,3 +3045,289 @@ the step on a fake suite from the text of the workflow as YAML reads it: a
 list read cut to its first line — the shards would have run one file each and
 stayed green — and a colon in the name of a step that made the file no YAML.
 The tests of the tool are `tests/tools/test_ci_test_shards.py`.
+
+## ADR-0043 — PR-13: the extraction of a boundary, canonical memories, and the action that waits
+
+*Status: accepted (PR-13)*
+
+Read this record in two parts: items 1–9 and the passages between are the
+pre-integration lane -- items 1, 3, 8 and 9 trued to the present tense of
+this head at the truthing round of 2026-12-10 --; the passage at the end --
+the integration onto PR-11's head -- is what holds on this head.
+
+**Context.** The interview stores every answer with its original text
+(ADR-0040), but nothing yet reads what a person said. Spec/01 and spec/03
+give L4 the boundary: `L4 called on new narrative, out-of-plan answers or
+completed funnel boundaries, not on normal every click`; it enriches the
+structured selections Django already saved, never re-asserts them; a story
+that extends a memory extends that memory; conflicting claims are superseded,
+not erased; actions are validated by the server, and nothing is executed by
+the layer that proposes them. The interview session is under review in
+another working copy, so `interview/services.py` may change only where a
+boundary happens.
+
+**Decision.**
+
+1. When L4 runs. One extraction for a boundary of the interview: the
+   transaction that stores an answer that *ends a funnel* or *gives the
+   person's own words* (`interview.services._store`: `following is None or
+   choice.text`), and the transaction that keeps a voluntary story
+   (`story()`). A structured click alone -- an option chosen, a photo
+   picked -- starts nothing: its answers are covered by the boundary that
+   ends their funnel, or by this one when words came with it. The run is the
+   durable operation `l4`. The job asked for inside that transaction, its
+   message leaving at the commit as PR-05's does, is the jobs sync's: on
+   this head `interview.l4_job.boundary` answers the state alone and asks
+   for nothing (the integration passage below carries the list).
+2. What a run covers. Every answer the trip holds that no applied extraction
+   lists. The boundary names references only -- `answer:<id>`, and the
+   funnel and stage each was asked in -- in the payload of the job, hashed
+   into its logical key; identical boundaries are one job. The handler reads
+   the uncovered answers back from the store under the trip's lock in a
+   short transaction, so a boundary that repeats itself asks once, and a
+   boundary after a failed run covers what the failure left.
+3. The row. `interview.Extraction` is written once (the model refuses, the
+   query set refuses, and the trigger of migration `0012_extraction` refuses
+   again -- it forbids every UPDATE of a row, and the DELETE, so no road
+   changes one; the INSERT alone is free): the trip, the revision, the input
+   hash -- SHA-256 of the covered answers' references --, the answer
+   references, the prompt and configuration versions, the calls (one per
+   chunk), the counts (claims stored, claims left out as duplicates,
+   memories created and updated, requests stored), the proposed action and
+   its fallbacks, and nothing else. One applied extraction per
+   `(trip, input_hash, prompt_version, config_version)`; a
+   twin that inserts between the check and the insert is not an error: the
+   catch is on the applied extraction's own constraint
+   (`knowledge_extraction_applied`), the row of the trip and the input is
+   read again, and what the twin wrote the run keeps -- any other integrity
+   error goes on as it is, traced and retried by the runner, as a defect
+   should be (the PR-05 traceback item). A failed attempt is a row of its
+   own with a failure safe to show: a refused answer with its problems and
+   the attempt that was refused, a group that fits no call with its code
+   alone; `input_hash` names what was sent with the calls that sent it (the
+   chunk an earlier attempt paid for included), and a group refused before
+   anything was sent carries no call and its own hash as the identity the
+   refusal is found by. A 409 (the revision moved on) keeps no row at all.
+4. The input. What spec/03 names, read from the stores: the language; every
+   uncovered answer with its original exactly as stored (`Answer.original()`:
+   the words typed, or the labels of the options chosen), its kind and
+   status and the funnel and stage it was asked in; the current funnel of the
+   chunk; the funnels of the plan in force (compact); the claims in force of
+   the topics in force; the memories in force with their claims; the
+   descriptions of those topics' photos (compact, with the objects L1
+   located); the remaining budget of the session; the stop state; the
+   allowed component types (`OFFERED_TYPES`, the registry's documentation
+   kept by hand, never parsed). No barrier is raised: a trip whose photos
+   are not grouped as they are now is still extracted from what it holds.
+   The input is bounded by `L4_INPUT_TOKENS`; whole when it fits, otherwise
+   chunks by the funnel the answers were asked in (stories stand together),
+   each chunk one logical call with its own context; a corpus that fits no
+   chunk fails `context_exceeded` -- nothing is ever cut.
+5. Validation before anything is written, each rule with a code the one
+   repair of the gateway sees: the envelope of `contracts.checks` (the L4
+   schema, local IDs, references written correctly, a claim marked stated
+   cites an answer, event and context photos disjoint); every reference is
+   what the call was shown -- the answers of the chunk, the photos and
+   objects of the topics, the topics, the claims the input carries, the
+   memories in force, the funnels of the plan -- or a local ID the same
+   response declares, which becomes canonical in the same transaction. The
+   schema and the universe pre-checks stand before the repair; the full
+   validator -- the store's own checks read-only: an answer without words
+   among a memory's originals or a claim's sources, a merge that turns a
+   held context photo into an event photo, a retracted claim under
+   `memories[].claims`, the component type within what the call may ask for,
+   the texts of an action storable -- runs on the answer, inside the
+   completer, where a repair can still fix it, and again in `apply` against
+   a fresh read, before the commit; a refusal there is 422
+   `invalid_contract`, never asked again. The check of `apply` is made
+   against the chunk as the call was shown it -- the answers the payload
+   names, a twin's run covered included -- and what is applied is still only
+   what is new: an answer the twin stored is skipped, never refused. A
+   retracted claim under `memories[].claims` is refused by the verdict of
+   the resolver (INACTIVE carries no record to read a status from), on the
+   paid answer, where the repair sees it. `exact_excerpt` is word for word
+   in one of the answers the claim cites, compared after NFC normalisation
+   with every run of whitespace collapsed to one space (`contracts.quotes`);
+   the originals are the covered answers -- what the person chose or said --
+   so an excerpt of what the person was offered and did not choose cannot
+   pass. Event and context photos are real, active photos of the trip, and
+   `existing_ref` a memory of this trip in force. Whether a photo belongs to
+   the episode a memory tells is judged by nobody here (N05): the host
+   refuses what it can prove -- a photo that is not of the trip, an overlap
+   with the held context photos -- and the semantic part of N05 stays with
+   QA; the fixture `n05-negative.json` keeps the case. A request is checked
+   as PR-11 checks a draft (`knowledge.services.request_problems`, producer
+   `L4`), its text a quote of a cited answer or the value of a cited claim
+   (ADR-0015).
+6. How records are written. The memories stand first, without their claims
+   -- a claim of the same response may be scoped to one of them
+   (`memory:<local_id>`); the claims stand next, through
+   `knowledge.services`; the links between them (`add_claims`) after that,
+   and the requests last, candidates of producer `L4`. A claim that repeats
+   a stored selection -- the same subject, scope, predicate and value -- is
+   not stored again: its local ID names the claim that is there, and the
+   run counts a duplicate; with another source behind it, the stored claim
+   is enriched with the evidence of the answers it did not cite yet -- one
+   fact, one claim, more evidence. What is in force is read through
+   `supersedes`: a repeat is counted against, and a correction replaces, the
+   claim that stands -- a correction back to an earlier value corrects the
+   claim in force, and never enriches the claim a correction stands behind.
+   A claim that contradicts a claim in
+   force (the same subject, scope and predicate, a different value) does
+   not erase it: `record_claim` links it with `supersedes`, and the run
+   invents no second road. A memory is created through `record_memory`, or
+   extended through the new `merge_memory` -- the answers, claims, topics
+   and photos it held stay and what the answer added is joined to them; the
+   summary, the priority and the visual constraints are the newest word: a
+   non-empty one replaces what stood, an empty one -- or a field left out --
+   keeps it. A memory without a photo is a memory like any other; nothing
+   of a later run touches it.
+7. The action is stored, not executed. `action` and `fallback_actions` are
+   kept on the row with their references to memories of the same response
+   made canonical, and their texts held to the same storable rule as every
+   text; PR-14 validates and dispatches them. No funnel is created, no
+   prompt is shown, the session is not moved.
+8. The state a page shows. `interview.l4.extraction_state(trip)` answers
+   `{pending, failed, last}`: how many answers wait for an extraction -- on
+   this head every answer of the trip no applied extraction lists, read
+   from the store alone; when the runner is here, what the newest `l4` job
+   named narrows the count and the job's own state is answered with it, the
+   newest row read once -- that narrowing is the jobs sync's --, how many
+   wait behind a failed run that is still the newest thing that happened,
+   and the state of the last run. A job of a revision the trip left stands
+   `stale` with no retry on the clock: what it named waits behind the
+   failure that stands, and nothing runs for it again. The claims of the
+   memories in force are read in one query, whatever how many memories the
+   trip holds. `answer()` returns it as `job_state` at a boundary and None
+   otherwise; `story()` always returns it; a replay returns the first story
+   with the state as it stands now -- a reading, not a stored result, and
+   the two members only, no `next` among them. PR-11's tests that asserted
+   the story answered `{"answer_id"}` alone are corrected to the two
+   members.
+9. Spending. One logical call per chunk, through the completer the handler
+   is given; nothing here builds a transport or holds a key. The road of a
+   trip's extraction is held by the attempt that runs, whichever job was
+   made first: a job delivered while another of the same trip and operation
+   is running under an unexpired lease says "not now" -- the attempt that
+   started running first holds the road, the handler asks before anything is
+   paid, the runner queues the job again and the attempt is not consumed
+   (`job_deferred`, the named outcome of `jobs.interface`); when the
+   deferred job runs, its pending set is read again, so the answers both
+   boundaries named are paid for once. The outcome is raised by a handler
+   that has seen another attempt of the same work running -- a handler that
+   raised it always would loop without spending: the runner queues the job
+   again, the reconciler hands it over, and nothing caps the loop (pinned
+   by the tests of the jobs sync, recorded here, not changed). The answer
+   of a chunk is checkpointed with the job (`jobs.checkpoint`) before it is
+   applied: a worker that dies between the call and the write is followed
+   by a redelivery that reads the checkpoint and pays nothing again. The
+   lease is honoured before every call and before every write -- the
+   checkpointed answer, the rows of a refused group, the row of a failure
+   -- lost, the run stops, nothing more is paid, nothing is written by the
+   worker that lost it. Of all this road, the call, the write and the
+   failure row stand on this head; the lease, the checkpoint, the deferral
+   and `job_deferred` are the jobs sync's, not here yet (the integration
+   passage below carries the list), and their tests run there. What is
+   still paid for twice, told plainly: a death while the call runs, or
+   between its return and the checkpoint, pays the chunk again on the
+   redelivery; the checkpoint is kept with the job, so a chunk a cancelled
+   or terminal job paid for is paid again by the next boundary. Only a
+   provider-side key for the same answers closes this. A refused call --
+   the budget and the attempts of the runner among the causes -- leaves the
+   answers uncovered and the reason on the row, and the next boundary
+   covers them. A group of answers that fits no call is refused
+   `context_exceeded` before any call and recorded once, so that it is not
+   asked for again under the same versions; the other groups proceed.
+   `interview/apps.py` names the maker the registration hands the registry
+   (`register_maker`, restored): the completer is built once, lazily, at
+   the first job -- never in a web process. Offline it answers from
+   fixtures. Nothing registers `l4` yet -- the registration is the jobs
+   sync's -- and the handlers of L1, L2 and L3 are not registered either.
+
+**Consequences.** The answers of a stage are extracted once, whatever asked
+for them; nothing said is lost to a failed call or a stopped interview, and
+the only chunks paid for twice are the ones the spending item tells: a death
+while the call runs or between its return and the checkpoint, and a chunk a
+cancelled or terminal job paid for. The plan in force is read (`planning.in_force`)
+and the answers are read through the reference registry, so this module
+imports no record of the interview; the pending count therefore counts what
+the newest boundary named, and an answer given after it is not counted until
+the boundary that ends its stage. Which claims contradict which is decided
+by code only where code can see it -- the same subject, scope and predicate
+-- and nowhere else. What is PR-14's: the dispatch of the stored actions,
+the branches, and the counters the budget holds for them. The reads
+`jobs.latest_of` and `jobs.payload_of_latest` name no production caller on
+this branch -- `extraction_state` reads through `latest_with_payload`, and
+the tests reach `payload_of_latest` alone: they are PR-05's public surface
+on main, no card of this pull request removes them, and their tidy-up
+belongs to the jobs from main.
+
+**Recorded for later (the round of the third review).** What this pull
+request leaves to the rounds it waits for, none of it this branch's to
+change: the interface's `Job` carries no `lease_owner` and the jobs services
+read it through `getattr` -- the field joins the jobs sync; a failed or
+paused job keeps the raw validated answer in `jobs_job.result` (PR-05's
+runner clears it on a non-retryable failure), and the real-clock heartbeat
+test of the jobs joins the integration list with it: the jobs sync after
+PR-07 and a small fix pull request from main. The jobs services the
+knowledge app now reads -- `older_running` and `latest_with_payload`, beside
+`checkpoint` and `lease_is_ours` -- join the jobs sync list as well. In
+`jobs/reconcile.py` (`_lost_workers`, the stale branch) a job of a revision
+the trip left is not queued again and not ended failed -- nobody ran it --
+and the few words of the comment there are all that says why; more words are
+the jobs sync's to give.
+
+**The integration onto PR-11's head (the round of 2026-12-09).** The lane's
+40 own commits after the last foreign commit (`8c58134`) were cherry-picked
+onto `40b84a9`, the head PR-11 had when the round began: 39 of 40 applied,
+one -- `d4a1cd95`, the lint of the fourth round, whose only file is one of
+the jobs files the base does not carry -- became empty and holds nothing
+here; the records were re-told after each pick where the two histories met. On this base the
+planner of the interview lives in `travelbook.interview`, and the map of
+`tests/test_architecture.py` lets `interview` read `knowledge` but never the
+reverse -- so L4 moved with it: `interview/l4.py` and `interview/l4_job.py`
+are the modules, `interview.Extraction` the row, its migration
+`interview/0012_extraction` after the session's `0011` (the table
+`interview_extraction`, its constraints and index `interview_extraction_*`,
+the written-once trigger this app's own function of `0002`, which forbids
+every UPDATE of a row -- and its DELETE; the INSERT alone is free). What the
+trip knows is read through `knowledge.services` (`claims_standing`,
+`claims_of_subject`, `memories_standing`, `object_inputs` are the reads it
+gained): the records of another app are reached through its services, and
+what a resolved reference names is told by the reference's own kind. The
+bound of the output of one call and its repair is a constant of the module
+(`OUTPUT_RESERVE`, 8000, the bound PR-06 configures) until the gateway is in
+this base; the setting is re-tuned at its integration. The runner of PR-05
+and the gateway of PR-06 are not in this base -- PR-10 and PR-11 stood the
+same way -- so the job asking of a boundary, the checkpoint of a paid call,
+the lease before every call and write, the deferral behind an older live one
+and the `job_deferred` outcome are the jobs sync's, with the runner: the
+boundary answers the state alone, the handler stands without them, and the
+tests that pinned them run there (the seam of `interview.apps` names both
+registrations, deferred like `l3`'s). The deferral, as an exact list: what
+is not on this head stands on the branch `tb/backup-pr-13-pre-integration`
+at `bc6ff86`, the jobs sync brings each item back when it wires the runner
+at the move onto `main`'s lineage, and none of it may still be open when
+PR-14 and PR-15 are accepted. By subject: the job asking itself at
+boundaries (enqueue after commit -- the spec and the project's own rules
+demand it: "implemented, waiting for integration", not done; the boundary
+answers the state alone here, its enqueue test rewritten to the naming
+form); the checkpoint of a paid call (3 tests); the lease before every call
+and write (4 tests); the stale and newest-job reads of the state (2 tests);
+the runner-section tests (the budget refusing the call, the attempts ending,
+the deferral, the redelivery, the whole road through the real runner -- 5
+tests); the maker's lazy build (its test; `register_maker` itself is
+restored on this head, the app config points at it again). 14 tests of
+`test_l4_job.py` were dropped at the move -- not 12 and not 18: the 16 that
+survive, with the 21 of the validator and the 34 of the records, are the 71
+the evidence README's section 7 ran (the checkpoint and the lease share one
+test, which is why the subjects count 3 and 4 over 13 distinct tests; the
+exact test names stand in that section). What the state counts, told for this
+base: the answers of the trip no applied extraction lists, read from the
+store; there the newest job's payload narrows it to what the last boundary
+named, and the job's own state is answered with it. What held the move
+unchanged: the validator equals the store, the chunks and their budget, the
+write-once of the row and the twin's catch, the reads of the memories in
+force in one query, the correction that follows `supersedes`, and the
+one-text rule that names the character it refuses (A20), now shared by the
+cue and the story.
