@@ -73,8 +73,9 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
 
 Ranking (``ranked``) orders the matched results of one unit by the
 specification's criteria, deterministic and free of subjective scoring: the
-unit's L5-authorized forms first (``Unit.preference``, template ids in order),
-then no immediate repeat of the last template of the history, then the recent
+caller's ``preference`` keyword first (the plan's L5-authorized template ids
+in order; the results carry no unit, so no field of one is read), then no
+immediate repeat of the last template of the history, then the recent
 occurrences of the template and of its family (the last ``recent`` entries),
 then a density other than the last choice's, then the stable id -- and, within
 one template, a covering panorama choice before a disjoint one, then the
@@ -240,22 +241,21 @@ class Candidate:
 @dataclass(frozen=True, slots=True)
 class Unit:
     """One narrative unit as the matcher sees it: its kind, the script its
-    texts are planned in, the candidate ids that must appear, and the
-    L5-authorized forms in the order the plan prefers them.
+    texts are planned in, and the candidate ids that must appear.
 
     The kind is one of the plan contract's (``library.UNIT_KINDS``); the
     caller assembles the templates to try (spec/01), and the matcher double
     checks the kind against the template's own declaration -- a template that
-    declares kinds and not this one is refused (``unit_kind_refused``).
-    ``preference`` names template ids; a form the unit does not authorize
-    ranks last.
+    declares kinds and not this one is refused (``unit_kind_refused``). The
+    unit carries no template preference: ``ranked`` takes the L5-authorized
+    forms as its own keyword, since a ``MatchResult`` carries no unit to
+    read a field from.
     """
 
     id: str
     kind: str
     script: str = "latin"
     must_use: tuple[str, ...] = ()
-    preference: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -1211,11 +1211,13 @@ def ranked(
 ) -> tuple[MatchResult, ...]:
     """The matched results of one unit, in the order the plan may choose them.
 
-    The key, in the specification's order (spec/04 line 38): the unit's
-    L5-authorized forms first, then no immediate repeat of the last template,
-    then few recent occurrences of the template and of its family, then a
-    density other than the last choice's, then the stable id -- and, within
-    one template, a panorama choice that covers the whole source before a
+    The key, in the specification's order (spec/04 line 38): the forms of the
+    ``preference`` keyword first (the plan's L5-authorized template ids -- a
+    result carries no unit, so this keyword is the only carrier of the
+    preference), then no immediate repeat of the last template, then few
+    recent occurrences of the template and of its family, then a density
+    other than the last choice's, then the stable id -- and, within one
+    template, a panorama choice that covers the whole source before a
     disjoint one, then the declared variant order. Results that did not match
     are not ranked; the same inputs give the same order in any process.
     """

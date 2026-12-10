@@ -984,6 +984,14 @@ def test_the_ranking_alternates_density():
     assert ranked_templates(("C02", "D01P"), history=("A01",)) == ["D01P", "C02"]
 
 
+def test_the_unit_carries_no_preference_the_caller_ranks():
+    """``ranked`` takes the preference as its own keyword: a ``MatchResult``
+    carries no unit, so the unit's ``preference`` field could only be read
+    with a second definition of the ranking -- the field is gone, and the
+    L5-authorized forms are the caller's word (the planner of PR-27)."""
+    assert "preference" not in matcher.Unit.__dataclass_fields__
+
+
 def test_the_covering_panorama_ranks_before_the_disjoint_one():
     template = library.template("P05")
     edge = matcher.Candidate(
