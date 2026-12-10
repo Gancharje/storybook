@@ -459,6 +459,35 @@ def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
     }
 
 
+def test_a_request_whose_sources_the_exclusion_bars_is_no_available_one(book):
+    """A request's sources are all the evidence it has (F4): a request whose
+    ``source_refs`` name the excluded photo is no available one, whatever its
+    subject and its scope stand at."""
+    from travelbook.knowledge import corrections
+
+    asked = a_request_of(
+        book.trip,
+        subject_ref=book.aliases[P02],
+        scope_ref=book.aliases[TOPIC],
+        source_refs=[book.aliases[P01]],
+    )
+    standing = book.snapshot()
+    assert str(services.ref_of(asked)) in {
+        row["id"] for row in standing.source.available_requests
+    }
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    barred = book.snapshot()
+    assert str(services.ref_of(asked)) not in {
+        row["id"] for row in barred.source.available_requests
+    }
+
+
 def test_a_request_the_closure_took_out_of_the_book_is_no_available_one(book):
     """A request the closure of a command stood ``excluded`` rides to the model
     no more (F1): the catalog's own definition of what can still be chosen is
