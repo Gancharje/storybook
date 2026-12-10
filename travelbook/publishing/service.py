@@ -59,6 +59,23 @@ OPERATION = "prepare_layout"
 # The priority of a request, as the matcher sorts it (higher first).
 _PRIORITY = {"high": 2, "normal": 1, "low": 0}
 
+# A unit's L5-authorized form (``NarrativeUnit.representation_preference``,
+# ``editorial.models.Representation``) and the templates that realize it:
+# the golden pages of spec/04 name each form (S02 the documentary, S03 the
+# scene, S04 the literary page, S05 the comic, M01 the map, the collection
+# pages and the artifact page of the library), and the matcher's
+# ``Unit.preference`` tries them first, in order. ``auto`` names none: the
+# ranking is free.
+_REPRESENTATION_TEMPLATES = {
+    "documentary": ("S02",),
+    "scene": ("S03",),
+    "comic": ("S05",),
+    "literary": ("S04",),
+    "collection": ("C01", "C02"),
+    "map": ("M01",),
+    "artifact": ("D01P",),
+}
+
 
 def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, ...]:
     """The planner's units of one editorial plan, in the plan's own order.
@@ -142,6 +159,9 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
                     kind=unit.kind,
                     script=script,
                     must_use=must_use,
+                    preference=_REPRESENTATION_TEMPLATES.get(
+                        unit.representation_preference, ()
+                    ),
                 ),
                 candidates=tuple(candidates),
                 exact=frozenset(must_use),

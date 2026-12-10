@@ -494,6 +494,22 @@ def test_the_requests_of_the_units_are_read_from_the_catalog(world, trip):
     assert candidate.ready is False  # nothing produced it yet
 
 
+def test_the_units_preference_is_the_manuscripts_representation(layout_book):
+    """The L5-authorized form of a unit travels to the matcher: the plan's
+    ``representation_preference`` becomes the unit's preference, tried first
+    in order (spec/04: the unit's authorized forms; M8), and ``auto`` names
+    none -- the ranking is free."""
+    plan = editorial.current_plan(layout_book.trip)
+    units = {u.unit.id: u for u in service.planned_units(plan)}
+    by_kind = {u.unit.kind: u for u in units.values()}
+    # The layout book's own units are literary; the sparse topic is
+    # documentary, the sparse episode leaves the form to the planner.
+    assert by_kind["opening"].unit.preference == ("S04",)
+    assert by_kind["topic"].unit.preference == ("S02",)
+    assert by_kind["episode"].unit.preference == ()
+    assert by_kind["closing"].unit.preference == ("S04",)
+
+
 def test_an_excluded_request_and_a_switched_off_component_are_neither_pooled_nor_ready(
     world, trip, layout_book
 ):
