@@ -795,14 +795,21 @@ def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
     ``travelbook.jobs`` at its top, to register the operation with the
     runner, and ``services`` inside ``register()``, the checkpoint of a paid
     call and the pause of a person -- and no other name of ``travelbook.jobs``
-    anywhere."""
+    anywhere, in the plain spelling or the dotted-module form
+    (``from travelbook.jobs.services import x``, ``import travelbook.jobs.registry``);
+    for the registrar the dotted modules are as forbidden, outside
+    ``register()``."""
     forbidden = {
         ("travelbook.jobs", "registry"),
         ("travelbook.jobs", "services"),
     }
+    forbidden_bases = ("travelbook.jobs.services", "travelbook.jobs.registry")
     for module in ("travelbook.knowledge.l2", "travelbook.knowledge.grouping"):
         imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
-        assert not forbidden & set(imported), module
+        assert not (
+            forbidden & set(imported)
+            or any(base in forbidden_bases for base, _name in imported)
+        ), module
     source = _file_of("travelbook.knowledge.l2_job").read_text(encoding="utf-8")
     collector = ImportCollector("travelbook.knowledge.l2_job")
     collector.visit(ast.parse(source))
@@ -818,3 +825,9 @@ def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
         (inside if register.lineno <= line <= register.end_lineno else outside).add(name)
     assert outside == {"registry"}  # the operation is registered with the runner
     assert inside == {"services"}  # the checkpoint and the pause are the runner's
+    dotted = [
+        f"line {line}: the dotted module {base} of the runner, outside register()"
+        for line, base, _name, _bound in collector.found
+        if base in forbidden_bases and not (register.lineno <= line <= register.end_lineno)
+    ]
+    assert not dotted, "; ".join(dotted)
