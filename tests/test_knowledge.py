@@ -37,6 +37,7 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import DuplicateLocalId, LocalIds, Ref, Verdict
+from travelbook.knowledge import corrections
 from travelbook.knowledge import models as knowledge
 from travelbook.knowledge import refs as knowledge_refs
 from travelbook.knowledge import services
@@ -800,6 +801,25 @@ def test_the_claims_of_a_memory_belong_to_the_trip_and_stand(world, trip):
     assert (
         refused(services.add_claims, trip, memorise(world, other), claim)[0]["path"] == "$.memory"
     )
+
+
+def test_a_memory_the_person_excluded_takes_no_claims(world, trip):
+    """A memory the person excluded by name stands in force by its row -- the
+    exclusion is the commands', and no flip writes it --, and no reader
+    extends it: ``add_claims`` holds the same clause the other writers hold
+    (F5)."""
+    handoff.context(world, trip)
+    memory = memorise(world, trip)
+    corrections.create(
+        trip,
+        action="exclude",
+        target_ref=str(knowledge_refs.memory_ref(memory)),
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    problem = refused(services.add_claims, trip, memory, extract(world, trip))[0]
+    assert problem["path"] == "$.memory"
+    assert "excluded" in problem["message"]
 
 
 def test_a_relation_links_two_topics_with_its_evidence(world, trip):

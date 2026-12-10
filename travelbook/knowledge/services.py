@@ -669,7 +669,10 @@ def merge_memory(
             problems.add("$.memory", "ref", "is not a memory of this trip")
         elif not kept.filter(active=True).exists():
             problems.add("$.memory", "ref", "is a memory that was excluded")
-        elif str(refs.memory_ref(memory)) in _excluded_refs(trip):
+        elif str(refs.memory_ref(memory)) in _out_of_force_refs(trip):
+            # A memory the person excluded by name: the closure's set is the
+            # one read of what stands out of force (F5) -- the exclusion has
+            # no way back, and no reader extends the memory.
             problems.add("$.memory", "ref", "is a memory the person excluded")
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         topics = reader.listed(topic_refs, ("topic",), "$.topic_refs")
@@ -755,7 +758,9 @@ def add_claims(
     trip, memory: Memory, *claims: Claim, expected_revision: int | None = None
 ) -> Memory:
     """Link claims to a memory that was made before them. A claim of L4 may be
-    scoped to the memory it belongs to; that memory then has to exist first."""
+    scoped to the memory it belongs to; that memory then has to exist first,
+    and a memory the person excluded takes none, as no reader extends one
+    (F5)."""
     with transaction.atomic():
         trips.revision_in_force(trip, expected_revision=expected_revision)
         problems = Problems()
@@ -769,6 +774,11 @@ def add_claims(
             problems.add("$.memory", "ref", "is not a memory of this trip")
         elif not kept.filter(active=True).exists():
             problems.add("$.memory", "ref", "is a memory that was excluded")
+        elif str(refs.memory_ref(memory)) in _out_of_force_refs(trip):
+            # The same clause the other writers hold (F5): a memory the person
+            # excluded by name stands in force by its row -- the exclusion is
+            # the commands' --, and no reader extends it.
+            problems.add("$.memory", "ref", "is a memory the person excluded")
         _check_claims(trip, claims, problems, "$.claims")
         if problems:
             raise refusal(problems)
@@ -885,20 +895,6 @@ def memories_out_of_force(trip) -> list[Memory]:
     whatever its row says -- a memory the closure of an earlier command took
     out of force through the demotion chain stands in no corpus either."""
     return list(Memory.objects.filter(trip_id=trip.id, active=False).order_by("created_at", "pk"))
-
-
-def _excluded_refs(trip) -> frozenset[str]:
-    """What the person's ``exclude`` commands name in the trip (L1): the set
-    ``knowledge.corrections.state`` carries under ``excluded`` -- an exclusion
-    has no way back and nothing of the fold removes one, so the rows are the
-    fold. One query. Read here, where the import of ``corrections`` would run
-    the wrong way round: the store honours the exclusion's set as its readers
-    do (``merge_memory`` does not extend a barred memory)."""
-    return frozenset(
-        Correction.objects.filter(trip_id=trip.id, action=Correction.Action.EXCLUDE).values_list(
-            "target_ref", flat=True
-        )
-    )
 
 
 def _out_of_force_refs(trip) -> set[str]:
