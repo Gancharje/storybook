@@ -1027,6 +1027,25 @@ def test_the_places_band_refuses_the_meta_line_and_takes_a_whole_text():
     assert matched(result)
 
 
+def test_a_ready_vector_outside_its_aspect_range_is_no_fit():
+    """The gate is live for a ready vector other than the callout: I02
+    names 1:1-3:1, so pixels inside the range are feasible and 6:1 pixels
+    are not -- a ready vector is judged on the pixel extents it carries
+    (the callout's own geometry is its slot's; its bound is the budget)."""
+    template = library.template("A03")
+    slot = template.find_slot("sensory")
+    unit = the_unit(template)
+    profile = matcher.current_profile()
+    inside = matcher.Candidate(
+        id="sen", type="I02", role="sensory", ready=True, width_px=3000, height_px=2000
+    )
+    assert matcher._feasible(slot, inside, unit=unit, profile=profile)
+    outside = matcher.Candidate(
+        id="sen", type="I02", role="sensory", ready=True, width_px=6000, height_px=1000
+    )
+    assert not matcher._feasible(slot, outside, unit=unit, profile=profile)
+
+
 def test_the_map_edition_still_takes_its_two_meta_lines():
     template = library.template("M01")
     pool = (

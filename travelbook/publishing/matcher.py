@@ -837,7 +837,10 @@ def _feasible(
     able to fill at least ``MIN_CONTRACT_FILL`` of the slot's height (the
     bound that refuses the defective places band of M01); a raster is checked
     against its type's aspect range and, on ``cover``, against the subjects a
-    crop would keep.
+    crop would keep; a ready vector is judged on its type's aspect range
+    through the pixel extents it carries -- the gate is live (I01-I09 name
+    ranges; the callout's geometry is its slot's and its bound is the
+    budget).
     """
     if (candidate.type, candidate.role) not in slot.pairs:
         return False
