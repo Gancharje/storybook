@@ -6,6 +6,7 @@ through their services; nothing of it writes evidence.
 Reads the source of the three modules; needs neither the database nor a model.
 """
 
+import ast
 import re
 
 from tests.test_architecture import _file_of, imports_of
@@ -91,16 +92,23 @@ def test_nothing_of_a_plan_is_written_as_evidence():
 def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
     """PR-05 registers the handler from the app's ``ready``; until then
     nothing of the app imports the registry or the gateway. The app config of
-    the interview imports ``django.apps`` alone at the module level, and
-    inside ``ready`` exactly the four modules the one registration for the
-    runner spans -- the gateway, the interview, the jobs and the L1 completer
-    it reuses (a new base there is a decision, not a drift). The app config of
-    ``knowledge`` carries no handler of the plan any more."""
+    the interview imports ``django.apps`` alone at the module level -- the
+    unfiltered ``ast.Import`` and ``ast.ImportFrom`` nodes of the source
+    above ``def ready`` are exactly that -- and inside ``ready`` the four
+    modules the one registration for the runner spans -- the gateway, the
+    interview, the jobs and the L1 completer it reuses (a new base there is
+    a decision, not a drift). The app config of ``knowledge`` carries no
+    handler of the plan any more."""
     source = source_of("travelbook.interview.apps")
     module_level, _, ready = source.partition("\n    def ready")
-    assert imports_of(module_level, "travelbook.interview.apps") == [], imports_of(
-        module_level, "travelbook.interview.apps"
-    )
+    tree = ast.parse(module_level)
+    level_imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            level_imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            level_imports.append(node.module)
+    assert level_imports == ["django.apps"], level_imports
     imported = imports_of("def ready" + ready, "travelbook.interview.apps")
     bases = {base for base, _name in imported}
     assert bases == {

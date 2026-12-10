@@ -211,8 +211,9 @@ H1 — the gate's test says the design the start-up registers under
 was RED at this head: it read the imports of `ready()`'s module level,
 where the start-up now imports the gateway, the interview, the jobs and
 the L1 completer. It now says the whole ruled design: the module level
-of `travelbook.interview.apps` imports `django.apps` alone (run the same
-`imports_of` on the source above `def ready`); inside `ready` the bases
+of `travelbook.interview.apps` imports `django.apps` alone -- the
+unfiltered `ast.Import` and `ast.ImportFrom` nodes of the source above
+`def ready`, collected as they are; inside `ready` the bases
 are EXACTLY `{"travelbook.gateway", "travelbook.interview",
 "travelbook.jobs", "travelbook.knowledge.l1_job"}` (equality, not a
 subset — a new base is a decision); and `travelbook.knowledge.apps`
