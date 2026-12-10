@@ -594,7 +594,7 @@ def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
     assert asked["n"] == 1
 
 
-# --- The jobs sync: a boundary asks ----------------------------------------------
+# --- The jobs sync: a boundary asks, the runner runs, nothing is paid twice --------
 
 
 def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book, broker):
