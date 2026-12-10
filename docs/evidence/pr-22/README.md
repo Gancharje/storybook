@@ -313,8 +313,14 @@ red on the code before its change, then green. The exact failing lines:
 - L6 `test_the_gate_stops_on_a_refused_picture` — `assert None ==
   'invalid_output'` — 1 red, then 1 green.
 - L7 `test_a_delivery_of_a_job_whose_revision_moved_pays_nothing` and
-  `test_a_job_of_another_trip_is_refused_before_a_row` — `TypeError: ...
-  unexpected keyword argument 'still_held'` — 2 red, then 2 green.
+  `test_a_job_of_another_trip_is_refused_before_a_row` — the first failed
+  as `TypeError: ... unexpected keyword argument 'still_held'`; the
+  second's red was not that TypeError (its call passes no hook) — re-run
+  under the check disabled, the call of another trip was not refused: a
+  row was written and the delivery proceeded to a transport with no
+  script, ending `ApiError` (internal), the `ValueError` never raised
+  (L1: the record says what was actually run and seen) — 2 red, then 2
+  green.
 - L8 is a record: the per-model figure the budget reserves —
   `price.per_image`, the operator's ceiling for a compute-billed model, the
   snapshot's fixed candidate price otherwise — whatever the sides are,
