@@ -280,6 +280,18 @@ RESULT_ACCEPTED_MESSAGE = (
     "To ask it once more, a person frees the key with budget_accept."
 )
 
+# What the caller sees when a sent attempt of the logical call stands of
+# unknown fate and no person has ended the hold yet (PR-30): nothing is
+# asked, nothing is retried on its own, and the message names the way out --
+# ``budget_resolve`` -- and that the job is then asked again by hand, as
+# ``RESULT_ACCEPTED_MESSAGE`` names its own way out.
+OUTCOME_HELD_MESSAGE = (
+    "The model provider did not answer one attempt of this call; whether it was "
+    "billed is unknown, and its estimate stays charged. Nothing is asked again "
+    "and nothing is retried on its own: a person ends the hold with budget_resolve, "
+    "and then asks the job again by hand -- the retry pays the call's last attempt."
+)
+
 
 def text_tokens(text: str) -> int:
     """An upper bound of the tokens of a text (ruling G): one per UTF-8 byte
@@ -940,27 +952,42 @@ class _Completer:
             if row.started_at is not None
             and not (row.status == Status.FAILED and row.error_category in NOT_RUN)
         ]
-        unknown = [row for row in sent if row.status == Status.UNKNOWN]
-        if unknown:
-            # (PR-30) A sent attempt of this call stands of unknown fate: the
-            # provider was asked and the answer never came, and no person has
-            # ended the hold yet. No second paid call is made until the
-            # ledger's verdict -- the person ends the call (budget_resolve)
-            # and then asks the job again. The refusal is the one a sent row
-            # that was never answered reads as: outcome_unknown, the row
-            # named, nothing written and nothing asked.
-            raise api_error(TIMEOUT, unknown[-1], job_id=job_id)
         if len(sent) >= PAID_ATTEMPTS:
             # 422: the service refuses the call itself, so the runner ends the
             # job failed once and never asks it again on its own. (Not a 409:
             # the runner reads a conflict as a stale writer, which this is
-            # not.) The message says what asking again takes.
+            # not.) The message says what asking again takes. Before the hold
+            # below: an exhausted call stops the operator once.
             raise ApiError(
                 ATTEMPTS_EXHAUSTED,
                 ATTEMPTS_EXHAUSTED_MESSAGE,
                 UNPROCESSABLE,
                 {"attempt": len(sent), "model_call_id": str(sent[-1].id)},
                 retryable=False,
+                job_id=job_id,
+            )
+        unknown = [row for row in sent if row.status == Status.UNKNOWN]
+        if unknown:
+            # (PR-30) A sent attempt of this call stands of unknown fate: the
+            # provider was asked and the answer never came, and no person has
+            # ended the hold yet. No second paid call is made until the
+            # ledger's verdict -- the person ends the call (budget_resolve)
+            # and then asks the job again by hand. Nothing is written and
+            # nothing is asked. The category is the row's own, not one fixed
+            # word, and the message is the one sentence that says how the
+            # hold ends.
+            row = unknown[-1]
+            code, _message, status, retryable = SEEING[row.error_category]
+            raise ApiError(
+                code,
+                OUTCOME_HELD_MESSAGE,
+                status,
+                {
+                    "category": row.error_category,
+                    "attempt": row.attempt,
+                    "model_call_id": str(row.id),
+                },
+                retryable=retryable,
                 job_id=job_id,
             )
         return len(sent) + 1, PAID_ATTEMPTS - len(sent)

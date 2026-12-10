@@ -21,6 +21,7 @@ from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError
 from travelbook.gateway import completer, config, transport
+from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
 from travelbook.gateway.models import ErrorCategory, ModelCall, Status
@@ -962,12 +963,12 @@ def test_the_gateway_reads_no_storage_the_picture_comes_from_the_caller():
 # --- The attempts of one logical call, counted across the re-runs of a job --
 
 
-def a_job(trip, operation="l5_review"):
+def a_job(trip, operation="l5_review", input_hash="0" * 64):
     return Job.objects.create(
         trip=trip,
         revision=trip.current_revision,
         operation=operation,
-        input_hash="0" * 64,
+        input_hash=input_hash,
         max_attempts=3,
     )
 
@@ -1959,3 +1960,115 @@ def test_a_paid_transport_without_a_guard_is_not_wrapped():
     with pytest.raises(config.ConfigError, match="guard"):
         make_completer(transport=made)
     make_completer()  # the offline adapter may go without a guard
+
+
+# --- The hold of a lost answer, as the caller reads it (PR-30, second round) ----------------
+
+
+@pytest.fixture
+def priced(settings):
+    """A priced, capped run, as the deployment has (the budget's own tests).
+
+    Imported here: ``test_budget_guard`` reads its prompts from this module,
+    and an import at the top would close a circle."""
+    from tests.test_budget_guard import configure
+
+    configure(settings)
+    return settings
+
+
+def a_sent_row(job, *, category=ErrorCategory.TIMEOUT, status=Status.UNKNOWN):
+    """A sent attempt of the job's logical call, settled of unknown fate: the
+    provider was asked, the answer never came."""
+    model = config.model_for("l5_review")
+    return ModelCall.objects.create(
+        job=job,
+        operation="l5_review",
+        attempt=1,
+        model=model,
+        request_fingerprint=completer.logical_key(
+            review(), schema="l5_review", model=model, bound=config.output_bound("l5_review")
+        ),
+        prompt_version=VERSION,
+        config_version=completer.config.version(),
+        price_snapshot=config.prices(model).snapshot(model),
+        estimated_cost_usd=cost_of(review()),
+        status=status,
+        error_category=category,
+        started_at=timezone.now() - timedelta(seconds=30),
+        finished_at=timezone.now() - timedelta(seconds=5),
+    )
+
+
+@pytest.mark.django_db
+def test_the_hold_of_a_lost_answer_names_the_row_its_category_and_the_way_out(snapshot, trip):
+    """The hold on a sent row of unknown fate is told as it is: the row named
+    in the details, the category the row keeps -- not one fixed word -- and
+    the one sentence that says a person ends it with ``budget_resolve`` and
+    then asks the job again by hand."""
+    job = a_job(trip)
+    sent = a_sent_row(job, category=ErrorCategory.CONNECTION)
+    script = Scripted(answer(GOOD))
+    with pytest.raises(ApiError) as caught:
+        asking(script, Guard())(review(), trip=trip, schema="l5_review", job=job)
+
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("outcome_unknown", 504, False)
+    assert error.details["model_call_id"] == str(sent.id)
+    assert error.details["category"] == "connection"  # the row's category
+    assert error.message == completer.OUTCOME_HELD_MESSAGE
+    assert "budget_resolve" in error.message
+    assert script.requests == []  # nothing asked, nothing written
+    assert ModelCall.objects.count() == 1
+
+
+@pytest.mark.django_db
+def test_the_hold_is_one_job_s_call_and_another_job_s_prompt_is_asked(snapshot, trip):
+    """The hold names the logical call of one job: the same prompt asked for
+    another job of the same trip is another call -- its rows, its budget, its
+    own fate -- and it is asked."""
+    held = a_job(trip)
+    a_sent_row(held)
+    other = a_job(trip, input_hash="1" * 64)  # another logical job, the same prompt
+    script = Scripted(answer(GOOD, usage=Usage(1000, 200)))
+    result = asking(script, Guard())(review(), trip=trip, schema="l5_review", job=other)
+    assert len(script.requests) == 1
+    assert result.model_call_id == rows()[-1].id
+    assert rows()[-1].job_id == other.pk and rows()[-1].attempt == 1
+
+
+@pytest.mark.django_db
+def test_a_person_s_verdict_ends_the_hold_and_the_second_attempt_is_paid(priced, trip):
+    """The way out of the hold is the ledger's: ``budget.resolve`` at a figure
+    ends the row at a known cost, and the next attempt of the call -- the
+    last of its two -- is paid and succeeds."""
+    job = a_job(trip)
+    script = Scripted(
+        TransportError("timeout"),  # the provider was asked; the answer never came
+        answer(GOOD, usage=Usage(1000, 200)),
+    )
+    done = make_completer(transport=script, guard=budget.BudgetGuard())
+
+    with pytest.raises(ApiError) as caught:
+        done(review(), trip=trip, schema="l5_review", job=job)
+    assert caught.value.code == "outcome_unknown"
+    (held,) = budget.unended()
+    assert budget.current().unknown_usd == budget.reserved_amount(held.estimated_cost_usd)
+
+    budget.resolve(
+        held.id,
+        actual_usd=Decimal("0.00012345"),  # under the estimate: no freeze
+        reason="the provider said what the lost call cost",
+        actor="operator",
+    )
+    assert budget.current().unknown_usd == Decimal("0")
+    assert budget.current().frozen is False
+
+    result = done(review(), trip=trip, schema="l5_review", job=job)
+    assert len(script.requests) == 2  # the second paid call, the last allowed
+    second = rows()[-1]
+    assert second.attempt == 2 and second.status == "succeeded"
+    assert result.model_call_id == second.id
+    # The resolved figure (what the provider said the lost call cost) and what
+    # the second attempt settled at.
+    assert budget.current().spent_usd == Decimal("0.00092345")
