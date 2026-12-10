@@ -1,10 +1,14 @@
 """The renderer of PR-28: the plan becomes the book's PDF, twice the same
 bytes, and what the card demands of the bytes holds.
 
-F4 and F5 live here too: a crop geometry outside its unit is ``crop_invalid``
-(or a bare PIL ValueError today), the cover crop is drawn centred and the
-manifest records it, and the ppi of a picture is counted over what is drawn
--- after the crop, in the drawn orientation.
+F4, F5 and F7 live here too: a crop geometry outside its unit is
+``crop_invalid`` (or a bare PIL ValueError today), the cover crop is drawn
+centred and the manifest records it, the ppi of a picture is counted over
+what is drawn -- after the crop, in the drawn orientation -- and a refusal
+of the render reaches the runner by name (F7): the service turns every
+render-time refusal -- the renderer's own, the SVG interpreter's, a stored
+file that cannot be decoded -- into an ``ApiError`` that carries its code,
+422, not retried, so the job ends failed with the code in its failure.
 
 What is pinned here, one test each:
 
@@ -33,16 +37,23 @@ What is pinned here, one test each:
 """
 
 import dataclasses
+import hashlib
 import io
 import re
+from pathlib import Path
 
 import pytest
 from PIL import Image
 from pypdf import PdfReader
 
-from tests.test_templates_matcher import a_candidate, pool_for
+from tests.test_publishing_render_service import finished_world, settings_private
+from tests.test_templates_matcher import SAMPLE_TEXTS, a_candidate, pool_for
 from travelbook.artwork.capabilities import Profile
-from travelbook.publishing import library, matcher, planner, preflight, render, svgdraw
+from travelbook.core.errors import ApiError
+from travelbook.jobs import tasks
+from travelbook.jobs.models import Job, Status
+from travelbook.publishing import library, matcher, planner, preflight, render, service, svgdraw
+from travelbook.publishing.models import BookRender
 
 PROFILE = Profile(("text", "photo", "montage", "cutout", "generated", "vector"))
 
@@ -968,3 +979,58 @@ def test_no_source_id_is_printed_on_the_page():
         placement.candidate_id for layout in book.layouts for placement in layout.placements
     ):
         assert candidate_id not in text
+
+
+# -- F7: a refusal of the render reaches the service and the runner by name --------
+
+
+def _finalized_world_with_glyph(trip, monkeypatch):
+    """The finalized whole book of the render service's scene, whose story
+    text holds ``中`` -- the manuscript of the review's F7 case, made before
+    the render (a component is written once)."""
+    monkeypatch.setitem(SAMPLE_TEXTS, "T07", f"{SAMPLE_TEXTS['T07']} 中")
+    trip, _row = finished_world(trip, complete=True)
+    service.finalize_plan(trip)
+    return trip
+
+
+@pytest.mark.django_db
+def test_a_finalized_plan_whose_text_holds_a_missing_glyph_is_refused_by_name(
+    trip, monkeypatch
+):
+    """The review's case: a finalized plan whose text holds ``中`` answers
+    422 with ``missing_glyph``, no ``BookRender`` row, no stored file."""
+    trip = _finalized_world_with_glyph(trip, monkeypatch)
+    with pytest.raises(ApiError) as caught:
+        service.render_trip(trip)
+    assert caught.value.status == 422
+    assert caught.value.code == "missing_glyph"
+    assert caught.value.retryable is False
+    assert BookRender.objects.count() == 0
+    assert list(Path(settings_private()).rglob("*.pdf")) == []  # nothing stored
+
+
+@pytest.mark.django_db
+def test_through_the_runner_a_render_refusal_carries_its_code_and_is_not_retried(
+    trip, monkeypatch
+):
+    """The review's through-the-runner case: the failure carries the code,
+    retryable false, one attempt."""
+    trip = _finalized_world_with_glyph(trip, monkeypatch)
+    job = Job.objects.create(
+        trip=trip,
+        revision=trip.current_revision,
+        operation=service.RENDER_OPERATION,
+        payload={},
+        input_hash=hashlib.sha256(b"the refusing book").hexdigest(),
+        max_attempts=3,
+    )
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = Job.objects.get(pk=job.pk)
+    assert (row.status, row.error_code, row.retryable, row.attempts) == (
+        Status.FAILED,
+        "missing_glyph",
+        False,
+        1,
+    )
+    assert BookRender.objects.count() == 0

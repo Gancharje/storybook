@@ -35,8 +35,11 @@ between the plan and the bytes, renders deterministically
 (``travelbook.publishing.render``), writes the PDF and the thumbnail of
 every page into the private storage, and stores the ``BookRender`` row with
 the render's manifest -- the plan manifest it rendered from, extended, never
-duplicated. A stale revision, an unfinalized plan, a preflight refusal: all
-are named conflicts, and nothing partial is stored.
+duplicated. A stale revision, an unfinalized plan: named conflicts. A
+render-time refusal -- a preflight finding, the interpreter's, a stored file
+that cannot be decoded -- reaches the caller and the runner as the ApiError
+that carries its code (422, never retried; F7), and nothing partial is
+stored.
 
 The unit's candidates that the layout leaves out are recorded in the
 manifest's omissions -- an omitted optional item is a recorded fact, never
@@ -65,13 +68,13 @@ from PIL import Image
 from travelbook.artwork import capabilities
 from travelbook.catalog import services as catalog
 from travelbook.core import refs as core_refs
-from travelbook.core.errors import ApiError, conflict
+from travelbook.core.errors import UNPROCESSABLE, ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.core.storage import LocalStorage, parse_key
 from travelbook.editorial import services as editorial
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import Job
-from travelbook.publishing import matcher, planner, preflight
+from travelbook.publishing import matcher, planner, preflight, svgdraw
 from travelbook.publishing import render as renderer
 from travelbook.publishing.models import BookPlan, BookRender
 
@@ -543,7 +546,9 @@ def _decode(component, storage: LocalStorage) -> renderer.Fill:
     is a form the catalog allows a vector type to be registered in, but no
     page draws one: the interpreter takes the writer's own svg, and a
     component that arrived as a document is refused by name here (F1c),
-    with the component's id in the sentence."""
+    with the component's id in the sentence. A stored file that cannot be
+    decoded is refused under its own code, ``component_decode``, with the
+    component's id (F7)."""
     if component.file_key:
         _trip, _category, _stem, suffix = parse_key(component.file_key)
         if suffix == "svg":
@@ -557,9 +562,18 @@ def _decode(component, storage: LocalStorage) -> renderer.Fill:
                 f"the component {component.pk!s} is stored as a pdf document; "
                 "the renderer draws a vector component from its svg",
             )
-        with storage.open(component.file_key) as handle:
-            image = Image.open(handle)
-            image.load()
+        try:
+            with storage.open(component.file_key) as handle:
+                image = Image.open(handle)
+                image.load()
+        except OSError as error:
+            raise renderer.RenderRefusal(
+                "component_decode",
+                0,
+                None,
+                f"the stored file of the component {component.pk!s} cannot be "
+                f"decoded as an image ({type(error).__name__})",
+            ) from error
         geometry = component.geometry if isinstance(component.geometry, dict) else {}
         fit = geometry.get("fit")
         return renderer.Fill(
@@ -607,11 +621,19 @@ def render_trip(trip, *, language: str | None = None, job_id=None) -> BookRender
         )
     book_language = language or getattr(trip, "language", None) or "en"
     stored = StoredPlan(row.manifest)
-    fills = _fills_for(trip, stored, row.revision_id)
-    findings = preflight.check(stored, fills=fills, language=book_language)
-    preflight.refuse(findings)
-    result = renderer.render_book(stored, fills=fills, language=book_language)
-    preflight.refuse(preflight.check_result(result, stored))
+    try:
+        fills = _fills_for(trip, stored, row.revision_id)
+        findings = preflight.check(stored, fills=fills, language=book_language)
+        preflight.refuse(findings)
+        result = renderer.render_book(stored, fills=fills, language=book_language)
+        preflight.refuse(preflight.check_result(result, stored))
+    except (renderer.RenderRefusal, svgdraw.SvgRefused) as refused:
+        # F7: every render-time refusal -- a preflight finding, the
+        # interpreter's, a stored file that cannot be decoded -- reaches the
+        # runner as the ApiError that carries its code; a job ends with the
+        # code in its failure, and is never retried (the runner maps 422
+        # exactly so).
+        raise ApiError(refused.code, str(refused), UNPROCESSABLE, retryable=False) from refused
     manifest = result.as_manifest(plan_manifest=row.manifest)
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     pdf_key = storage.save(trip.pk, "pdf", result.pdf, "pdf")

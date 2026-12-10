@@ -40,7 +40,6 @@ from travelbook.core.storage import LocalStorage
 from travelbook.editorial.models import EditorialPlan
 from travelbook.jobs import registry as job_registry
 from travelbook.publishing import library, matcher, planner, service
-from travelbook.publishing import render as renderer
 from travelbook.publishing.models import BookPlan, BookRender
 from travelbook.trips.models import Revision
 
@@ -555,10 +554,13 @@ def test_the_stored_svg_of_a_map_draws_vector_operators(trip):
 
 def test_a_vector_component_stored_as_pdf_is_refused_by_name(trip):
     """The pdf a vector may arrive in is refused by name at the service:
-    no page draws one, and nothing partial is stored (F1c)."""
+    no page draws one, and nothing partial is stored (F1c, F7 -- the
+    refusal reaches the caller as the ApiError that carries its code)."""
     trip, _row, _vector = map_world(trip, suffix="pdf")
     service.finalize_plan(trip)
-    with pytest.raises(renderer.RenderRefusal) as caught:
+    with pytest.raises(ApiError) as caught:
         service.render_trip(trip)
+    assert caught.value.status == 422
     assert caught.value.code == "component_format"
+    assert caught.value.retryable is False
     assert BookRender.objects.count() == 0
