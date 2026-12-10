@@ -19,6 +19,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
+from tests import test_jobs_support as support
 from tests.l1 import Gateway, Photos, codes, delete_trip, key_of
 from tests.l2 import Job, Model, in_threes, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -51,6 +52,10 @@ from travelbook.trips.models import Asset, Trip
 # job's path, and the handler refuses a paid call inside a transaction: the
 # tests run outside one, as the tests of L1 and L2 do.
 pytestmark = [pytest.mark.django_db, runs_the_handler]
+
+# The broker of a test and the fixed clock of the jobs, as the tests of the
+# jobs share them (`tests.test_jobs_support`).
+broker, frozen = support.broker, support.frozen
 
 ACCEPTED, FAILED = "accepted", "failed"
 BACK = "$.funnels[1].steps[2].variants[0].next_stage"
@@ -1067,6 +1072,83 @@ def test_the_plan_is_registered_at_the_worker_start(monkeypatch):
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
     assert sorted(job_registry.registered()) == ["l3"]
+
+
+@override_settings(LLM_MODE="offline")
+def test_a_blank_runware_model_l3_ends_the_start_with_nothing_registered(monkeypatch):
+    """A blank ``RUNWARE_MODEL_L3`` ends the START here -- never a per-job
+    retry of a start-up mistake: ``ready`` raises naming the setting and the
+    registry holds nothing. (The twin of the blank-setting half of L2's
+    ``test_the_grouping_is_registered_at_the_worker_start``.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    with (
+        override_settings(RUNWARE_MODEL_L3=""),
+        pytest.raises(ValueError, match="RUNWARE_MODEL_L3"),
+    ):
+        apps.get_app_config("interview").ready()
+    assert job_registry.registered() == ()
+
+
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_the_start_registers_the_plan_without_asking_for_the_completer(
+    monkeypatch,
+):
+    """Live, the completer of the mode is resolved when the first job asks
+    for it: the start itself asks nothing of the gateway (the stand-in named
+    raises if it is asked), and ``l3`` is registered. (The twin of L2's
+    ``test_in_live_mode_the_start_registers_l2_without_asking_for_the_completer``.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("default_completer was called while registering")
+
+    monkeypatch.setattr(runtime, "default_completer", refuse)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+
+@override_settings(LLM_MODE="offline")
+def test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler(
+    world, trip, photos, broker, frozen, monkeypatch
+):
+    """The paid path, end to end: the start's ``ready`` registers the handler
+    with the completer of the mode (stood in for by the fixture ``Model``), a
+    job the runner delivers runs it -- the checkpoint of a paid call is the
+    runner's own service -- and the plan is written from what the completer
+    answered: one call, one plan row. (The twin of L2's
+    ``test_in_live_mode_one_job_runs_through_register_and_the_runner``, on
+    the offline completer.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    assert runtime.mode() == "offline"
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    gateway = Model(about)
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+    Grouped(world, trip, photos)
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    assert len(gateway.asked) == 1
+    assert counts(trip)[:3] == (1, 0, 3)
 
 
 def test_the_service_validators_of_the_job_check_the_trip_too(book):
