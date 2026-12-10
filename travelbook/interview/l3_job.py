@@ -246,7 +246,17 @@ def make_handler(
     (PR-07's note (c)). A stored entry that cannot be read again is not kept:
     the call is asked again, and the answer then written takes its place
     (W4). A test that runs the handler against a stand-in job gives none.
+
+    Without a model given, the setting ``RUNWARE_MODEL_L3`` must name one:
+    a blank setting is refused here, when the handler is made -- at the start
+    of the worker, before any job, since a failed attempt could not honestly
+    name a model that was never configured. An explicitly blank id given here
+    is refused too, whatever the setting says: a blank is no model.
     """
+    if model_id is not None and not str(model_id).strip():
+        raise ValueError("the model id of the plan is blank")
+    if model_id is None:
+        l3.configured_model()
 
     def plan(job: Job) -> Mapping[str, Any]:
         trip = job.trip

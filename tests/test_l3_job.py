@@ -1197,6 +1197,34 @@ def test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt(
         assert never_asked.requests == []
 
 
+@override_settings(RUNWARE_MODEL_L3="  ")
+def test_without_a_model_configured_the_handler_is_refused_when_it_is_made(trip):
+    """A blank ``RUNWARE_MODEL_L3`` used to be resolved at the first job,
+    with nothing kept to say why -- and a failed attempt could not honestly
+    name a model that was never configured. The handler maker resolves the
+    setting when it is made, where the runner registers the handlers: the
+    deployment is refused at start, before any job. (The twin of L1's
+    ``test_without_a_model_configured_the_handlers_are_refused_when_they_are_made``.)"""
+    gateway = Model(about)
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L3"):
+        l3_job.make_handler(gateway)
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
+
+
+def test_a_blank_model_id_is_refused_when_the_maker_is_made(trip):
+    """An explicitly blank id is no model: the maker refuses it when it is
+    made, so the job is never run, nothing is paid and nothing is kept.
+    (The twin of L1's ``test_a_blank_model_id_is_refused_when_the_maker_is_made``.)"""
+    gateway = Model(about)
+    with pytest.raises(ValueError, match="blank"):
+        l3_job.make_handler(gateway, model_id="")
+    with pytest.raises(ValueError, match="blank"):
+        l3_job.make_handler(gateway, model_id="   ")
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
+
+
 def test_the_service_validators_of_the_job_check_the_trip_too(book):
     trip = book.trip
     validate = l3_job.make_validator(trip, 1, book.snapshot().shown)
