@@ -13,6 +13,8 @@ import uuid
 import pytest
 from django.test import override_settings
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import MODEL as L3_MODEL
 from tests.l3 import answer as l3_answer
 from tests.l3 import move_on
@@ -43,7 +45,10 @@ from travelbook.interview import l3, planning, services
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 STAGES = [(1, "impression"), (2, "attributes"), (3, "hero"), (4, "memory")]
 LABELS = ["Первое впечатление", "Детали", "Главное фото", "Воспоминание"]

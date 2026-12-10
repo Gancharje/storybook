@@ -22,6 +22,8 @@ import psycopg
 import pytest
 from django.db import connection, transaction
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_assets_services import WAITING_FOR_A_LOCK
 from tests.test_interview_kit import (
     MEMORY,
@@ -47,7 +49,10 @@ from travelbook.interview import services
 from travelbook.interview.models import Answer, Session
 from travelbook.trips import services as trips
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 OPEN, STOPPED, FINISHED = Session.Status.values
 STEPS = services.STEPS

@@ -24,6 +24,8 @@ import uuid
 
 import pytest
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_interview_kit import (
     MEMORY,
     PHOTOS,
@@ -43,7 +45,10 @@ from tests.test_interview_kit import spicy as spicy
 from travelbook.interview import services
 from travelbook.interview.models import Answer, Interaction, Session
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 KEY = "a-key-made-for-one-command"
 OPEN, STOPPED, FINISHED = Session.Status.values
