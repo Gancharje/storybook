@@ -74,11 +74,10 @@ SKIPS = rules.SKIPS
 # The notices a redirect may bring back, and what the screen says of a
 # refusal of the session, by its code. Each barrier code has its own truthful
 # sentence — what happened, and what the person can do (the analysis and the
-# grouping are run again from the trip page; the plan is being made again);
-# "busy" is the session's own 429. The words are in the template, in both
-# languages.
+# grouping take time and run on their own; the plan is being made, or made
+# anew after the photos changed); "busy" is the session's own 429. The words
+# are in the template, in both languages.
 BUSY = "busy"
-MIXED = "mixed"
 NOTICES = {
     "stale_interaction": "stale",
     "stopped": "stopped",
@@ -116,7 +115,7 @@ STORY_NOTICES = frozenset({SAVED, EMPTY_STORY})
 STRIPPED = "stripped"
 # The notices a redirect may bring back. Anything else in the query string is ignored.
 AFTER = frozenset(
-    {*NOTICES.values(), REFUSED, NOT_STOPPED, NOT_RESUMED, CANNOT_NOW, MIXED, *STORY_NOTICES}
+    {*NOTICES.values(), REFUSED, NOT_STOPPED, NOT_RESUMED, CANNOT_NOW, *STORY_NOTICES}
 )
 
 # A bound against abuse, and nothing more: whether an id is offered is the session's word.

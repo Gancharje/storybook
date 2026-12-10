@@ -87,8 +87,6 @@ WORDS = {
         "replanning": "The photos changed after the questions were planned, so the interview is "
         "waiting for a new plan — check again in a moment.",
         "busy": "Too many requests in a row — try again in a moment.",
-        "mixed": "Choose one thing: the options, one photo, a skip, or your own words — and "
-        "send that.",
         "refused": "That could not be saved. Here is the screen as it is now.",
         "stripped": "Invisible characters were removed from your text.",
         "for_context": "The photo chosen here shows the theme in its context — it does not "
@@ -150,8 +148,6 @@ WORDS = {
         "replanning": "Фотографии изменились после того, как были спланированы вопросы, поэтому "
         "интервью ждёт новый план — проверьте ещё раз чуть позже.",
         "busy": "Слишком много запросов подряд — попробуйте ещё раз чуть позже.",
-        "mixed": "Выберите что-то одно: варианты, одну фотографию, статус или свой текст — "
-        "и отправьте.",
         "refused": "Не удалось сохранить. Вот экран в его нынешнем виде.",
         "stripped": "Из вашего текста убраны невидимые символы.",
         "for_context": "Выбранное фото покажет тему в её контексте — открывать тему оно не будет.",

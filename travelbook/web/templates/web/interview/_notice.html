@@ -41,8 +41,6 @@ what was sent, whether or not there is a refusal to say.
     <p>{% include "web/interview/_t.html" with ru="Фотографии изменились после того, как были спланированы вопросы, поэтому интервью ждёт новый план — проверьте ещё раз чуть позже." en="The photos changed after the questions were planned, so the interview is waiting for a new plan — check again in a moment." %}</p>
   {% elif notice == "busy" %}
     <p>{% include "web/interview/_t.html" with ru="Слишком много запросов подряд — попробуйте ещё раз чуть позже." en="Too many requests in a row — try again in a moment." %}</p>
-  {% elif notice == "mixed" %}
-    <p>{% include "web/interview/_t.html" with ru="Выберите что-то одно: варианты, одну фотографию, статус или свой текст — и отправьте." en="Choose one thing: the options, one photo, a skip, or your own words — and send that." %}</p>
   {% elif notice %}
     <p>{% include "web/interview/_t.html" with ru="Не удалось сохранить. Вот экран в его нынешнем виде." en="That could not be saved. Here is the screen as it is now." %}</p>
   {% endif %}
