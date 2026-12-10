@@ -52,6 +52,10 @@ PHASE_MOVES = {
     # A photo is removed while the trip is in any phase: what was made from the
     # photos is stale from then on, and the trip is a draft again.
     "remove_asset": _from_everywhere(Phase.DRAFT),
+    # The plan of the interview is persisted and validated: the interview
+    # begins. The authority of the move is
+    # ``interview.services.planning.complete``.
+    "planning": frozenset({(Phase.PLANNING_INTERVIEW, Phase.INTERVIEWING)}),
 }
 
 

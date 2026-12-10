@@ -6,7 +6,10 @@ needs it: the readable photo ids of the handoff fixtures (``asset:p01``), and
 trips of many photos that are not worth a row and a file each (the 18- and
 200-photo counts of the barrier). The real road of PR-04 exists on this lane
 and is exercised, with real ``Asset`` rows and real bytes, by the tests of the
-real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``):
+real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``);
+``Photos`` stands in for the one function of it a test of another lane's
+planner reads (``trips.services.assets_ready``) when it runs without real
+``Asset`` rows:
 
 * ``Photos`` -- the active photos of the trips of a test, as
   ``trips.services.assets_ready`` hands them over (oldest first), installed
@@ -44,6 +47,7 @@ from travelbook.core.storage import LocalStorage
 from travelbook.gateway.interface import Answer, Prompt
 from travelbook.knowledge.models import Evidence, PhotoAnalysis
 from travelbook.trips import services as trips_services
+from travelbook.trips.limits import as_json, current
 from travelbook.trips.models import Revision, Trip
 
 FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l1"
@@ -102,10 +106,16 @@ def key_of(trip_id, category: str, suffix: str = "png") -> str:
 
 
 def move_on(trip) -> int:
-    """Move a trip to its next revision, as the services of PR-05 will."""
+    """Move a trip to its next revision, with the limits in force as its
+    revision keeps them (``trips.limits.current``), as the services of PR-05
+    do: a reader of the revision gets the real limits, never an empty
+    budget -- an empty ``limits`` hides a budget rule from a test built on
+    this helper."""
     with transaction.atomic():
         number = trip.current_revision + 1
-        Revision.objects.create(trip=trip, number=number, reason=Revision.Reason.CREATED, limits={})
+        Revision.objects.create(
+            trip=trip, number=number, reason=Revision.Reason.CREATED, limits=as_json(current())
+        )
         Trip.objects.filter(pk=trip.pk).update(current_revision=number)
     return trips_services.revision_in_force(trip).number
 
@@ -146,6 +156,10 @@ class Photos:
       UUID, so the readable id is let to exist here;
     * ``tests/test_l1_barrier.py`` -- the two scale tests (18 and 200 photos)
       count rows that nobody reads and nobody opens.
+
+    The photos of a trip are held as dicts in memory, so that a test of the
+    planner can run without real ``Asset`` rows. The rows of ``trips.Asset``
+    are what production serves; a test on real rows creates them directly.
     """
 
     def __init__(self):
@@ -185,7 +199,9 @@ class Photos:
         ready one) for the time of the test. The real functions exist on this
         lane (PR-04); the stand-in stays for the readable ids of the fixtures
         and for the scale tests, and the real road is tested where real
-        ``Asset`` rows are made."""
+        ``Asset`` rows are made. A test that stands it in for dicts runs its
+        planner without real ``Asset`` rows; a test on real rows does not
+        install this stand-in at all."""
         monkeypatch.setattr(trips_services, "assets_ready", self.ready)
         monkeypatch.setattr(trips_services, "assets_active", self.ready)
 

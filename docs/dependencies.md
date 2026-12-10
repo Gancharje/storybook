@@ -24,7 +24,7 @@ registry, knowledge records and the reference resolution.
 | 07 Budget | 06 | — | 06 | live gate ≤ $0.25 |
 | 08 L1 analysis | base, 07 | 04, 05 | 07 | — |
 | 09 L2 grouping | base | 08 | 08 | — |
-| 10 L3 funnels, planner | base | 09 | 09 | — |
+| 10 L3 funnels, planner | base | 05, 06, 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
 | 13 L4 extraction | base | 11, 07 | 11 | — |

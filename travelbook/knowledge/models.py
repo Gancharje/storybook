@@ -17,8 +17,15 @@ snapshot of what it was shown, under which versions -- and ``Topic`` and
 ``TopicMembership`` are its result; ``knowledge.grouping`` writes them. A
 relation between two topics is the ``Relation`` of PR-03, made by a grouping.
 
-The limits of the text fields are those of the wire contracts of L1, L2 and
-L4, so that nothing that passes a contract is refused by a column.
+The plan of the interview is not here: ``Plan``, ``Funnel``, ``Stage`` and
+``QuestionVariant`` belong to the ``interview`` app (the agreed layout of
+``docs/architecture-review.md``), and ``interview.planning`` writes them.
+Nothing of a plan is evidence: no claim, no memory and no request is written
+from it, and what an option would make sits inside that option until a
+person chooses it (PR-11).
+
+The limits of the text fields are those of the wire contracts of L1, L2, L3
+and L4, so that nothing that passes a contract is refused by a column.
 """
 
 import uuid

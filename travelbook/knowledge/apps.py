@@ -12,7 +12,7 @@ def tokens_before_any_photo() -> int:
 
 
 class KnowledgeConfig(AppConfig):
-    """Knowledge: L1 and L2 results, evidence, claims, memory, topics."""
+    """Knowledge: the results of L1 and L2, evidence, claims, memory, topics."""
 
     name = "travelbook.knowledge"
     label = "knowledge"
@@ -36,6 +36,11 @@ class KnowledgeConfig(AppConfig):
         from travelbook.knowledge import l2_job
 
         l2_job.register()
+
+        # The handlers of the jobs of this module (``l1_job``, ``l2_job``)
+        # are registered here, by the two calls above; the handler of the
+        # plan is the interview's (``interview.apps``), registered at the
+        # same start.
 
         self._check_the_budget_of_l2()
 

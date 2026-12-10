@@ -396,3 +396,14 @@ L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
 # index the reconciliation reads is checked after every chunk on its own.
 # Nothing is cut to fit.
 L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)
+
+# Lane B — PR-10
+# L3 plans the interview of a trip in one call (spec/01): the topics with
+# their photos, the observations, the claims and the contract together. This
+# is how many bytes one call may be given, as the gateway will estimate it --
+# the UTF-8 byte length of the data message plus its framing. A message over
+# the budget is compacted, rung by rung, text only and never an identifier
+# (travelbook/interview/l3.py), and refused before the call when even the
+# last rung leaves it over. Re-tuned at integration, with the token bound
+# the gateway then measures.
+L3_INPUT_BYTES = env.int("L3_INPUT_BYTES", default=300_000)

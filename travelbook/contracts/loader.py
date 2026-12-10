@@ -8,7 +8,10 @@ a schema says the shape of an output, and what it cannot say -- references
 that exist, order inside a bounding box, a quote that is exact -- is the work
 of the other modules of this package and of the services.
 
-The runtime prompts under ``prompts/`` are copies too; ``prompt`` reads one
+The runtime prompts under ``prompts/`` are the handoff's own as well; the
+role of L3 travels as version 2 (``l3_v2.md``), which is ``l3.md`` whole
+with the two rules the host enforces stated at its end -- the earlier
+version stays under its own name and its own hash. ``prompt`` reads one
 and names its version.
 
 The problem messages are written for the model that has to repair its output:
@@ -43,7 +46,7 @@ SCHEMA_DIR = Path(__file__).with_name("schemas")
 
 # The runtime prompts of the roles, copies too (``prompts/``): the common part
 # and one per role.
-PROMPT_NAMES = ("common", "l1", "l2", "l3", "l4", "l5_plan", "l5_review", "l5_write")
+PROMPT_NAMES = ("common", "l1", "l2", "l3", "l3_v2", "l4", "l5_plan", "l5_review", "l5_write")
 PROMPT_DIR = Path(__file__).with_name("prompts")
 
 _NOUNS = {

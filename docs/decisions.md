@@ -2063,6 +2063,223 @@ message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
 `L2_MAX_CHUNKS` are positive caps, and a value that is not a whole number
 of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
+
+## ADR-0039 — The plan of the interview: its shape, its budget, and what stands around it (PR-10)
+
+*Status: accepted (PR-10)*
+
+**Context.** L3 plans the whole interview of a trip in one call: four-stage
+funnels about the topics in force and about the memories the trip holds, the
+one trip context under its reserved scope, and the two orders the interview
+walks. Code has to prove of the answer everything that can be proven — the
+stages, the guards, the references, the orders, the budget — without judging
+what no code can judge (whether a question is grounded), and the plan has to
+be written once, versioned, reusable while the trip is unchanged, and ready
+for the interview (PR-11) to read. An independent review of the draft found
+thirteen findings, among them that `max_initial_funnels` was never applied,
+that the trip context cost no steps, and that an empty plan was accepted.
+
+**Decision.**
+
+1. The plan's shape is the answer's own: funnels with their four steps and
+   their variants stored as the validated response gave them (options
+   included, drafts inside their options), the trip context stored under
+   `funnel:trip_context`, and every reference stored canonical
+   (`core.refs.Ref.parse`) — one record, one spelling. Nothing of a plan is
+   evidence: no claim, no memory, no request is written from it.
+2. The orders are the model's. Every displayed funnel stands in exactly one
+   of `active_order` and `backlog_order`; the trip context stands in
+   neither; the code refuses a list that does not fit and never cuts one or
+   reorders one. A plan that displays no funnel is refused (`empty_plan`):
+   an interview that asks nothing is not planned.
+3. The guards: exactly one default variant per stage, every other variant
+   guarding on options of strictly earlier stages of the same funnel, two
+   variants of one stage never on the same set (ambiguity is refused, no
+   priority is picked), `next_stage` strictly forward or null.
+4. The budget (spec/00, spec/01): four steps per funnel; the trip context
+   costs the same four steps of the same global budget without standing in
+   an order; and `max_initial_funnels` of the revision caps the displayed
+   funnels that may be active — 8 by default — so the effective count is
+   `min((remaining_steps - the trip context's four steps when the call
+   plans it) // 4, max_initial_funnels)`, told to the model in the budget
+   and refused with fixed codes (`too_many_funnels`, `budget_exceeded`)
+   when the answer does not fit. The backlog is not capped.
+5. The input manifest that identifies a plan is the grouping in force —
+   each topic with its photos and objects —, the language and the scope,
+   sorted, identifiers only. The identity stays as it is through a
+   replacement: the memories are not identity — the interview records them
+   at its own boundaries while the plan stands (by design, spec/01), and
+   what takes a plan out of force is a memory the plan itself stands on — a
+   funnel scoped to one, or a reference inside one of its drafts — going or
+   being corrected, checked against the rows. Claims, heroes, requests and
+   the budget are context. The steps spent and the heroes chosen so far are
+   read from the job's payload when a replan names them (PR-11, an
+   integration item), validated before anything is sent, default zero and
+   none. Why a column, and not a status: the rows of a plan are written
+   once (item 8) and a status is never changed, so "out of force" cannot be
+   written on the row that stands — it is read (`stale_cause`: the cap of
+   the revision in force, the memories it stands on) — and the plan that
+   takes its place is a new row with the next replacement number. What "in
+   force" means now: the accepted plan of the trip's identity — the
+   grouping, the scope and the language, under the versions in force — with
+   the highest replacement number, whose staleness causes are all clear
+   (`find_accepted` orders by it; every reader asks `stale_cause`).
+6. Writing a plan takes the row of the trip
+   (`trips.services.revision_in_force`) and then one advisory lock
+   (`travelbook:l3-plan:<trip>`); the paid call is made outside both. Under
+   the lock, the
+   accepted plan for the input and versions in force is looked for before
+   the answer is read: a job delivered twice finds the plan and stores
+   nothing — a refused late answer raises nothing and leaves no failure
+   over a plan that stands. A plan that is found is kept only when it is in
+   force: one that is out of force is REPLACED, never reused — the run goes
+   on to the call and writes the next replacement of the identity under the
+   writer's lock, naming the plan it took the place of (`supersedes`), and
+   the old row stays as it was written. The barriers of L1 and L2 pass
+   first, or 409.
+7. A plan is versioned by the SHA-256 of the system prompt and a config
+   version that hashes the contract, the catalog, the offered types, the
+   model, the rules version (a constant, `RULES_VERSION`, bumped with every
+   change of a rule the host proves or tells the model) and the hash of the
+   three cached documents the context carries. The cached documents are
+   deep-copied into every message, so one call of a worker cannot edit the
+   next one's context.
+8. The rows of a plan — plan, funnel, stage, question variant — are
+   written once: the model refuses, and the database refuses again
+   (`interview/migrations/0002_plan_tables_written_once`, whose function
+   `travelbook_plan_written_once` sets its own search path; migration
+   `0004_plan_replacement` does not extend the trigger — the rows stay
+   written once — it adds the replacement column beside it and widens the
+   accepted uniqueness to five fields; the tables come
+   from `0001_plan_funnels`, and the compaction record of item 9 from
+   `0003_plan_compaction`). Nothing of a stored plan is edited; a new plan
+   supersedes.
+9. The size of one call, and what is sent (the review's finding, decided by
+   the Lead): **one call stays**; the per-topic generation that spec/03
+   names is not built in this MVP. What is built instead: the measure of
+   one call's input is its UTF-8 byte length plus a framing computed from
+   the real system message — the two prompt files, 3,911 bytes — plus an
+   allowance of 8,192 bytes for the problem list of the one repair; and the
+   budget is the setting `L3_INPUT_BYTES`, 300,000 bytes by default,
+   validated as a positive integer at start-up. A data message over the
+   budget is compacted, deterministically, rung by rung, in this order:
+   first, of each photo, the observations and the object labels are reduced
+   (the first item of each, each cut to its beginning — 1 of them, to 80
+   and 64 characters); then the descriptions are cut to a beginning (200
+   characters); then — the last rung, before a refusal — the topics' titles
+   and summaries and the photo identifiers only: no photo texts, no
+   observations, no objects. The rung measures are placeholders chosen for
+   the shapes at hand, not measured optima. Never rewritten: the topics and
+   their summaries, the memories, the trip context, what the host offers
+   and enforces, and every identifier — the items a rung does not keep
+   leave whole, and what a call was not sent it may not cite (`shown` is
+   what was sent). The first two rungs keep each photo a floor of text
+   (`PHOTO_TEXT_FLOOR`, 48 characters), so the plan is never made blind.
+   A message that even the last rung leaves over the budget is refused with
+   422 `invalid_input`, naming the size against the budget, before anything
+   is sent and before anything is paid; how far the rungs went and the
+   three sizes are kept with the plan (spec/07: nothing is silently
+   truncated). Measured with a corpus shaped like production — the
+   42-character references, one collection (V01) asked for per analysed
+   photo, forty claims of a replan, the topics overlapping at 1.4
+   memberships per photo, the longest texts (`tests/test_l3_scale.py`,
+   printed and pinned) — 1,686,274 bytes whole, 1,322,114 after the first
+   rung, 79,035 at the last, which alone fits the default budget: the
+   second rung, 314,114, is over it. What identical request blocks may be
+   sent once as a type with its references: not built — the runtime prompt
+   of L3 names its input ("topics/objects/descriptions, known claims,
+   capability summary …") without describing the list of what the trip has
+   asked for already — deduplicating it would change the serialized input
+   that the baseline evaluation keeps — and nothing needs it: the pinned
+   sizes leave the room. The limitation is stated: one call, nothing split, the
+   compaction is text and whole items; for the person a refusal means the
+   trip holds more than one call of L3 can plan, and it waits in
+   `planning_interview` until the operator acts — the one real knob is the
+   setting `L3_INPUT_BYTES`; the one repair is handed at most twenty
+   problems (`MAX_REPAIR_PROBLEMS` in `interview.l3_job`), and the failure
+   keeps at most twenty as it did; the budget, the framing
+   and the rung measures are re-tuned at integration, when the real token
+   bound of the model is known from the gateway (spec/07, whose units are
+   estimated tokens, not bytes — the reconciliation is the integration's),
+   and until then the bound is what the tests pin.
+10. The seam for PR-11: `planning.funnels_of(plan)` maps the two orders to
+    the funnel rows they name (and refuses an order naming a funnel the
+    plan does not hold); `planning.variant_for(funnel, stage, chosen)`
+    answers 409 `no_such_stage` for a stage the funnel does not hold
+    instead of a bare error; `planning.barrier` and `planning.overview`
+    read the revision in force from the database first, so a caller's
+    stale trip instance cannot read another revision's limits.
+11. The layout is the agreed one (the architecture review): the plan of the
+    interview belongs to the `interview` app. `interview.l3`,
+    `interview.planning` and `interview.l3_job` are the three modules; the
+    rows are `interview_plan`, `interview_funnel`, `interview_stage` and
+    `interview_questionvariant` — the model of a question variant is
+    `QuestionVariant` — under the app's migrations `0001_plan_funnels`,
+    `0002_plan_tables_written_once` (the written-once function of this app,
+    with its own search path), `0003_plan_compaction` (the compaction
+    record of item 9) and `0004_plan_replacement` (the replacement column
+    and the five-field accepted uniqueness of item 5). The records of what L1 and L2 made, and of
+    claims and memories, stay in `knowledge`, and the plan reads them only
+    through `knowledge.services` (the module map: `knowledge` never imports
+    `interview`). The handler of the operation `l3` is registered by
+    `interview.apps` when the runner of PR-05 and the gateway of PR-06 are
+    integrated. The authority of the phase move
+    `planning_interview -> interviewing` is
+    `interview.services.planning.complete`: it runs inside the transaction
+    that wrote the plan, and a trip that is not waiting for its plan stays
+    where it is. The steps of a funnel may come in any order in the answer:
+    they are stored keyed by their stage number, and the records of a stage
+    carry their number, so the order of the output is never a fact the plan
+    depends on. The abstract bases `Stamped` and `_AppendOnly` are copied
+    into `interview.models` rather than imported across apps; they are
+    lifted to `core` only if a third app needs them.
+12. The subject of a claim draft lies in the scope of its funnel, and a
+    variant that shows photos drafts nothing: one rule judges the subject on
+    both sides — `interview.planning.subject_in_scope`, which the
+    validation of a plan calls here and the session of PR-11 calls when it
+    stores a chosen answer. For a topic funnel the subject is the topic
+    itself, a member photo of it, an object that lies in a member photo, or
+    an observation made on a member photo; for a memory funnel, the memory
+    itself, a topic it stands on, the photos it stands on, and the objects
+    and the observations on those photos; the reserved trip scope, another
+    topic and a memory outside the funnel are outside. What the trip-scope
+    funnel of the trip context drafts is the session's rule to govern. N11
+    of the handoff ("attach claimed favorite to hero selection") is
+    refused at both drafts: an option of a `photo` variant carries no
+    claim draft and no request draft — the choice there is the photo.
+
+13. The job pays the model once per prompt, and only while its revision
+    holds (the fourth round of PR-10). The answer of a call is kept with
+    the job the moment it is paid — the runner's own checkpoint
+    (`jobs.services.checkpoint`), under `l3_answers` on `job.result`,
+    keyed by the hash of the exact prompt under the versions — and
+    read before any call: a delivery that lost the commit after it paid
+    asks nothing again, one prompt of one job is paid for once (as L1 and
+    L2 keep their own). The revision in force is read before every
+    attempt, the repair included (`still_held`), so a trip edited while
+    a refused attempt was on its way pays for no repair; and a refusal
+    the gateway pauses or waits on keeps no failure row — a wait or a
+    refusal of the budget paid nothing the job could use;
+    `result_accepted` means a call of this job was paid for and accepted
+    already: the gateway refuses the second payment, the job pauses for a
+    person and keeps no failure row; the answer is used only from the
+    checkpoint, where the attempt that paid it wrote it.
+
+**Consequences.** The interview starts only from a plan that fits the
+budget its revision keeps, and every later change of the photos, of the
+grouping, of the memories it stands on or of the versions takes it out of
+force without a row being changed (item 5); the next delivery of the same
+identity REPLACES it (item 6) — a new row, the next replacement number,
+naming the plan it took the place of, never a reuse. A refusal of the model names its path and code and is
+kept for the trip; the empty answer is refused twice (the one repair) and
+nothing is stored. `variant_for` cannot be sent to a stage that does not
+exist, and the orders of a plan are read as rows by one helper. The size
+of one call at the top of the range is measured, bounded in a test, and
+compact by rungs: an ordinary trip is sent whole, a trip at the top of the
+range is sent within the budget of one call, and a trip that no rung
+brings within it is refused before the call, with nothing paid. The rules
+version makes a change of a host rule a new configuration, so plans made
+under the old rules are planned again rather than half-checked.
 The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
 authorized total of 5.00 USD, for the live gate of L2, under the owner's
 confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
@@ -2133,3 +2350,23 @@ the module map.**
   `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
   read in ONE function (`gateway.budget.worker_window()`); the default
   window is 120 s, was the constant 90 (L8).
+
+**The final move (2026-12-10).**
+
+- N1's proof: the guard of the answers container at `l3_job.py:323-324`
+  (the numbers of the head that merges) is proved by the sibling of the twin,
+  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
+  which damages the job's `result` into an `l3_answers` that is a list
+  that is not empty — an empty one would be absorbed by the read's own
+  `or {}` at `:322` before the guard is reached. RED first with the guard
+  deleted (the second run FAILED with an `AttributeError`, the job was
+  FAILED), green with it (SUCCEEDED, two asks).
+- L5's exact sentence: `result_accepted` means a call of this job was
+  paid for and accepted already: the gateway refuses the second payment,
+  the job pauses for a person and keeps no failure row; the answer is
+  used only from the checkpoint, where the attempt that paid it wrote it.
+- The live truth: L3's contract is NOT verified live: no live gate of L3
+  has run; the module is tested offline against the contracts of PR-03
+  and stand-ins for the gateway; two tests write their own asset rows,
+  and the tests without stand-ins drive the real runner (PR-05) and the
+  real completer over a scripted transport.
