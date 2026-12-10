@@ -1861,9 +1861,14 @@ may have queued a task, so a retry is never safe on its own.
    URIs of the stripped proxies (no EXIF and no XMP travel — a reference is
    verified to be a picture without either), and `steps: 4` for FLUX.2
    Klein 4B alone. The address is validated before any request is built:
-   only `https`, and no localhost, loopback, private, shared or reserved
-   host — the rule the process holds wherever it requests a URL; the HTTP
-   step itself refuses such an address as its own defence. The key is read
+   the host must be the host of the model snapshot's `api_base` — one
+   comparison of hosts, with no resolver and no spelling of an address that
+   could pass it (F3: `127.0.0.1.nip.io`, `127.1`, `0x7f.0.0.1`,
+   `2130706433`, a name that resolves into a private range, are all refused
+   by it) — and behind that fence the request is asked the rule the process
+   holds wherever it requests a URL: only `https`, and no localhost,
+   loopback, private, shared or reserved host. The HTTP step itself refuses
+   what the road may not post to as its own defence. The key is read
    from the settings at call time and goes to the `Authorization` header
    alone; with no key the attempt is refused (`refused`) before any request
    is built. Polling posts `getResponse` under the same UUID with a bounded
@@ -1910,9 +1915,11 @@ may have queued a task, so a retry is never safe on its own.
    its time the row is recovered by polling the UUID it keeps —
    `getResponse` only, never a second submit, no second row, no second
    reservation — and it settles once, at the reservation its own worker
-   made; a poll that cannot settle it within the deadline leaves the
-   attempt unknown and the delivery is refused `outcome_unknown`. Polls are
-   not attempts.
+   made; a poll that cannot settle it — within the deadline, or by failing
+   as a request (a rate limit, a refusal of the credentials or of the
+   request: a poll polls a task the provider accepted, so it says nothing
+   of the task's fate, F1) — leaves the attempt unknown and the delivery is
+   refused `outcome_unknown`. Polls are not attempts.
 4. **The outcome table** (what the road settles by):
 
    | The provider said | The call's row | The ledger holds | The caller reads | The runner does |
@@ -1936,7 +1943,13 @@ may have queued a task, so a retry is never safe on its own.
    the models the snapshot bills by compute alone; a model billed by a
    fixed candidate price never takes a ceiling in place of its own.
    `config.prices` layers the ceiling over the snapshot for those, and the
-   ceiling is the bound the budget reserves. A document that cannot be read
+   ceiling is the bound the budget reserves. The figure the budget reserves
+   is one per model — `price.per_image`: the operator's ceiling for a
+   compute-billed model, the snapshot's fixed candidate price otherwise —
+   for every size the profile admits, while the snapshot's own
+   measurements triple from 1K to 2K sides: the per-size figures are
+   PR-32's calibration item (L8, recorded here with the figure named). A
+   document that cannot be read
    authorizes nothing. Both settings — the route of item 6 and this path —
    are validated at start-up, read from the settings object the check is
    given.
@@ -1988,18 +2001,20 @@ may have queued a task, so a retry is never safe on its own.
    (`provider_refused`), of the budget, or of a disabled road; an overload
    or a rate limit ran nothing, and its smoke is recorded while the gate
    goes on.
-10. **A redirect is followed only where the road may post.** The HTTP step
-   opens with one opener of the module, built with a redirect handler that
-   asks of every hop the question the first request was asked: `urllib`
-   follows a 30x on its own, with no look at the target it was handed, so
-   the handler refuses any hop the address rule refuses (only https, no
-   local, loop-back, private, shared or reserved host) before the parent
-   builds it, and the step never opens through the global `urlopen`.
+10. **No redirect is followed (F2).** The HTTP step opens with one opener
+   of the module, built with a redirect handler that answers `None` for
+   every 3xx: no hop is built, whatever host the answer names — a redirect
+   would carry the `Authorization` header to it — and the status is read as
+   one answer of the provider (`protocol`, of unknown fate). One request is
+   made; the step never opens through the global `urlopen`. The SDK road's
+   own client holds the same rule (`follow_redirects=False`).
 
 **Consequences.** A task the provider accepted is never settled at zero:
-whatever its polls answer with, its fate is unknown and its estimate stays
-held until a person ends it — a second task is never made for it on its
-own. A delivery whose worker died between the start and the settle costs
+whatever its polls answer with — on the road's own polling and on the
+recovery poll of a dead worker's task alike (F1) — its fate is unknown and
+its estimate stays held until a person ends it; a second task is never made
+for it on its own. A delivery whose worker died between the start and the
+settle costs
 nothing new: the next one polls the UUID the row keeps. The `Retry-After`
 of a 429 HTTP response is not visible through the injectable HTTP step, so
 the wait the runner honours comes from the body's `retryAfter` (the

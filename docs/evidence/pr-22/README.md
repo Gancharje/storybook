@@ -214,6 +214,9 @@ tests of `check_image_endpoint` themselves live in
 `tests/test_gateway_art_transport.py`, which was run as well (it pins
 `_urllib_post` directly). The four new tests stand in
 `test_gateway_transport.py`, after the SDK road's own redirect test.
+(Corrected by the round of 2026-12-10, F2: the handler no longer asks any
+question of any hop and never delegates to the parent — no redirect is
+followed at all; see section 8.)
 
 Red first (`bash lanes/t.sh V tests/test_gateway_transport.py -q
 -p no:cacheprovider -k "redirect_off_https or local_or_private or
@@ -262,3 +265,94 @@ address the road may post to, the check of the first request for every hop;
 `PROGRESS.md` carries the round. `docs/dependencies.md`: nothing was added
 (no new dependency; the opener is the standard library's). Nothing was
 spent and no live call was made; section 1 above still holds for this head.
+
+## 8. The fix round after the second review (F1–F7, L1–L8), 2026-12-10
+
+The second independent review (`pr-22-review-v2.md`, verdict FIX FIRST) was
+built one commit per ruling on head `7158dc7`. Every ruled test was seen
+red on the code before its change, then green. The exact failing lines:
+
+- F1 `test_a_dead_worker_s_poll_that_is_refused_ends_unknown` —
+  `assert ('provider_refused', False) == ('outcome_unknown', False)`; the
+  429 case failed as `rate_limited` — 3 red, then 3 green.
+- F2 `test_a_redirect_is_an_answer_not_a_hop` — `assert road.asked ==
+  [BASE]`, the left side four hops longer: the foreign host was followed —
+  1 red, then 1 green. This test REPLACES the pin of section 7 that a
+  redirect to a foreign host is followed: the ruling, not a weakening.
+- F3 the five spelling addresses and the foreign host — `Failed: DID NOT
+  RAISE ImproperlyConfigured` each — 6 red, then 19 green (the
+  parametrized refusal list). The transport tests' stand-in base address
+  became the host the snapshot's api_base names; no test of the road opens
+  a socket either way.
+- F4 `test_an_accepted_call_is_never_paid_again` — `Failed: DID NOT RAISE
+  ApiError` (the second attempt was paid) — 1 red, then 1 green.
+- F5 `test_a_figure_no_column_keeps_ends_the_call_unknown` —
+  `decimal.InvalidOperation` escaped at `art.py:552` — 1 red, then 1 green.
+- F6 `test_the_person_s_rule_takes_the_longest_attempt_bound` — `Failed:
+  DID NOT RAISE CommandError` (120 s stood past the 90 s vision bound) —
+  1 red, then 1 green.
+- F7 `test_a_reported_cost_settles_the_call_at_it` — `assert '' ==
+  'provider'` — 1 red, then 1 green.
+- L1 `test_the_poll_asks_with_the_time_it_has_left` and
+  `test_the_poll_makes_no_call_past_its_deadline` — `assert 100.0 <= 5.0`
+  and `assert 2 == 1` — 2 red, then green.
+- L2 `test_a_row_written_between_the_read_and_the_write_is_refused_underway`
+  — the raw `IntegrityError ... gateway_call_one_prepared` escaped (the
+  test reads the mapping under its own savepoint, the way a call in
+  autocommit runs), and
+  `test_a_row_settled_between_the_reserve_and_the_start_pays_nothing` —
+  `Failed: DID NOT RAISE ApiError` — 2 red, then 2 green.
+- L3 `test_a_road_that_cannot_be_addressed_is_refused_before_the_row` —
+  `Failed: DID NOT RAISE ConfigError`, both parametrizations — 2 red, then
+  2 green.
+- L4 `test_a_colour_key_is_kept_as_the_alpha_it_names` —
+  `{'alpha_channel': False, 'transparent_pixels': False} != {...: True}` —
+  2 red, then 2 green.
+- L5 `test_a_reported_seed_outside_the_provider_s_bound_names_none` —
+  `assert 4294967296 is None`, `assert -1 is None` — 3 red, then 4 green.
+- L6 `test_the_gate_stops_on_a_refused_picture` — `assert None ==
+  'invalid_output'` — 1 red, then 1 green.
+- L7 `test_a_delivery_of_a_job_whose_revision_moved_pays_nothing` and
+  `test_a_job_of_another_trip_is_refused_before_a_row` — `TypeError: ...
+  unexpected keyword argument 'still_held'` — 2 red, then 2 green.
+- L8 is a record: the per-model figure the budget reserves —
+  `price.per_image`, the operator's ceiling for a compute-billed model, the
+  snapshot's fixed candidate price otherwise — whatever the sides are,
+  while the snapshot's own measurements triple from 1K to 2K; the per-size
+  figures are PR-32's calibration item (ADR-0051, item 5).
+- Tests made exact (one commit): the category named per status instead of
+  compared with the function that produces it; the bomb asserted by its own
+  guard ("does not decode"), not the size rule its declared 30000 x 30000
+  trips anyway; the metadata test answers with text chunks and a profile of
+  the provider's own, so the empty info is the stripping; the ledger's
+  spend and the report's `accepted_outputs` asserted where they never were;
+  the real module opener pinned as holding the checked redirect handler;
+  and the two poll tests drive the categories directly, the deadline one
+  the three failures cannot outlive. The ruling names the mutation as the
+  proof: the poll conversion deleted under the driven tests reads
+  `assert 'rate_limited' == 'timeout'` and `assert ('rate_limited', True)
+  == ('outcome_unknown', False)`; restored exactly, then green. The dead
+  `urlopen` alarm was removed with its ADR sentence — patching the global
+  `urlopen` guarded nothing the module's own opener does not.
+
+The final green run, once, on the round's final tree:
+
+```
+bash lanes/t2.sh V tests/test_gateway_art.py tests/test_gateway_art_transport.py
+     tests/test_gateway_transport.py tests/test_gateway_config.py
+     tests/test_architecture.py tests/test_budget_commands.py
+     tests/test_budget_completer.py -q        → 366 passed            exit 0
+python -m ruff check .                        → All checks passed!    exit 0
+python -m ruff format --check .               → 250 files already formatted
+                                                                      exit 0
+python manage.py makemigrations --check --dry-run
+                                              → No changes detected   exit 0
+python -I tools/test_check_engineering_kit.py → OK (35 tests)         exit 0
+python -I tools/check_engineering_kit.py .    → PASS (285 files hygiene-scanned,
+                                                budget ledger within 5.00 USD)
+                                                                      exit 0
+```
+
+Full suite: not run locally, for CI. `docs/dependencies.md`: nothing was
+added. Nothing was spent and no live call was made; section 1 above still
+holds. The live gate (cap 0.50) remains the Lead's, after this round.
