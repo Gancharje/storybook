@@ -612,9 +612,7 @@ def test_a_width_cut_counts_the_ppi_after_the_crop_and_warns():
             for layout in plan.layouts
         ),
     )
-    fills[context.candidate_id] = render.Fill(
-        kind="raster", image=Image.new("RGB", (1800, 1200))
-    )
+    fills[context.candidate_id] = render.Fill(kind="raster", image=Image.new("RGB", (1800, 1200)))
     result = render.render_book(plan, fills=fills, language="ru")
     placed = next(p for page in result.pages for p in page.placements if p.slot_id == "context")
     assert placed.ppi == pytest.approx(215, abs=3)
@@ -696,27 +694,26 @@ def _fonts():
             "svg_dtd",
         ),
         (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
-            '<script/><rect x="1" y="1" width="58" height="28"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" '
+            'viewBox="0 0 60 30"><script/><rect x="1" y="1" width="58" height="28"/></svg>',
             "svg_element",
         ),
         (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
-            '<image x="1" y="1" width="10" height="10" xlink:href="https://example.com/x.png" '
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" '
+            'viewBox="0 0 60 30"><image x="1" y="1" width="10" height="10" '
+            'xlink:href="https://example.com/x.png" '
             'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>',
             "svg_image",
         ),
         (
-            '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="30mm" viewBox="0 0 90 30">'
-            '<rect x="1" y="1" width="88" height="28"/></svg>',
+            '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="30mm" '
+            'viewBox="0 0 90 30"><rect x="1" y="1" width="88" height="28"/></svg>',
             "svg_size",
         ),
     ],
     ids=["doctype_with_entity_used", "script_element", "remote_image", "wrong_size"],
 )
-def test_a_document_that_is_not_the_writer_s_subset_is_refused_with_its_exact_code(
-    document, code
-):
+def test_a_document_that_is_not_the_writer_s_subset_is_refused_with_its_exact_code(document, code):
     with pytest.raises(svgdraw.SvgRefused) as caught:
         _draw(document=document)
     assert caught.value.code == code
@@ -995,9 +992,7 @@ def _finalized_world_with_glyph(trip, monkeypatch):
 
 
 @pytest.mark.django_db
-def test_a_finalized_plan_whose_text_holds_a_missing_glyph_is_refused_by_name(
-    trip, monkeypatch
-):
+def test_a_finalized_plan_whose_text_holds_a_missing_glyph_is_refused_by_name(trip, monkeypatch):
     """The review's case: a finalized plan whose text holds ``中`` answers
     422 with ``missing_glyph``, no ``BookRender`` row, no stored file."""
     trip = _finalized_world_with_glyph(trip, monkeypatch)
@@ -1011,9 +1006,7 @@ def test_a_finalized_plan_whose_text_holds_a_missing_glyph_is_refused_by_name(
 
 
 @pytest.mark.django_db
-def test_through_the_runner_a_render_refusal_carries_its_code_and_is_not_retried(
-    trip, monkeypatch
-):
+def test_through_the_runner_a_render_refusal_carries_its_code_and_is_not_retried(trip, monkeypatch):
     """The review's through-the-runner case: the failure carries the code,
     retryable false, one attempt."""
     trip = _finalized_world_with_glyph(trip, monkeypatch)

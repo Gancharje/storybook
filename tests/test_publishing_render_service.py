@@ -512,7 +512,9 @@ def map_world(trip, *, suffix: str):
             "role": role,
             "subject_ref": request.subject_ref,
             "origin": origin,
-            "content_hash": hashlib.sha256(payload or SAMPLE_TEXTS[component_type].encode()).hexdigest(),
+            "content_hash": hashlib.sha256(
+                payload or SAMPLE_TEXTS[component_type].encode()
+            ).hexdigest(),
             "provenance": {},
             "source_refs": [],
             "review_status": "accepted",
@@ -521,7 +523,12 @@ def map_world(trip, *, suffix: str):
             Component.objects.create(text=SAMPLE_TEXTS[component_type], **fields)
         else:
             Component.objects.create(
-                file_key=storage.save(trip.pk, "art", payload, suffix if candidate_id == vector_id else "png"),
+                file_key=storage.save(
+                    trip.pk,
+                    "art",
+                    payload,
+                    suffix if candidate_id == vector_id else "png",
+                ),
                 geometry={} if candidate_id == vector_id else {"target": [2000, 1400]},
                 **fields,
             )
@@ -538,14 +545,14 @@ def test_the_stored_svg_of_a_map_draws_vector_operators(trip):
     service.finalize_plan(trip)
     rendered = service.render_trip(trip)
     map_index = next(
-        page["index"]
-        for page in rendered.manifest["render"]["pages"]
-        if page["template"] == "M01"
+        page["index"] for page in rendered.manifest["render"]["pages"] if page["template"] == "M01"
     )
     reader = PdfReader(io.BytesIO(_stored_pdf(rendered)))
     page = reader.pages[map_index]
     xobjects = page.get("/Resources", {}).get("/XObject") or {}
-    images = [name for name, ref in xobjects.items() if ref.get_object().get("/Subtype") == "/Image"]
+    images = [
+        name for name, ref in xobjects.items() if ref.get_object().get("/Subtype") == "/Image"
+    ]
     assert images == [], images  # no raster stands for the map
     data = page.get_contents().get_data().decode("latin-1")
     assert re.search(r"(?m)^\S", data) and ("re" in data or "\nm\n" in data or " c\n" in data)

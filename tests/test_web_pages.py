@@ -433,10 +433,10 @@ def test_a_stored_svg_is_an_attachment_no_browser_runs(private_media):
     maria = User.objects.create_user("maria", password=PHRASE)
     trip = services.create_trip(maria, language="en", consent=True)
     drawing = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="92mm" '
-        'viewBox="0 0 120 92"><rect x="1" y="1" width="118" height="90" '
-        'fill="#f7f4ee"/></svg>'
-    ).encode("utf-8")
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="92mm" '
+        b'viewBox="0 0 120 92"><rect x="1" y="1" width="118" height="90" '
+        b'fill="#f7f4ee"/></svg>'
+    )
     key = stored(private_media, trip, drawing, "art", "svg")
     response = page_client(maria).get(f"/trips/{trip.id}/files/{key}")
     assert response.status_code == 200
