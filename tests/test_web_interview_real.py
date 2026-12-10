@@ -24,6 +24,7 @@ from tests.l2 import runs_the_handler
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current
 from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_interview_kit import new_key as new_key
 from tests.test_interview_kit import spicy as spicy
 from tests.test_web_interview import (
     WORDS,
@@ -91,6 +92,36 @@ def test_a_story_is_saved_on_a_trip_whose_questions_are_not_ready(en_trip):
     page = Screen(followed.content.decode("utf-8"))
     assert page.notices() == [WORDS["en"]["not_analysed"], WORDS["en"]["saved"]]
     assert page.said(WORDS["en"]["waiting"], "h1")
+
+
+def test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session(en_trip):
+    """The page follows the SESSION's refusal and strips on its own: the
+    shared ``unstorable()`` (``travelbook/core/text.py``) keeps a soft hyphen
+    (U+00AD) and a zero-width space (U+200B) as typed, so the session refuses
+    them and names ``text``; the page removes them from a story before it is
+    sent, comes back to ``?after=saved&note=stripped``, and the story that is
+    kept holds neither character."""
+    raw = "A story\u00ad with\u200b a zero-width space and a soft hyphen."
+    client = page_client(en_trip.owner)
+    fields = screen_of(client, en_trip).fields("story")
+    posted = client.post(page_url(en_trip, "story"), {**fields, "text": raw})
+    assert posted.status_code == 302
+    assert posted.url == page_url(en_trip, "?after=saved&note=stripped")
+    followed = client.get(posted.url)
+    assert followed.status_code == 409
+    page = Screen(followed.content.decode("utf-8"))
+    assert page.notices() == [
+        WORDS["en"]["not_analysed"],
+        f'{WORDS["en"]["saved"]} {WORDS["en"]["stripped"]}',
+    ]
+    kept = Answer.objects.get(trip=en_trip, kind=Answer.Kind.STORY).text
+    assert "\u00ad" not in kept and "\u200b" not in kept
+    # The very same words, given straight to the session: 422, naming ``text``.
+    with pytest.raises(ApiError) as caught:
+        services.story(en_trip, text=raw, idempotency_key=new_key())
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert "text" in (error.details or {})
 
 
 def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
