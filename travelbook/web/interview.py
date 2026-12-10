@@ -567,6 +567,11 @@ def answer(request, trip_id):
             field="answer_refused" if "text" in (error.details or {}) else None,
             status=error.status,
         )
+        if form.removed:
+            # The words that came back had the invisible characters taken out
+            # of them: the screen says so with the refusal, as it does when
+            # the answer was stored.
+            context["stripped"] = True
         return render(request, TEMPLATE, context, status=status)
     if form.removed:
         return _back(trip.id, note=STRIPPED)

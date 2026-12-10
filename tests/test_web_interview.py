@@ -921,6 +921,34 @@ def test_invisible_characters_are_removed_and_the_screen_says_so(session, owner,
     assert told["text"] == "У водымы сидели до темноты."
 
 
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_a_refused_answer_with_invisible_characters_says_they_were_removed(
+    monkeypatch, session, owner, language
+):
+    """The sentence of the removed characters is said on a refusal too: the
+    session refuses an answer whose words held a soft hyphen, and the screen
+    that comes back with the words says both — what was refused, and what the
+    page did with the text before it sent it."""
+    trip = trips.create_trip(owner, language=language, consent=True)
+    client = page_client(trip.owner)
+    for _ in range(3):
+        answer_something(client, trip)
+    monkeypatch.setattr(
+        services,
+        "answer",
+        refused(
+            unprocessable(
+                "invalid_input", standin.NOT_OFFERED, {"option_ids": [standin.NOT_OFFERED]}
+            )
+        ),
+    )
+    response = send(client, trip, "answer", text="Уютно" + "\u00ad" + " и тепло.")
+    assert response.status_code == 422
+    page = Screen(response.content.decode("utf-8"))
+    assert page.notices() == [f"{WORDS[language]['invalid']} {WORDS[language]['stripped']}"]
+    assert page.written("textarea", **{"id": "iv-answer-text"}) == ["\nУютно и тепло."]
+
+
 def test_a_text_the_eye_can_read_is_sent_as_typed(session, en_trip):
     client = page_client(en_trip.owner)
     for _ in range(3):
