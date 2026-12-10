@@ -2,7 +2,9 @@
 
 A layer never writes the row of a job. It enqueues work by its logical key,
 keeps what a paid call gave it before it commits (``checkpoint``), asks how
-a trip is doing (``progress``), and stops or resumes one job. The runner owns
+a trip is doing (``progress``), reads the newest job of an operation and
+whether one runs (``newest_of``, ``running_before``), and stops or resumes
+one job. The runner owns
 the lease, the attempts, the pause and the compare-and-set of the commit
 (``travelbook.jobs.runner``).
 
@@ -31,7 +33,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, transaction
-from django.db.models import Count
+from django.db.models import Count, Q, Subquery
 
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
@@ -464,15 +466,19 @@ def newest_of(trip, operation) -> dict | None:
     return None if row is None else {**_summary(row), "payload": row["payload"]}
 
 
-def another_running(trip, operation, job_id) -> bool:
-    """Whether a job of ``operation`` on the trip other than ``job_id`` is
-    running under a lease that has not run out -- read without a lock.
+def running_before(trip, operation, job_id) -> bool:
+    """Whether a job of ``operation`` on the trip that started before the job
+    ``job_id`` did is running under a lease that has not run out -- read
+    without a lock; False for a job that is no row of the database.
 
     For a layer whose work on one trip is held by one attempt at a time,
-    whatever job asks for it: a job is running from its claim to its end,
-    and one whose worker died stops running when its lease runs out. Of two
-    jobs delivered at once the one claimed later sees the other here, asks
-    nothing, and lets the runner ask it again (a wait of the runner's)."""
+    whatever job asks for it. A job is running from its claim to its end --
+    ``started_at`` is the moment of the claim -- and one whose worker died
+    stops running when its lease runs out. So the job that started first
+    never waits, two jobs can never wait on each other, and of two jobs
+    delivered at once the one claimed later waits: it asks nothing and lets
+    the runner ask it again (a wait of the runner's)."""
+    started = Subquery(Job.objects.filter(pk=job_id).values("started_at"))
     return (
         Job.objects.filter(
             trip_id=trip.pk,
@@ -480,7 +486,7 @@ def another_running(trip, operation, job_id) -> bool:
             status=Status.RUNNING,
             lease_expires_at__gt=clock.now(),
         )
-        .exclude(pk=job_id)
+        .filter(Q(started_at__lt=started) | Q(started_at=started, pk__lt=job_id))
         .exists()
     )
 
@@ -698,7 +704,6 @@ __all__ = [
     "FIELDS",
     "OPEN",
     "TO_RETRY",
-    "another_running",
     "cancel",
     "cancel_all",
     "checkpoint",
@@ -713,4 +718,5 @@ __all__ = [
     "resume",
     "retry",
     "revision_advanced",
+    "running_before",
 ]
