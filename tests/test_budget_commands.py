@@ -1855,6 +1855,67 @@ def test_the_l2_probe_says_when_the_trip_already_holds_its_grouping(
 
 
 @pytest.mark.django_db(transaction=True)
+def test_an_older_grouping_is_not_this_runs_proof(
+    caps, world, trip, private_media, monkeypatch
+):
+    """(M1 of the gate round) A trip that already holds an accepted grouping
+    of an earlier input, whose revision then advances: the new job's only
+    call is refused by the budget, no new grouping is written, and the job is
+    PAUSED with the reason. The older accepted row is not this run's proof --
+    the gate used to print the LATEST row with ``accepted_in_this_run: true``
+    and exit 0, because it never read the job's own status; ruled: the job's
+    own state and the overlap of the grouping's calls with this run's call
+    rows decide, so the gate exits at 1 and the document says an older
+    grouping is not this run's."""
+    from tests.l2 import cover
+
+    from travelbook.knowledge.models import Grouping
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    # An accepted grouping of an EARLIER input stands on the trip: another
+    # generation, under other versions.
+    Grouping.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        input_hash="3" * 64,
+        status=Grouping.Status.ACCEPTED,
+        model_call_ids=[str(uuid.uuid4())],
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        snapshot={"mode": "whole", "chunks": [], "assets": []},
+    )
+    move_on(trip)  # the revision advances: the new job is of a later revision
+
+    script = Scripted(
+        answer(
+            json.dumps(cover([f"asset:a{number:03d}" for number in range(3)])),
+            usage=Usage(1000, 100),
+        )
+    )
+    monkeypatch.setattr(
+        runtime,
+        "fixture_completer",
+        lambda directory: make_completer(transport=script, guard=Guard(refuse={1})),
+    )
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    ):
+        out, code = the_l2_probe_printed("--offline", "--trip", str(trip.id))
+
+    document = json.loads(out)
+    assert document["job"]["status"] == "paused"
+    assert document["job"]["reason"]  # the budget's sentence, kept for the person
+    assert document["grouping"]["status"] is None  # no grouping of this run's calls
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert document["grouping"]["older"] is True
+    [call] = document["calls"]
+    assert (call["status"], call["error_category"]) == ("failed", "budget")
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_prints_the_reason_of_a_paused_job(
     caps, world, trip, private_media, monkeypatch
 ):

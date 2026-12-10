@@ -121,6 +121,20 @@ def call_rows_of(job_id: Any) -> dict[str, Any]:
     return {"calls": rows, "cost_usd": budget.text(total)}
 
 
+def call_ids_of(job_id: Any) -> list[str]:
+    """The database ids of the call rows of one job, as the grouping that
+    took them names them (``model_call_ids`` of ``knowledge``). Read on the
+    gateway's public face, beside ``call_rows_of``."""
+    from travelbook.gateway.models import ModelCall
+
+    return [
+        str(row[0])
+        for row in ModelCall.objects.filter(job_id=job_id)
+        .order_by("created_at", "attempt")
+        .values_list("id")
+    ]
+
+
 def stage(label: str) -> Any:
     """The development stage the calls of the block are made under (the
     budget's own frame): the stage cap of the guard, and the label on the

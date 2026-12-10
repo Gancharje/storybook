@@ -22,8 +22,11 @@ the photos in scope and their accepted analyses of L1, the job's status and
 code (and the runner's ``reason`` when it paused), the grouping's status,
 its themes as ids with member counts, the photos outside every theme, the
 chunks and their sizes, every ModelCall row of the job with its outcome and
-cost, and their sum. It exits 0 only when a grouping was accepted by THIS
-run's calls; anything else exits 1, with the document printed all the same.
+cost, and their sum. It exits 0 only when THIS run's job SUCCEEDED and the
+grouping its calls made is accepted: a paused, failed or stale job proves
+nothing, and an older grouping of the trip -- however recent -- is another
+run's, never this one's. Anything else exits 1, with the document printed
+all the same.
 A gate that cannot start says why and exits without a document, never a
 traceback; a mid-run error is a CommandError. Nothing of what the model
 answered reaches the document or a log.
@@ -196,7 +199,19 @@ def run(
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     calls = runtime.call_rows_of(job.pk)
     asked = len(calls["calls"]) if made else 0
-    kept = Grouping.objects.filter(trip_id=anchor).order_by("created_at", "id").last()
+    # The grouping of THIS run's calls, if any: the one whose calls are
+    # contained in the call rows of this run's job -- chosen by that overlap,
+    # never by "latest", which an older grouping of the trip would steal
+    # (M1). A failed attempt records no id of its own (the call that failed
+    # answered nothing), so its row carries no calls and is still the run's.
+    kept = (
+        Grouping.objects.filter(
+            trip_id=anchor, model_call_ids__contained_by=runtime.call_ids_of(job.pk)
+        )
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    older = Grouping.objects.filter(trip_id=anchor).order_by("created_at", "id").last()
     themes: list[dict[str, Any]] = []
     outside: list[str] = []
     chunks: list[dict[str, Any]] = []
@@ -243,8 +258,16 @@ def run(
             "id": None if kept is None else str(kept.id),
             "status": None if kept is None else kept.status,
             "accepted_in_this_run": (
-                made and kept is not None and kept.status == "accepted" and bool(calls["calls"])
+                made
+                and row["status"] == "succeeded"
+                and kept is not None
+                and kept.status == "accepted"
+                and bool(calls["calls"])
             ),
+            # An older grouping of the trip is another run's proof, never
+            # this one's: when no grouping of this run's calls stands, the
+            # document says so, with the state the job ended in above.
+            "older": older is not None and (kept is None or older.id != kept.id),
             "mode": mode,
             "chunks": chunks,
             "themes": themes,
