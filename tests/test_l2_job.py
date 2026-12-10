@@ -484,6 +484,106 @@ def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
         ]
 
 
+def test_a_kept_answer_whose_model_call_id_is_a_list_is_not_kept_and_the_call_is_asked_again(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(The twin of PR-10's L3) An entry of the job's checkpoints whose
+    ``model_call_id`` is a list, not a uuid -- the read raised an
+    ``AttributeError`` the old guard did not catch -- is treated as not kept:
+    the call is asked again and the accepted grouping names the fresh answers
+    alone."""
+    from tests.l2 import in_threes
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 6)
+    boom = RuntimeError("the worker died after the second chunk")
+    # Attempt 1 pays for the first chunk and dies on the second; attempt 2
+    # asks the whole plan again -- the damaged entry is not kept.
+    gateway = Gateway(in_threes, boom, answering(), answering(), answering())
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(checkpointed_handler(gateway), "l2")
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        job, made = services.enqueue(trip, operation="l2")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+        row = support.fresh(job)
+        kept = row.result.get(l2_job.ANSWERS_KEY) or {}
+        [first_key] = kept
+
+        # The stored answer of the first chunk is damaged on the row: its
+        # model call id is a list, no uuid -- the shape the old guard let
+        # escape as an AttributeError.
+        Job.objects.filter(pk=job.pk).update(
+            result={
+                l2_job.ANSWERS_KEY: {
+                    first_key: {"data": kept[first_key]["data"], "model_call_id": []}
+                }
+            }
+        )
+        services.retry(trip, job.pk)
+        assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+        asked_selectors = [prompt.selector for prompt in gateway.asked]
+        assert asked_selectors == [
+            "chunk:1/2",
+            "chunk:2/2",
+            "chunk:1/2",
+            "chunk:2/2",
+            "reconciliation",
+        ]
+        grouping = Grouping.objects.get(trip=trip, status="accepted")
+        assert grouping.model_call_ids == [
+            str(answer.model_call_id) for answer in gateway.answers[1:]
+        ]
+
+
+def test_an_answers_container_that_is_a_list_is_treated_as_empty(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(PR-09 part C) An answers container of the job's checkpoints that is a
+    list, not a mapping, is treated as empty: nothing is kept from it, the
+    call is asked again -- two asks in all -- and the accepted grouping names
+    the fresh answer alone; the read escapes no exception to the runner."""
+    from travelbook.knowledge import grouping as grouping_services
+    from travelbook.knowledge.models import Grouping
+
+    Corpus(world, trip, photos, 3)
+    real_apply = grouping_services.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(grouping_services, "apply", dies_once)
+    # Attempt 1 pays for the one call of the corpus and dies on the write;
+    # attempt 2 -- the container is empty, nothing kept -- asks it again.
+    gateway = Gateway(answering(), answering())
+    # The start registered l2; this test runs its own handler under the name.
+    job_registry._handlers.pop("l2", None)
+    handlers(checkpointed_handler(gateway), "l2")
+    job, made = services.enqueue(trip, operation="l2")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l2_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The answers container of the job is damaged on the row: a list, not
+    # the mapping the read of the kept answers expects.
+    Job.objects.filter(pk=job.pk).update(result={l2_job.ANSWERS_KEY: []})
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # Nothing was kept from the damaged container: the corpus was asked again
+    # (the second of the two asks) and its fresh answer alone is in the
+    # accepted grouping.
+    assert len(gateway.asked) == 2
+    grouping = Grouping.objects.get(trip=trip, status="accepted")
+    assert grouping.model_call_ids == [str(gateway.answers[1].model_call_id)]
+
+
 def test_the_runner_enters_the_handler_outside_any_transaction(trip, broker, frozen, handlers):
     """The handler of a job pays, so the runner enters it outside any
     transaction (PR-05): the handler of this test says where it ran."""
