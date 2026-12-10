@@ -73,6 +73,8 @@ jobs:
       - run: uv sync --locked
       - run: .venv/bin/ruff check .
       - run: .venv/bin/ruff format --check .
+      - name: The script of the interview parses
+        run: node --check travelbook/web/static/web/interview.js
       - name: Makefile targets parse
         run: make -n setup check audit up down
 
