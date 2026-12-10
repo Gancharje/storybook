@@ -786,6 +786,76 @@ def test_a_foreign_host_is_refused_before_any_request(settings, monkeypatch):
         transport._urllib_post("https://mirror.provider.invalid/v1", {}, b"{}", 1.0)
 
 
+class _SilentAnswer:
+    """What the step's opener answers when a fence let a request through: a
+    plain 200 with no body. The green code never asks it -- the fences
+    refuse first -- so a test reaches it only when a fence opened."""
+
+    status = 200
+
+    def read(self, amount: int = -1) -> bytes:
+        return b"{}"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class _SilentOpener:
+    def open(self, request, timeout=None):
+        return _SilentAnswer()
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        pytest.param("", id="the-empty-answer"),
+        pytest.param("config-error", id="the-config-error"),
+    ],
+)
+def test_the_fence_fails_closed_when_the_snapshot_names_no_api_base(
+    settings, monkeypatch, snapshot
+):
+    """M1: the first fence fails CLOSED. When the snapshot names no
+    readable ``api_base`` -- the empty answer, or the ``ConfigError`` of a
+    snapshot that cannot be read -- the image road is refused by name: a
+    base the address rule alone would pass (a name that resolves into a
+    private range) is refused through the check the configuration serves
+    and again in the step that posts. Both uses of the fences answer
+    through the one fence, and nothing is posted to such a base."""
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.RUNWARE_BASE_URL = "https://127.0.0.1.nip.io/v1"
+
+    def no_base():
+        if snapshot == "config-error":
+            raise transport.config.ConfigError("the snapshot cannot be read")
+        return ""
+
+    monkeypatch.setattr(transport.config, "api_base", no_base)
+    monkeypatch.setattr(transport, "_opener", _SilentOpener())
+    with pytest.raises(ImproperlyConfigured, match="snapshot names none"):
+        transport.check_image_endpoint(settings.RUNWARE_BASE_URL)
+    with pytest.raises(ValueError, match="snapshot names none"):
+        transport._urllib_post(settings.RUNWARE_BASE_URL, {}, b"{}", 1.0)
+
+
+def test_a_forbidden_snapshot_base_is_still_refused_by_the_address_fence(
+    settings, monkeypatch
+):
+    """M1 (c): the host fence agrees when the snapshot's own ``api_base``
+    names the forbidden address itself -- and the address fence refuses it
+    behind it: the one host the snapshot names is still asked the rule the
+    process holds wherever it requests a URL, and no spelling of a
+    forbidden address is ever posted to."""
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.RUNWARE_BASE_URL = "https://127.0.0.1/v1"
+    monkeypatch.setattr(transport.config, "api_base", lambda: "https://127.0.0.1/v1")
+    with pytest.raises(ImproperlyConfigured, match="no local, private or reserved"):
+        transport.check_image_endpoint(settings.RUNWARE_BASE_URL)
+
+
 def test_the_http_step_itself_refuses_an_address_of_no_public_https(settings):
     """The last defence is the step that posts: whatever a caller hands it,
     it opens no socket to a local, private or reserved address."""

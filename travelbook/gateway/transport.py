@@ -727,13 +727,22 @@ def _base_host_fault(url: str) -> str | None:
     ``api_base`` and to no other -- one comparison of hosts, with no
     resolver and no spelling of an address that could pass it (F3). The
     address rule stays behind it as the second fence. When the snapshot
-    names no readable ``api_base``, the address rule stands alone."""
+    names no readable ``api_base`` -- the empty answer, or the
+    ``ConfigError`` of a snapshot that cannot be read -- the image road is
+    refused by name (M1): the host is the snapshot's alone to name, and no
+    other fence answers for a snapshot that names none."""
     try:
         base = config.api_base()
     except ConfigError:
-        return None
+        return (
+            "the image road posts to the host of the model snapshot's api_base, "
+            "and the snapshot names none"
+        )
     if not base:
-        return None
+        return (
+            "the image road posts to the host of the model snapshot's api_base, "
+            "and the snapshot names none"
+        )
     host = (urllib.parse.urlsplit(url).hostname or "").strip().rstrip(".").lower()
     named = (urllib.parse.urlsplit(base).hostname or "").strip().rstrip(".").lower()
     if host != named:
@@ -746,7 +755,9 @@ def check_image_endpoint(url: str) -> str:
     configuration cannot serve a call to one it may not: ``ConfigError``.
     The host must be the host of the snapshot's ``api_base`` -- the one
     address the snapshot was read for (F3); the address rule stands behind
-    that."""
+    that. A snapshot that names no readable ``api_base`` names no address
+    the road may post to: the fence answers the fault, before any request
+    (M1)."""
     fault = _base_host_fault(url) or _endpoint_fault(url)
     if fault is not None:
         raise ConfigError(f"RUNWARE_BASE_URL: {fault}")
