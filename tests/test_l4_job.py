@@ -10,11 +10,13 @@ is asked twice; a budget refusal pauses the job and keeps no failure of the
 extraction; and the answer of a paid call is kept with the job before the
 write, so a worker that dies between the two pays nothing again.
 
-The lease of a job, the attempts ending, the deferral behind an older live
-one and the ends the runner writes are the runner's on ``main``; the tests
-of the runner hold them (``tests.test_jobs_services``,
-``tests.test_jobs_worker``) and this file does not rewrite them. The photos,
-their analyses, the grouping and the plan are real, as the answers are
+The lease of a job, the attempts ending and the ends the runner writes are
+the runner's on ``main``; the tests of the runner hold them
+(``tests.test_jobs_services``, ``tests.test_jobs_worker``) and this file
+does not rewrite them. One road of the extraction for a trip -- a job that
+finds another extraction of its trip in flight waits and asks nothing -- is
+this file's own, said in its last section. The photos, their analyses, the
+grouping and the plan are real, as the answers are
 (``tests.test_interview_kit``, ``tests.l4``). The gateway is stood in for by
 ``tests.l1.Gateway``, which runs the validators the layer gave it. No model
 is called.
