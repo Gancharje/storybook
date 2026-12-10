@@ -1582,3 +1582,34 @@ def test_a_kept_answer_under_another_prompt_version_is_asked_again(
     (plan,) = EditorialPlan.objects.all()
     assert plan.prompt_version == version_b
     assert plan.input_hash == build_input(sparse()).input_hash
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_fence_before_the_call_holds_the_revision_too(trip, broker, handlers):
+    """The fence the gateway runs before every attempt of the call, the
+    repair included, holds only when the lease is ours AND the trip stands in
+    the revision the job was made for (F6) -- not the lease alone. A revision
+    that moved between the claim and the call is not paid: the fence refuses,
+    and nothing is asked of the model."""
+    asked = []
+
+    def mover(prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
+        # A command of the person lands while the model is being asked.
+        with transaction.atomic():
+            number = trip.current_revision + 1
+            Revision.objects.create(
+                trip=trip, number=number, reason=Revision.Reason.CREATED, limits={}
+            )
+            Trip.objects.filter(pk=trip.pk).update(current_revision=number)
+        if still_held is not None and job is not None:
+            still_held(job)  # the fence: raises when the job can no longer pay
+        asked.append(prompt)
+        return Answer(
+            data=handoff.example("l5_plan"), model_call_id=uuid.uuid4(), usage={}, cost_usd=None
+        )
+
+    operation = handlers(plan_handler(mover, lambda *_: sparse()))
+    job = support.queued(trip, operation)
+    tasks.run(str(job.pk))
+    assert asked == []  # the call was not paid: the fence refused it
+    assert EditorialPlan.objects.count() == 0

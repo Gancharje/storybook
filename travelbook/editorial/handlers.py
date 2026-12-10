@@ -51,12 +51,15 @@ KEPT = "plan_answer"
 
 
 def _held(job: Job) -> None:
-    """409 when this worker no longer holds the job: the jobs services answer
-    whether the lease is ours, and a handler refuses before the money, not
-    only after the write. The words are the fence's own (``LOST_MESSAGE``);
-    the read goes through the job's row, never through the instance."""
+    """The fence of a paid call: it holds only when the lease is ours AND the
+    trip stands in the revision the job was made for (F6) -- not the lease
+    alone. 409 when either says no, before the money and not only after the
+    write: the jobs services answer whether the lease is ours (the words are
+    the fence's own, ``LOST_MESSAGE``), the trips service answers whether the
+    revision is the one in force."""
     if not jobs.lease_is_ours(job):
         raise conflict(jobs.LOST_MESSAGE, {"job_id": str(job.id)})
+    trips.revision_in_force(job.trip, expected_revision=job.revision)
 
 
 def plan_handler(
