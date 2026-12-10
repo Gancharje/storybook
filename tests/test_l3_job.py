@@ -19,6 +19,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test import override_settings
 from django.utils import timezone
 
+from tests import test_jobs_support as support
 from tests.l1 import Gateway, Photos, codes, delete_trip, key_of
 from tests.l2 import Job, Model, in_threes, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -36,6 +37,7 @@ from tests.l3 import (
     run,
 )
 from tests.l3 import models_in_settings as models_in_settings
+from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
@@ -50,6 +52,11 @@ from travelbook.trips.models import Asset, Trip
 # job's path, and the handler refuses a paid call inside a transaction: the
 # tests run outside one, as the tests of L1 and L2 do.
 pytestmark = [pytest.mark.django_db, runs_the_handler]
+
+# The broker of a test, the fixed clock of the jobs and the registration of
+# a handler of a test, as the tests of the jobs share them
+# (`tests.test_jobs_support`).
+broker, frozen, handlers = support.broker, support.frozen, support.handlers
 
 ACCEPTED, FAILED = "accepted", "failed"
 BACK = "$.funnels[1].steps[2].variants[0].next_stage"
@@ -271,6 +278,7 @@ def test_what_the_interview_recorded_since_does_not_make_the_model_call_again(bo
                 "revision": 1,
                 "payload": {"spent_steps": 4, "selected_heroes": [book.aliases[P02]]},
                 "attempts": 1,
+                "result": {},
             },
         )()
     )
@@ -580,6 +588,293 @@ def test_an_answer_that_is_not_one_json_object_is_refused_and_kept(book):
     )
     assert [problem["code"] for problem in found.failure["problems"]] == ["not_json"]
     assert counts(trip)[:2] == (0, 1)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt(book):
+    """(the twin of the base's tests of L1 and L2, the live probe of
+    2026-12-09) The provider answers bare JSON only when the request carries
+    the JSON output format; without it the answer comes back inside a
+    Markdown fence, the parser refuses it, and every paid attempt is spent
+    for nothing. The handler asks the logical call inside the gateway's own
+    frame, so the first attempt AND the repair carry the format -- it is part
+    of what the logical call is."""
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    script = Scripted(
+        answer(NOT_JSON),
+        answer(json.dumps(about_prompt_of(book)), usage=Usage(1000, 200)),
+    )
+    handler = l3_job.make_handler(make_completer(transport=script))
+    job = JobRow.objects.create(
+        trip=book.trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+    )
+    result = handler(job)
+
+    assert result["reused"] is False
+    assert len(script.requests) == 2  # the call and its one repair
+    asked = {"type": "json_object"}
+    assert script.requests[0].response_format == asked
+    assert script.requests[1].response_format == asked
+    assert counts(book.trip)[:2] == (1, 0)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(world, trip, photos):
+    """(M1 of review v6, the twin of the base's tests of L1 and L2) The
+    ``still_held`` the handler hands the real completer is the same read of
+    the revision in force as the one the call is opened with, run before
+    every paid attempt -- the repair included. The first answer is not one
+    JSON object; while the repair is prepared the revision moves on: the
+    repair asks nothing -- one request, one row of the call, 409, and no
+    plan stored."""
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    class MovesRevision(Scripted):
+        """A scripted transport that moves the trip on while it serves its
+        answer: the revision the job was made for is no longer in force by
+        the time the call's repair is prepared."""
+
+        def __init__(self, *script, trip):
+            super().__init__(*script)
+            self._trip = trip
+
+        def complete(self, request):
+            move_on(self._trip)
+            return super().complete(request)
+
+    book = Grouped(world, trip, photos)
+    transport = MovesRevision(
+        answer(NOT_JSON),
+        answer(json.dumps(about_prompt_of(book)), usage=Usage(100, 20)),
+        trip=trip,
+    )
+    handler = l3_job.make_handler(make_completer(transport=transport))
+    job = JobRow.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+    )
+    with pytest.raises(ApiError) as caught:
+        handler(job)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    # The 409 is the hook's (L1's assertion): the details name the revision
+    # in force and the one the job was made for.
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    # The repair was never asked: the revision moved on before it was paid.
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.count() == 1
+    assert counts(trip)[:2] == (0, 0)
+
+
+def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(book, monkeypatch):
+    """(M2 of review v6, the twin of L2's checkpoint tests) The answer of the
+    call is kept with the job (``services.checkpoint``) the moment it is paid
+    for -- before the plan is committed. A run that lost the commit after it
+    paid asks nothing again: the next run commits what the first paid for,
+    and the completer is asked once, never twice (PR-07's note (c), as L2
+    keeps a chunk it paid for)."""
+    from travelbook.jobs import services as job_services
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
+
+    trip = book.trip
+    real_apply = planning.apply
+    committed = {"apply": 0}
+
+    def raises_once(trip_, response, **given):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died before the plan was committed")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", raises_once)
+    gateway = Model(about)
+    handler = l3_job.make_handler(gateway, model_id=MODEL, checkpoint=job_services.checkpoint)
+    job = JobRow.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+        attempts=1,
+        status=Status.RUNNING,
+        lease_owner="worker-of-the-test",
+        lease_expires_at=timezone.now() + timezone.timedelta(seconds=60),
+    )
+
+    with pytest.raises(RuntimeError, match="died before"):
+        handler(job)
+    assert gateway.calls == 1
+
+    result = handler(job)
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 1))
+    assert gateway.calls == 1  # the second run asked nothing again
+
+
+def test_an_answer_kept_under_another_model_is_not_kept(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(M1 of review v7, the twin of L2's binding test) The checkpoint of a
+    paid call is bound to the model, the prompt version and the configuration
+    (``_prompt_key``): the model changed between two attempts, so what the
+    first attempt paid for under model A is not kept for the second, which
+    asks again under model B -- the plan is never stamped with model B over
+    an answer model A gave."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    first = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(first, model_id="model-a", checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The model changed under the same job: nothing of model A is kept.
+    second = Model(about)
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(second, model_id="model-b", checkpoint=services.checkpoint), "l3")
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    assert len(second.asked) == 1  # the kept answer of model A was not reused
+    plan = kept_plan(trip)
+    assert plan.model_id == "model-b"
+    assert plan.model_call_ids == [str(second.answers[0].model_call_id)]
+
+
+def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(M1 of review v7, the twin of L2's W4 test) An entry of the job's
+    checkpoints that cannot be read again is treated as not kept: the call is
+    asked again -- the damaged entry never blocked the job -- and the answer
+    then written takes its place on the checkpoint."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    gateway = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(gateway, model_id=MODEL, checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    [first_key] = kept
+
+    # The stored answer of the call is damaged on the row: its model call id
+    # is a list, no uuid -- the shape the read of a kept entry raised on with
+    # an AttributeError the old guard did not catch.
+    JobRow.objects.filter(pk=job.pk).update(
+        result={
+            l3_job.ANSWERS_KEY: {first_key: {"data": kept[first_key]["data"], "model_call_id": []}}
+        }
+    )
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # The damaged entry was not kept: the call was asked again (once), and
+    # the accepted plan names the fresh answer alone -- never the damaged
+    # entry's.
+    assert len(gateway.asked) == 2
+    plan = kept_plan(trip)
+    assert plan.model_call_ids == [str(gateway.answers[1].model_call_id)]
+
+
+def test_an_answers_container_that_is_a_list_is_treated_as_empty(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(N1 of review v8, the sibling of the twin) An answers container of the
+    job's checkpoints that is a list, not a mapping, is treated as empty:
+    nothing is kept from it, the call is asked again -- two asks in all --
+    and the accepted plan names the fresh answer alone; the read escapes no
+    exception to the runner. A list that is not empty, because the read ends
+    in ``or {}`` and would absorb an empty one before the guard is reached."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    gateway = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(gateway, model_id=MODEL, checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    # The answers container of the job is damaged on the row: a list that is
+    # not empty, not the mapping the read of the kept answers expects (an
+    # empty list would be absorbed by the read's own `or {}` before the
+    # guard).
+    JobRow.objects.filter(pk=job.pk).update(result={l3_job.ANSWERS_KEY: ["damaged"]})
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # Nothing was kept from the damaged container: the one call was asked
+    # again, and the accepted plan names the fresh answer alone.
+    assert len(gateway.asked) == 2
+    plan = kept_plan(trip)
+    assert plan.model_call_ids == [str(gateway.answers[1].model_call_id)]
 
 
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
@@ -895,6 +1190,243 @@ def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book
     # runs it until PR-14.
     assert l3_job.TARGETED_OPERATION == "l3_targeted"
     assert l3_job.TARGETED_OPERATION not in registry.handlers
+
+
+@override_settings(LLM_MODE="offline")
+def test_the_plan_is_registered_at_the_worker_start(monkeypatch):
+    """The interview app's ``ready`` registers the handler of the plan, as the
+    knowledge app's start registers L1 and L2: after it, the registry holds a
+    handler for ``l3``. Offline the completer exists when the start ends, and
+    the start builds no network client. What is registered runs through the
+    real runner: the delivered job of
+    ``test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler``
+    is its proof (a stand-in job has no row for the runner's checkpoint)."""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    assert runtime.mode() == "offline"
+
+    # The start that ran when the application was set up.
+    assert "l3" in job_registry.registered()
+    assert job_registry.handler_for("l3") is not None
+
+    # A start of its own, on a cleared registry, with the completer of the
+    # mode stood in for.
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+
+@override_settings(LLM_MODE="offline")
+def test_a_blank_runware_model_l3_ends_the_start_with_nothing_registered(monkeypatch):
+    """A blank ``RUNWARE_MODEL_L3`` ends the START here -- never a per-job
+    retry of a start-up mistake: ``ready`` raises naming the setting and the
+    registry holds nothing. (The twin of the blank-setting half of L2's
+    ``test_the_grouping_is_registered_at_the_worker_start``.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    with (
+        override_settings(RUNWARE_MODEL_L3=""),
+        pytest.raises(ValueError, match="RUNWARE_MODEL_L3"),
+    ):
+        apps.get_app_config("interview").ready()
+    assert job_registry.registered() == ()
+
+
+@override_settings(LLM_MODE="live")
+def test_in_live_mode_the_start_registers_the_plan_without_asking_for_the_completer(
+    monkeypatch,
+):
+    """Live, the completer of the mode is resolved when the first job asks
+    for it: the start itself asks nothing of the gateway (the stand-in named
+    raises if it is asked), and ``l3`` is registered. (The twin of L2's
+    ``test_in_live_mode_the_start_registers_l2_without_asking_for_the_completer``.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("default_completer was called while registering")
+
+    monkeypatch.setattr(runtime, "default_completer", refuse)
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+
+@override_settings(LLM_MODE="offline")
+def test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler(
+    world, trip, photos, broker, frozen, monkeypatch
+):
+    """The paid path, end to end: the start's ``ready`` registers the handler
+    with the completer of the mode (stood in for by the fixture ``Model``), a
+    job the runner delivers runs it -- the checkpoint of a paid call is the
+    runner's own service -- and the plan is written from what the completer
+    answered: one call, one plan row. (The twin of L2's
+    ``test_in_live_mode_one_job_runs_through_register_and_the_runner``, on
+    the offline completer.)"""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    assert runtime.mode() == "offline"
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    gateway = Model(about)
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+    Grouped(world, trip, photos)
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    assert len(gateway.asked) == 1
+    assert counts(trip)[:3] == (1, 0, 3)
+
+
+@override_settings(LLM_MODE="offline")
+def test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs(
+    world, trip, photos, broker, frozen, monkeypatch
+):
+    """(M1 of review v7) The answer of a paid call is kept with the job by
+    the runner's own checkpoint service, wired into the handler at the start:
+    a run that lost the commit after it paid ends the job FAILED with the
+    answer under ``l3_answers`` on the job; the next run the runner delivers
+    on the retried job commits it -- the completer is asked once in total,
+    never a second call (PR-07's note (c), as L2 keeps a chunk it paid for)."""
+    from django.apps import apps
+
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    gateway = Model(about)
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    committed = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died before the plan was committed")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    assert len(kept) == 1
+
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    assert len(gateway.asked) == 1  # the second run asked nothing again
+    # One accepted plan, the failed row the first attempt kept for the trip,
+    # and the three funnels of the accepted plan.
+    assert counts(trip)[:3] == (1, 1, 3)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt(
+    world, trip, photos, broker, frozen, handlers
+):
+    """(L1 of the fourth round) The gateway had no place for the call
+    (``busy``): nothing was asked, nothing was written. The runner counts a
+    wait, not an attempt, and asks the job again at the wait it names -- so
+    the plan keeps no failed row for it, and the page and the API may not say
+    the plan failed. (The twin of L2's
+    ``test_a_wait_of_the_gateway_is_no_failure_of_the_grouping_and_costs_no_attempt``.)"""
+    from tests.test_gateway_transport import Scripted
+    from travelbook.gateway import limiter
+    from travelbook.gateway.completer import make_completer
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Status
+
+    never_asked = Scripted()  # asked, it would fail loudly: no place, no call
+    gate = limiter.Limiter(vision=1, text=1, art=1)
+    with gate.place("text", seconds=30):  # the one place of the kind is taken
+        # The start registered l3; this test runs its own handler under the name.
+        job_registry._handlers.pop("l3", None)
+        handlers(l3_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l3")
+        Grouped(world, trip, photos)
+        job, made = services.enqueue(trip, operation="l3")
+        assert made
+        assert tasks.run(str(job.pk)) == Status.FAILED
+
+        row = support.fresh(job)
+        # The wait costs no attempt: the count stands, and the wait is counted
+        # on the job; the job is asked again at the wait it was named.
+        assert (row.status, row.attempts, row.waits, row.retryable) == (
+            Status.FAILED,
+            1,
+            1,
+            True,
+        )
+        assert row.error_code == "busy"
+        assert row.retry_after is not None
+        assert Plan.objects.filter(trip=trip).count() == 0
+        assert never_asked.requests == []
+
+
+@override_settings(RUNWARE_MODEL_L3="  ")
+def test_without_a_model_configured_the_handler_is_refused_when_it_is_made(trip):
+    """A blank ``RUNWARE_MODEL_L3`` used to be resolved at the first job,
+    with nothing kept to say why -- and a failed attempt could not honestly
+    name a model that was never configured. The handler maker resolves the
+    setting when it is made, where the runner registers the handlers: the
+    deployment is refused at start, before any job. (The twin of L1's
+    ``test_without_a_model_configured_the_handlers_are_refused_when_they_are_made``.)"""
+    gateway = Model(about)
+    with pytest.raises(ValueError, match="RUNWARE_MODEL_L3"):
+        l3_job.make_handler(gateway)
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
+
+
+def test_a_blank_model_id_is_refused_when_the_maker_is_made(trip):
+    """An explicitly blank id is no model: the maker refuses it when it is
+    made, so the job is never run, nothing is paid and nothing is kept.
+    (The twin of L1's ``test_a_blank_model_id_is_refused_when_the_maker_is_made``.)"""
+    gateway = Model(about)
+    with pytest.raises(ValueError, match="blank"):
+        l3_job.make_handler(gateway, model_id="")
+    with pytest.raises(ValueError, match="blank"):
+        l3_job.make_handler(gateway, model_id="   ")
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
+
+
+def test_the_handler_refuses_to_pay_inside_a_transaction(book):
+    """The paid call is made outside any transaction (spec/01): entered from
+    inside one, the handler says so before any call, whoever entered it. The
+    transaction of the caller is broken by the refusal, not used. (The twin
+    of L2's ``test_the_handler_refuses_to_pay_inside_a_transaction``.)"""
+    gateway = Model(about)
+    with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
+        run(book.trip, gateway)
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
 
 
 def test_the_service_validators_of_the_job_check_the_trip_too(book):

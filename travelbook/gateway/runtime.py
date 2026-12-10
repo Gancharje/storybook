@@ -18,7 +18,7 @@ provider on its own.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,14 +56,9 @@ def default_completer(
     one given, or the budget guard of PR-07 made from the settings -- and
     with a place of the limiter taken around every attempt."""
     from travelbook.gateway.completer import make_completer
-    from travelbook.gateway.transport import FixtureTransport
 
     if mode() == "offline":
-        if isinstance(fixtures, Path | str):
-            transport = FixtureTransport.from_directory(fixtures)
-        else:
-            transport = FixtureTransport(fixtures or ())
-        return make_completer(transport=transport)
+        return fixture_completer(fixtures)
 
     if not getattr(settings, "RUNWARE_API_KEY", ""):
         raise config.ConfigError("RUNWARE_API_KEY is not set: LLM_MODE is live")
@@ -75,6 +70,25 @@ def default_completer(
     from travelbook.gateway.transport import RunwareTransport
 
     return make_completer(transport=RunwareTransport(), guard=guard, limiter=limiter.default())
+
+
+def fixture_completer(
+    fixtures: Iterable[Fixture] | Path | str | None = None,
+) -> Completer:
+    """The completer over the fixtures, whatever the mode: the one a
+    rehearsal runs on. A gate that says ``--offline`` must never reach the
+    live road -- in a live-mode process ``default_completer`` would build the
+    paid transport and ignore the fixtures -- so a gate asks for the fixture
+    completer here, by name. PR-07's gate builds the same completer for its
+    rehearsal, itself (``gateway_probe``)."""
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import FixtureTransport
+
+    if isinstance(fixtures, Path | str):
+        transport = FixtureTransport.from_directory(fixtures)
+    else:
+        transport = FixtureTransport(fixtures or ())
+    return make_completer(transport=transport)
 
 
 def call_rows_of(job_id: Any) -> dict[str, Any]:
@@ -107,14 +121,18 @@ def call_rows_of(job_id: Any) -> dict[str, Any]:
     return {"calls": rows, "cost_usd": budget.text(total)}
 
 
-def completer_of_mode(*, fixtures: Iterable[Fixture] | Path | str | None = None) -> Completer:
-    """``default_completer``, with a configuration that cannot be read said as
-    a ``ValueError``: a gate that cannot start says why and stops, and a
-    caller past this door need not reach for the gateway's own error."""
-    try:
-        return default_completer(fixtures=fixtures)
-    except config.ConfigError as error:
-        raise ValueError(str(error)) from None
+def call_ids_of(job_id: Any) -> list[str]:
+    """The database ids of the call rows of one job, as the grouping that
+    took them names them (``model_call_ids`` of ``knowledge``). Read on the
+    gateway's public face, beside ``call_rows_of``."""
+    from travelbook.gateway.models import ModelCall
+
+    return [
+        str(row[0])
+        for row in ModelCall.objects.filter(job_id=job_id)
+        .order_by("created_at", "attempt")
+        .values_list("id")
+    ]
 
 
 def stage(label: str) -> Any:
@@ -137,12 +155,27 @@ def documented_context(operation: str) -> int | None:
         return None
 
 
+def stage_caps() -> Mapping[str, Decimal] | None:
+    """The stage caps the process carries, as the budget reads them: ``None``
+    when the process carries none. A gate checks the label the operator gave
+    against these before anything runs and refuses an unknown one with the
+    known ones named -- a typo must not pause a job mid-run as
+    ``stage_unknown``. A caps file that cannot be read is said as a
+    ``ValueError``: a gate that cannot start says why and stops."""
+    try:
+        return budget.read_caps().stage_usd
+    except config.ConfigError as error:
+        raise ValueError(str(error)) from None
+
+
 __all__ = [
     "MODES",
+    "call_ids_of",
     "call_rows_of",
-    "completer_of_mode",
     "default_completer",
     "documented_context",
+    "fixture_completer",
     "mode",
     "stage",
+    "stage_caps",
 ]

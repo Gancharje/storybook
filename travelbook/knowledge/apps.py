@@ -38,9 +38,9 @@ class KnowledgeConfig(AppConfig):
         l2_job.register()
 
         # The handlers of the jobs of this module (``l1_job``, ``l2_job``)
-        # are registered here once the runner of PR-05 and the gateway of
-        # PR-06 are in this base; the handler of the plan is the
-        # interview's (``interview.apps``).
+        # are registered here, by the two calls above; the handler of the
+        # plan is the interview's (``interview.apps``), registered at the
+        # same start.
 
         self._check_the_budget_of_l2()
 
