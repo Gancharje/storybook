@@ -477,6 +477,15 @@ def test_a_producible_fill_follows_the_availability_profile():
         assert placement.ppi is None and placement.cut is None
 
 
+def test_a_generator_of_candidates_is_materialized_once():
+    """``match_unit`` consumes its candidates once: a generator is
+    materialized before the duplicate-id walk, so the search sees every
+    candidate."""
+    template = library.template("A01")
+    result = matcher.match_unit(the_unit(template), template, iter(pool_for(template)))[0]
+    assert matched(result)
+
+
 def test_a_ready_text_is_not_refused_by_the_profile_of_this_build():
     """The availability profile of this build makes text and nothing else;
     ready components are judged on what they are, never on the profile."""
@@ -1322,6 +1331,19 @@ def test_the_unit_carries_no_preference_the_caller_ranks():
     with a second definition of the ranking -- the field is gone, and the
     L5-authorized forms are the caller's word (the planner of PR-27)."""
     assert "preference" not in matcher.Unit.__dataclass_fields__
+
+
+def test_ranked_names_an_unknown_template_id():
+    """``ranked`` looks every id up in the table: a matched result or a
+    history entry naming an id the table does not know is the named
+    ``MatcherError``, never a bare ``KeyError``."""
+    template = library.template("A01")
+    results = matcher.match_unit(the_unit(template), template, pool_for(template))
+    with pytest.raises(matcher.MatcherError):
+        matcher.ranked(results, history=("NOPE",))
+    ghost = (replace(results[0], template_id="GHOST"),)
+    with pytest.raises(matcher.MatcherError):
+        matcher.ranked(ghost)
 
 
 def test_the_covering_panorama_ranks_before_the_disjoint_one():

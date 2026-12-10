@@ -1172,6 +1172,7 @@ def match_unit(
     """
     if profile is None:
         profile = current_profile()
+    candidates = tuple(candidates)  # consumed once: the pool may be a generator
     ids = [candidate.id for candidate in candidates]
     if len(ids) != len(set(ids)):
         raise MatcherError("the candidates name an id twice")
@@ -1203,7 +1204,7 @@ def match_unit(
             template,
             variant,
             _variant_slots(template, variant),
-            tuple(candidates),
+            candidates,
             profile,
             max_match_nodes,
         )
@@ -1229,10 +1230,18 @@ def ranked(
     other than the last choice's, then the stable id -- and, within one
     template, a panorama choice that covers the whole source before a
     disjoint one, then the declared variant order. Results that did not match
-    are not ranked; the same inputs give the same order in any process.
+    are not ranked; the same inputs give the same order in any process. A
+    matched result or a history entry naming an id the table does not know
+    is the named ``MatcherError``, never a ``KeyError``.
     """
     table = library.templates() if templates is None else templates
     matched = [result for result in results if result.status == MATCHED]
+    for result in matched:
+        if result.template_id not in table:
+            raise MatcherError(f"the result names the unknown template {result.template_id!r}")
+    for item in history:
+        if item not in table:
+            raise MatcherError(f"the history names the unknown template {item!r}")
 
     def variant_order(result: MatchResult, template: library.TemplateRecord) -> int:
         for position, variant in enumerate(template.variants):
