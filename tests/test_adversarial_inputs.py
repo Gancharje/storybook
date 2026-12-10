@@ -188,53 +188,75 @@ def test_a_flat_name_of_dots_or_a_device_is_a_name_alone_and_is_kept_safely(
     ]
 
 
-def test_a_name_that_cannot_be_read_as_text_is_answered_and_nothing_leaves_the_root(
-    trip, private_media
-):
-    """A filename that carries a byte that is no UTF-8 at all — what a broken
-    client sends by hand. The server answers, per file, in the usual shape;
-    whatever it decided for the name, the storage holds only keys of the
-    grammar and nothing outside its root."""
-    data = m.jpeg(77)
-    head = (
-        b"--TravelBookBoundary9f3c\r\n"
-        b'Content-Disposition: form-data; name="files"; filename="ph\xffoto.jpg"\r\n'
-        b"Content-Type: image/jpeg\r\n\r\n"
-    )
-    body = head + data + b"\r\n--TravelBookBoundary9f3c--\r\n"
+def _raw_upload(trip, body):
+    """A multipart body sent by hand, as a broken client writes it."""
     client = Client(enforce_csrf_checks=True)
     client.force_login(trip.owner)
     assert client.get("/api/v1/trips").status_code == 200
     csrf = client.cookies[settings.CSRF_COOKIE_NAME].value
-    response = client.post(
+    return client.post(
         f"/api/v1/trips/{trip.id}/assets",
         body,
-        content_type=f"multipart/form-data; boundary={'TravelBookBoundary9f3c'}",
+        content_type="multipart/form-data; boundary=TravelBookBoundary9f3c",
         HTTP_X_CSRFTOKEN=csrf,
         HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
     )
-    if response.status_code == 400:
-        # The parser of the server refused to read such a header at all: the
-        # whole request is answered 400 in the one error shape, and nothing
-        # was read, stored or written.
-        assert response.json()["code"] == "invalid"
-        assert Asset.objects.count() == 0
-        assert stored(private_media) == []
-        return
-    assert response.status_code in (200, 201)
-    answer = response.json()
-    for entry in answer["accepted"] + answer["rejected"]:
-        name = entry["name"]
-        assert name.isprintable()
-        assert "/" not in name and "\\" not in name
-    if answer["accepted"]:
-        (asset,) = Asset.objects.all()
-        for key_of in (asset.original_key, asset.proxy_key, asset.thumbnail_key):
-            parse_key(key_of)  # of the grammar, under this trip
-            assert key_of.startswith(f"{trip.id}/")
-    assert all(
-        "/" not in name and "\\" not in name and ".." not in name for name in stored(private_media)
+
+
+def test_a_name_that_cannot_be_read_as_text_is_dropped_by_the_parser_and_answered(
+    trip, private_media
+):
+    """A filename that carries a byte that is no UTF-8 at all — what a broken
+    client sends by hand. The multipart parser of Django 5.2 skips a header
+    line it cannot decode (``django/http/multipartparser.py``), so the whole
+    part never becomes a file: alone in its request, the upload is answered
+    400 as a request that carried no photos at all, and nothing is stored.
+    Pinned as the code answers it; the silent drop in a batch is the open
+    item of the evidence README."""
+    body = (
+        b"--TravelBookBoundary9f3c\r\n"
+        b'Content-Disposition: form-data; name="files"; filename="ph\xffoto.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\n"
+        + m.jpeg(77)
+        + b"\r\n--TravelBookBoundary9f3c--\r\n"
     )
+    response = _raw_upload(trip, body)
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid"
+    assert Asset.objects.count() == 0
+    assert stored(private_media) == []
+
+
+def test_in_a_batch_the_dropped_part_gets_no_verdict_and_the_others_are_stored(
+    trip, private_media
+):
+    """The same name inside a batch: the parser drops its part silently, so
+    the dropped file gets no verdict — it is in neither the accepted nor the
+    rejected — while the other files of the batch are stored as usual. That
+    is against "accepted/rejected per file" (spec/02) and is recorded as an
+    open item for the Lead, who rules it with the upload PR's owner in view
+    (docs/evidence/pr-30/README.md, the open items)."""
+    body = (
+        b"--TravelBookBoundary9f3c\r\n"
+        b'Content-Disposition: form-data; name="files"; filename="good.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\n"
+        + m.fixture("landscape.jpg")
+        + b"\r\n--TravelBookBoundary9f3c\r\n"
+        b'Content-Disposition: form-data; name="files"; filename="ph\xffoto.jpg"\r\n'
+        b"Content-Type: image/jpeg\r\n\r\n"
+        + m.jpeg(77)
+        + b"\r\n--TravelBookBoundary9f3c--\r\n"
+    )
+    response = _raw_upload(trip, body)
+    assert response.status_code == 201
+    answer = response.json()
+    assert [photo["name"] for photo in answer["accepted"]] == ["good.jpg"]
+    assert answer["rejected"] == []  # the dropped part: no verdict at all
+    assert len(stored(private_media)) == 3
+    (asset,) = Asset.objects.all()
+    for key_of in (asset.original_key, asset.proxy_key, asset.thumbnail_key):
+        parse_key(key_of)  # of the grammar, under this trip
+        assert key_of.startswith(f"{trip.id}/")
 
 
 # --- References: another owner's photo is not there to be found ------------------------
