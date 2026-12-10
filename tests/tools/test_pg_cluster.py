@@ -490,6 +490,33 @@ class HelperTests(unittest.TestCase):
             listener.close()
             self.assertFalse(pg_cluster.port_in_use(port))
 
+    @unittest.skipUnless(os.name == "nt", "the creation flags of Windows")
+    def test_launch_server_starts_without_a_console_window(self):
+        # A server started with DETACHED_PROCESS has no console at all, and every
+        # connection it then starts opens a console window of its own on the
+        # desktop: a test run with many connections opened many. CREATE_NO_WINDOW
+        # gives the server a console whose window is never shown, and a connection
+        # inherits that one.
+        directory = tempfile.TemporaryDirectory(prefix="travelbook-launch-")
+        self.addCleanup(directory.cleanup)
+        data_dir = Path(directory.name)
+        tools = mock.Mock(spec=pg_cluster.PgTools)
+        tools.program.return_value = "postgres.exe"
+        tools.env = {}
+        process = mock.Mock(spec=subprocess.Popen)
+        with mock.patch.object(pg_cluster.subprocess, "Popen", return_value=process) as popen:
+            started, _since = pg_cluster.launch_server(tools, data_dir, 5433)
+        self.assertIs(started, process)
+        options = popen.call_args.kwargs
+        self.assertEqual(options["stdin"], subprocess.DEVNULL)
+        self.assertEqual(Path(options["stdout"].name), data_dir / pg_cluster.LOG_NAME)
+        self.assertEqual(options["stdout"].mode, "ab")  # the log file, and nothing else
+        self.assertEqual(options["stderr"], subprocess.STDOUT)
+        self.assertTrue(options["close_fds"])
+        flags = options["creationflags"]
+        self.assertEqual(flags, subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
+        self.assertNotIn("start_new_session", options)
+
     def test_confirm_cluster_reads_version_and_database_names(self):
         # A fresh cluster has no project database yet: the answer is the list of
         # names that exist, and the project database is or is not among them.

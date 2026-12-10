@@ -148,14 +148,6 @@ def run(
             )
         directory = None
     else:
-        # The rehearsal builds no paid client, even in a live-mode process:
-        # ``completer_of_mode`` chooses by LLM_MODE (the review of PR-08
-        # found the same in ``l1_probe``), so the gate refuses here, before
-        # anything is built. PR-08's own tenth round replaces this refusal
-        # with a public read of the fixture completer on ``runtime`` --
-        # adopted at this lane's final move.
-        if runtime.mode() != "offline":
-            raise CommandError("--offline does not run in a live-mode process.")
         directory = Path(fixtures or (Path(settings.BASE_DIR) / OFFLINE_ANSWERS))
         if not directory.is_dir():
             raise CommandError(
@@ -166,7 +158,10 @@ def run(
     anchor, revision = _anchor(trip_id)
     photos = _corpus_of(anchor)
     try:
-        done = runtime.completer_of_mode(fixtures=directory)
+        # The fixture completer is asked for by name: --offline never builds
+        # the paid client, not even in a live-mode process -- the road that
+        # chooses by mode would build it and drop the fixtures.
+        done = runtime.default_completer() if live else runtime.fixture_completer(directory)
         handler = l2_job.make_handler(
             done, checkpoint=jobs_services.checkpoint, pause=jobs_services.pause
         )

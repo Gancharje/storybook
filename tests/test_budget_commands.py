@@ -22,19 +22,29 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import DatabaseError
 from django.test import override_settings
 from django.utils import timezone
 
 from tests import handoff
-from tests.l1 import Photos, Upload, add_photos, for_photo
+from tests.l1 import Photos, Upload, add_photos, for_photo, move_on
 from tests.test_budget_guard import FLASH, configure, end, row, stage_file
-from tests.test_gateway_completer import GOOD, L1_TEXT, NOT_JSON, SNAPSHOT, review, rows, vision
+from tests.test_gateway_completer import (
+    GOOD,
+    L1_TEXT,
+    NOT_JSON,
+    SNAPSHOT,
+    Guard,
+    review,
+    rows,
+    vision,
+)
 from tests.test_gateway_runtime import no_network
 from tests.test_gateway_transport import Scripted, answer
 from tests.tools import make_photos
 from travelbook.contracts.loader import schema_problems
-from travelbook.core.errors import ApiError
-from travelbook.gateway import budget, transport
+from travelbook.core.errors import ApiError, conflict, not_found
+from travelbook.gateway import budget, runtime, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.management.commands import gateway_probe as gate
 from travelbook.gateway.models import BudgetDecision, BudgetLedger, Decision, ModelCall
@@ -42,7 +52,7 @@ from travelbook.gateway.transport import TransportError, Usage, load_fixtures
 from travelbook.jobs import services as jobs_services
 from travelbook.jobs.models import Job
 from travelbook.knowledge.models import PhotoAnalysis
-from travelbook.trips.models import Trip
+from travelbook.trips.models import Revision, Trip
 
 pytestmark = pytest.mark.django_db
 
@@ -1335,6 +1345,99 @@ def test_the_l1_probe_offline_accepts_the_handoff_example(trip, world, private_m
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_offline_gate_never_builds_the_paid_client(
+    caps, trip, world, private_media, monkeypatch
+):
+    """--offline in a process whose LLM_MODE is live still analyses over the
+    fixtures: the completer the gate runs is the fixture one, whatever the
+    mode, and no RunwareTransport is ever made -- a real paid call under a
+    flag the docstring calls "at no cost" would be one. PR-07's gate builds
+    its rehearsal completer the same way, itself."""
+    no_network(monkeypatch)
+
+    def no_transport(*args, **kwargs):
+        raise AssertionError("offline: the live transport was made")
+
+    monkeypatch.setattr(transport, "RunwareTransport", no_transport)
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    a_probe_photo(trip, world, private_media, monkeypatch)
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        document = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    assert document["live"] is False
+    assert document["analysis"]["status"] == "accepted"
+    [call] = document["calls"]
+    assert (call["attempt"], call["status"], call["error_category"]) == (1, "succeeded", None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_second_run_over_a_photo_already_accepted_exits_at_one_and_says_so(
+    trip, world, private_media, monkeypatch
+):
+    """The reuse road: the photo already has an accepted analysis in force,
+    so this run's job asks nothing -- the calls are empty -- and no analysis
+    was accepted by THIS run's calls. The exit is 1, and the document says
+    the photo already had the analysis."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        first = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+        assert first["analysis"]["status"] == "accepted"
+        # A new revision: the next run makes a NEW job for the same photo --
+        # an ended job is not re-asked through, it is printed as it stands.
+        move_on(trip)
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    second = json.loads(out)
+    assert second["asked_in_this_run"] is True  # this run made the job
+    assert second["calls"] == []  # and the job asked nothing
+    assert second["analysis"]["status"] == "accepted"
+    assert second["analysis"]["reused"] is True  # the photo already had it
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_mid_run_road_ends_in_a_command_error(caps, trip, world, private_media, monkeypatch):
+    """The mid-run roads that would end in a traceback -- enqueue's 409, a
+    database error on the runner, job_payload's 404 -- end in a CommandError
+    that says why."""
+    from travelbook.jobs import runner as jobs_runner
+
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    args = ("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    def refused(*args, **kwargs):
+        raise conflict("the revision moved on")
+
+    def no_database(*args, **kwargs):
+        raise DatabaseError("the database did not answer")
+
+    def absent(*args, **kwargs):
+        raise not_found()
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        # One patch per case, undone after it: each case stands alone.
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_services, "enqueue", refused)
+        with pytest.raises(CommandError, match="the revision moved on"):
+            the_probe_printed(*args)
+        patching.undo()
+
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_runner, "execute", no_database)
+        with pytest.raises(CommandError, match="database"):
+            the_probe_printed(*args)
+        patching.undo()
+
+        patching = pytest.MonkeyPatch()
+        patching.setattr(jobs_services, "job_payload", absent)
+        with pytest.raises(CommandError, match="Not found"):
+            the_probe_printed(*args)
+        patching.undo()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l1_probe_offline_walks_the_real_road(trip, private_media, tmp_path):
     """A photo that came through the real upload road is named by its own id:
     the fixture for the rehearsal is written for it -- the selector of an L1
@@ -1436,6 +1539,12 @@ def test_the_l1_probe_refuses_to_start_without_what_lets_a_call_be_made(
     caps.DEV_STAGE_BUDGETS_PATH = stage_file(tmp_path / "probe.json", stages={"PR-08": "0.10"})
     with pytest.raises(CommandError, match="--stage"):
         the_probe_printed("--live", "--trip", str(trip.id), "--asset", "asset:p01")
+    # A label the caps do not know is refused at the start, with the known
+    # ones named: a typo must not pause a job mid-run as stage_unknown.
+    with pytest.raises(CommandError, match=r"known stages are.*PR-08"):
+        the_probe_printed(
+            "--live", "--stage", "PR-8", "--trip", str(trip.id), "--asset", "asset:p01"
+        )
     caps.DEV_STAGE_BUDGETS_PATH = None
     assert ModelCall.objects.count() == 0
 
@@ -1481,6 +1590,76 @@ def test_the_paid_l1_probe_runs_one_job_over_a_scripted_transport(
     assert STAND_IN not in out
     [row] = rows()
     assert row.status == "succeeded" and row.stage == "PR-08" and row.job_id is not None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_second_run_over_an_ended_job_says_this_run_asked_nothing(
+    trip, world, private_media, monkeypatch
+):
+    """(ruling N3 of the live gate of 2026-12-10, run 2) The gate run again
+    for a photo whose job has ended printed the first run's failure as if it
+    were this run's, and said nowhere that no call was made. The document
+    says whether THIS run asked the work: a job an earlier run made is
+    printed with ``asked_in_this_run`` false and its status, the gate runs
+    nothing, and the exit stays at 1 -- no analysis was accepted in this
+    run, whatever the earlier one stored."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        first = the_probe("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+        assert first["asked_in_this_run"] is True
+        made_calls = ModelCall.objects.count()
+
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    document = json.loads(out)
+    assert document["asked_in_this_run"] is False
+    # The job and its rows are the first run's, said as such: no call was
+    # made, and this run proved no accepted analysis -- the exit is 1.
+    assert document["job"]["status"] == "succeeded"
+    assert ModelCall.objects.count() == made_calls == 1
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_budget_refusal_over_an_older_accepted_row_exits_at_one(
+    caps, trip, world, private_media, monkeypatch
+):
+    """A call the budget refuses leaves a call row and no analysis row: if
+    the photo's latest analysis row is an OLDER accepted one, under other
+    versions, it is not this run's proof. The job is PAUSED with its reason
+    for the person, ``reused`` is false, and the exit is 1."""
+    a_probe_photo(trip, world, private_media, monkeypatch)
+    PhotoAnalysis.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        asset_ref="asset:p01",
+        content_hash="0" * 64,
+        status=PhotoAnalysis.Status.ACCEPTED,
+        description="an older generation, under other versions",
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        input_hash="3" * 64,
+        model_call_id=uuid.uuid4(),
+    )
+    script = Scripted(answer(L1_TEXT, usage=Usage(100, 20)))
+    monkeypatch.setattr(
+        runtime,
+        "fixture_completer",
+        lambda directory: make_completer(transport=script, guard=Guard(refuse={1})),
+    )
+
+    with override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA):
+        out, code = the_probe_printed("--offline", "--trip", str(trip.id), "--asset", "asset:p01")
+
+    document = json.loads(out)
+    assert document["job"]["status"] == "paused"
+    assert document["job"]["reason"]  # the gateway's sentence, kept for the person
+    assert document["analysis"]["status"] == "accepted"  # the older row, not this run's
+    [call] = document["calls"]
+    assert (call["status"], call["error_category"]) == ("failed", "budget")
+    assert document["analysis"]["reused"] is False
+    assert code == 1
 
 
 # --- The gate of PR-09: ``l2_probe`` --------------------------------------------------------------
@@ -1751,24 +1930,34 @@ def test_the_l2_probe_says_the_stages_the_process_knows(caps, tmp_path, monkeypa
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_l2_probe_offline_does_not_run_in_a_live_process(
+def test_the_offline_rehearsal_of_the_l2_gate_builds_no_paid_client(
     caps, tmp_path, world, trip, private_media, monkeypatch
 ):
     """(G4) The rehearsal builds no paid client, even in a live-mode process:
-    the gate refuses here, before anything is built, and nothing is paid."""
-    no_network(monkeypatch)  # a transport made here fails the test
+    the completer the gate runs is the fixture one, whatever the mode, and no
+    RunwareTransport is ever made -- nothing is paid under a flag the
+    docstring calls "at no cost"."""
+    no_network(monkeypatch)
+
+    def no_transport(*args, **kwargs):
+        raise AssertionError("offline: the live transport was made")
+
+    monkeypatch.setattr(transport, "RunwareTransport", no_transport)
     caps.LLM_MODE = "live"
     caps.RUNWARE_API_KEY = STAND_IN
     caps.PROJECT_BUDGET_USD = D("5.00")
     caps.DEV_STAGE_BUDGETS_PATH = None
     a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
 
-    with (
-        override_settings(
-            MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
-        ),
-        pytest.raises(CommandError, match="does not run in a live-mode process"),
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
     ):
-        the_l2_probe_printed("--offline", "--trip", str(trip.id))
+        out, code = the_l2_probe_printed("--offline", "--trip", str(trip.id))
 
-    assert ModelCall.objects.count() == 0
+    assert code is None
+    document = json.loads(out)
+    assert document["live"] is False
+    assert document["grouping"]["status"] == "accepted"
+    [call] = document["calls"]
+    assert (call["attempt"], call["status"], call["error_category"]) == (1, "succeeded", None)
+    assert ModelCall.objects.count() == 1

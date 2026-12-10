@@ -21,7 +21,7 @@
   },
   "stages": {
     "PR-07": {"purpose": "live text/vision smoke after the budget guard", "cap_usd": "0.25", "settled_actual_usd": "0.00023176", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
-    "PR-08": {"purpose": "live L1 probe and gate", "cap_usd": "0.10", "settled_actual_usd": "0.00145507", "estimated_usd": "0.00050", "unknown_usd": "0.00", "reserved_usd": "0.00"},
+    "PR-08": {"purpose": "live L1 probe and gate", "cap_usd": "0.10", "settled_actual_usd": "0.00478419", "estimated_usd": "0.00050", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-09": {"purpose": "live L2 probe and gate", "cap_usd": "0.10", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-22": {"purpose": "live graphic smoke", "cap_usd": "0.50", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
     "PR-32": {"purpose": "comparative model and prompt calibration", "cap_usd": "1.50", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"},
@@ -29,12 +29,12 @@
     "documented_fix_reserve": {"purpose": "documented fixes only, never a new mass run", "cap_usd": "0.75", "settled_actual_usd": "0.00", "estimated_usd": "0.00", "unknown_usd": "0.00", "reserved_usd": "0.00"}
   },
   "totals": {
-    "settled_actual_usd": "0.00168683",
+    "settled_actual_usd": "0.00501595",
     "estimated_usd": "0.00050",
     "unknown_usd": "0.00",
     "reserved_usd": "0.00",
-    "spent_usd": "0.00218683",
-    "remaining_usd": "4.99781317"
+    "spent_usd": "0.00551595",
+    "remaining_usd": "4.99448405"
   },
   "entries": [
     {
@@ -131,6 +131,94 @@
       "model": "google:gemma@4-31b",
       "run": 4, "head": "a74d7ef", "snapshot_version": "synthetic-test-snapshot-1",
       "observed": "refused missing_field; recorded as the open item L3 of the round, for PR-32's calibration",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0013", "date": "2026-12-09", "stage": "PR-08", "state": "settled", "amount_usd": "0.00021785",
+      "purpose": "the live gate of the ninth round, run 1 (23:54) on head 70354c6, the first attempt: the analysis of a re-encoded copy of the first drawn photo (nothing of a person sent) through the real handler and runner; the answer parsed as bare JSON but its keys were dash-prefixed and the first element of observations and of objects was not an object",
+      "model": "google:gemma@4-31b",
+      "run": 1, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; the job failed invalid_contract (the dash-prefixed keys are PR-32's calibration item; the raw text was not kept)",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0014", "date": "2026-12-09", "stage": "PR-08", "state": "settled", "amount_usd": "0.00029674",
+      "purpose": "the live gate of the ninth round, run 1 (23:54) on head 70354c6, the one repair: asked with the same problems, it failed the same way",
+      "model": "google:gemma@4-31b",
+      "run": 1, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; no accepted analysis",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0015", "date": "2026-12-09", "stage": "PR-08", "state": "settled", "amount_usd": "0.00036100",
+      "purpose": "the live gate of the ninth round, run 3 (23:58) on head 70354c6, the first attempt over the second drawn photo: the first analysis the live gate accepted -- asset_id kept, local ids of the form obs_1/obj_1, description in the trip's language, boxes in [0,1], 485 output tokens under the bound of 500",
+      "model": "google:gemma@4-31b",
+      "run": 3, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "accepted at the first attempt -- the proof of the eighth round's L1 and L2",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0016", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00036576",
+      "purpose": "the live gate of the ninth round, run 4 (00:07) on head 70354c6, the first attempt over a re-encoded copy of the first drawn photo: a complete, correct object with five objects, cut off by the provider at max_output_tokens 500 inside the fifth object (finish_reason length)",
+      "model": "google:gemma@4-31b",
+      "run": 4, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output, truncated at the bound of 500 -- finding N1 of the round (the bound is now 2000, the prompt states the size)",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0017", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00022326",
+      "purpose": "the live gate of the ninth round, run 4 (00:07) on head 70354c6, the one repair: asked with the truncated sentence that said only \"return the complete object\", it answered {} (3 output tokens); the five identical missing_field lines of the failure went into the stored problems",
+      "model": "google:gemma@4-31b",
+      "run": 4, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output again -- finding N2 of the round (the sentence now asks for the complete object and a shorter one; the note lists each distinct problem once)",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0018", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00021805",
+      "purpose": "the live gate of the ninth round, run 5 (00:08) on head 70354c6, the first attempt over a re-encoded copy of the first drawn photo: the model answered {} (3 output tokens, 2 s)",
+      "model": "google:gemma@4-31b",
+      "run": 5, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; the empty object is the calibration item of PR-32 (3 of the 11 recorded answers of the live runs)",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0019", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00036882",
+      "purpose": "the live gate of the ninth round, run 5 (00:08) on head 70354c6, the one repair: a full, correct object with four objects -- accepted",
+      "model": "google:gemma@4-31b",
+      "run": 5, "head": "70354c6", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "accepted by the repair -- the first proof the one repair brings an answer back",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0020", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00021980",
+      "purpose": "the follow-up gate of the ninth round's records, run A (01:07) on the pushed head 1fc8c86, the first attempt over a fresh re-encoded copy of the first drawn photo: the model answered {} (2 output tokens)",
+      "model": "google:gemma@4-31b",
+      "run": 6, "head": "1fc8c86", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; the empty object again, at the new bound of 2000",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0021", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00039596",
+      "purpose": "the follow-up gate of the ninth round's records, run A (01:07) on head 1fc8c86, the one repair: a complete object with six objects, 579 output tokens -- more than the old bound of 500",
+      "model": "google:gemma@4-31b",
+      "run": 6, "head": "1fc8c86", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "ACCEPTED -- N1's proof: an answer that would have been cut off at 500 is accepted at 2000",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0022", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00021999",
+      "purpose": "the follow-up gate of the ninth round's records, run B (01:08) on head 1fc8c86, the first attempt over a second fresh re-encoded copy of the first drawn photo: the model answered {} (3 output tokens)",
+      "model": "google:gemma@4-31b",
+      "run": 7, "head": "1fc8c86", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; the empty object again",
+      "evidence": ["docs/evidence/pr-08/README.md"]
+    },
+    {
+      "id": "L-0023", "date": "2026-12-10", "stage": "PR-08", "state": "settled", "amount_usd": "0.00044189",
+      "purpose": "the follow-up gate of the ninth round's records, run B (01:08) on head 1fc8c86, the one repair: six objects in 734 output tokens, but the first key written as )asset_id -- a stray leading character on the first key of an object, the same class as the -asset_id of the ninth round's run 1",
+      "model": "google:gemma@4-31b",
+      "run": 7, "head": "1fc8c86", "snapshot_version": "1.1-candidate-2026-12-05",
+      "observed": "invalid_output; the job refused invalid_contract -- the stray leading character is PR-32's calibration item (3 of the 15 recorded answers of the live runs)",
       "evidence": ["docs/evidence/pr-08/README.md"]
     }
   ]

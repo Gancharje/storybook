@@ -3,10 +3,10 @@
 **SYNTHETIC TEST ONLY.** Nothing here is a photograph or anybody's data: the
 photos of the tests are drawn by `tests/tools/make_photos.py`, the outputs of
 L1 are hand-authored fixtures (`tests/fixtures/handoff/l1/`), and the only
-live calls ever made on this branch's code are the Lead's probe runs of
-2026-12-09 on drawn photos — nothing of a person was sent, and every call is
-recorded in `docs/budget-ledger.json`, stage `PR-08`. `overlay-example.png`
-is drawn from those fixtures.
+live calls ever made on this branch's code are the Lead's probe and gate runs
+of 2026-12-09/10 on drawn photos — nothing of a person was sent, and every
+call is recorded in `docs/budget-ledger.json`, stage `PR-08`.
+`overlay-example.png` is drawn from those fixtures.
 
 ## What was built
 
@@ -172,8 +172,10 @@ changed because of them:
    id. The schema and the validator are unchanged. This is a new prompt
    version: the revision is recorded in `tests/handoff.PROMPT_REVISIONS`, the
    v1.3 baseline stays the immutable A/B baseline
-   (`docs/handoff-baseline.sha256`), and the version that runs moved from
-   `10ae7b9a…` to `e3873986…`.
+   (`docs/handoff-baseline.sha256`). The version that runs moved
+   `10ae7b9a…` → `e3873986…` → `289bdc39…` (pinned at
+   `tests/test_l1_prompt.py:30`); the `l1.md` copy's own hash moved
+   `f70152c4…` → `1a4cbf1b…` → `cd4c788a…`.
 3. **The repair answered `{}`** (MEDIUM, open). With one thing refused, the
    repair answered an empty object (3 output tokens) and was refused
    `missing_field`. Nothing changed in the gateway's repair this round:
@@ -188,9 +190,7 @@ The gate of the round is `manage.py l1_probe --live --trip <anchor trip id>
 --asset <asset ref> [--stage <label>]` (and `--offline` over the fixture
 answers): one analysis of one photo through the real handler and the real
 runner, a document of the job, the analysis row and the call rows, exit 0
-only when the analysis is ACCEPTED. The Lead re-runs it on this round's head;
-an accepted analysis is the proof of findings 1 and 2 — nothing less is
-recorded as proven. The finding PR-07 carried (gemma's vision
+only when the analysis is ACCEPTED. The finding PR-07 carried (gemma's vision
 `invalid_contract` on the live gate) has the cause of finding 1 — the gate's
 vision call asked no JSON output format; the gate asks it since this round
 (L5) — to be confirmed by the Lead's re-run of that gate.
@@ -200,9 +200,113 @@ refusal of a retryable failure costs the job one attempt — the pause branch
 keeps the attempt where the wait branch gives it back (M5) — carried to the
 jobs follow-up PR from `main`, no code change in this round.
 
+## The live gate of the ninth round
+
+The Lead ran the paid gate on the eighth round's head `70354c6`
+(2026-12-09 23:54 — 2026-12-10 00:08; `google:gemma@4-31b`, stage `PR-08`,
+cap 0.10; every output scanned for the key before it was read — none).
+Seven paid calls, 0.00205148 USD in all (entries `L-0013` … `L-0019`),
+and the first accepted analyses:
+
+| Run | Photo | Job | Calls | Cost (USD) |
+|---|---|---|---|---|
+| 1 | photo 1 (`landscape.jpg`) | failed `invalid_contract` | 2, both `invalid_output` | 0.00021785 + 0.00029674 |
+| 2 | photo 1 again | the SAME job printed, no call | 0 | 0 |
+| 3 | photo 2 | **accepted** at the first attempt | 1 | 0.00036100 |
+| 4 | photo 1, re-encoded copy A | failed `invalid_contract` | 2 | 0.00036576 + 0.00022326 |
+| 5 | photo 1, re-encoded copy B | **accepted** by the repair | 2 | 0.00021805 + 0.00036882 |
+| A | photo 1, fresh re-encoded copy, on the pushed head `1fc8c86` | **accepted** by the repair | 2 | 0.00021980 + 0.00039596 |
+| B | photo 1, second fresh re-encoded copy, on `1fc8c86` | refused `invalid_contract` | 2 | 0.00021999 + 0.00044189 |
+
+The three findings, and what the ninth round changed because of them:
+
+1. **A normal answer is cut off at the bound** (HIGH, ruling N1). Run 4's
+   first answer was a complete, correct object with FIVE objects; the
+   provider cut it at `finish_reason: length` — `max_output_tokens` 500 —
+   inside the fifth object, and the photo ended FAILED `invalid_contract`.
+   About 110 tokens per object in the trip's language (Russian): a full
+   object list does not fit in 500. Changed: `OUTPUT_TOKENS["l1"]` is 2000
+   (`travelbook/gateway/config.py`, the reasoning in the comment at the
+   table), and the L1 prompt is a NEW version (`289bdc39…`, pinned at
+   `tests/test_l1_prompt.py:30`; the `l1.md` copy's own hash `cd4c788a…`
+   after `1a4cbf1b…`; the v1.3 baseline stays the immutable A/B baseline, the
+   revision is recorded in `tests/handoff.PROMPT_REVISIONS`) that states the
+   size it is asked for — at most 8 observations, at most 8 objects, at most
+   3 requests — where "a few meaningful" invited an exhaustive answer. The
+   reservation and the cap derive from the constant; one L1 call is now
+   estimated at about 0.0016 USD at the snapshot's prices (input $0.102,
+   output $0.297 per million; the input part of the estimate is unchanged,
+   the output reservation rose by (2000−500) × $0.297/M = 0.00044550).
+2. **The repair of a cut-off answer could not succeed** (MEDIUM, ruling N2).
+   Its sentence said only "Return the complete object, and nothing else" —
+   the model, that could not fit the answer in the bound once, answered
+   `{}` — and the note carried the refused answer's problems one line per
+   place: run 4's refusal of `{}` was reported once per required field, so
+   five identical `missing: …` lines went to the model as if they were five
+   problems. Changed (`travelbook/gateway/completer.py`): the truncated
+   sentence asks for the COMPLETE object and says to make it shorter —
+   fewer objects and observations — if it must be, to fit; the note lists
+   each DISTINCT problem once. Nothing else of the repair changes: one
+   repair per call, the same problems, the same categories.
+3. **The gate's document said nothing of what this run did** (MEDIUM,
+   ruling N3). Run 2 — the gate run again for the photo of run 1 — printed
+   the OLD failure as if it were this run's and did not say that no call
+   was made. Changed (`l1_probe.py`): the document carries
+   `asked_in_this_run` — false and the job's status when `enqueue` answers
+   a job an earlier run made (the gate runs nothing; the exit stays at 1,
+   since no analysis was accepted in THIS run), true when this run made the
+   job. An operator asks an ended job's work again through the jobs API's
+   retry (`jobs.services.retry(trip, job_id)`: a failed, canceled or stale
+   job of the revision in force); the gate adds no retry of its own.
+
+What the accepted answers show: `asset_id` kept, `local_id` of the form
+`obs_1`, `obj_1` (the eighth round's L2 holds), descriptions in the trip's
+language, boxes in [0,1] — the form is right on this head; run 3 was
+accepted at the first attempt (485 output tokens, under the old bound of
+500), run 5 by the one repair, the first proof the repair brings an answer
+back.
+
+**N1 is proven on the pushed head `1fc8c86`.** The Lead ran the paid gate
+again on 2026-12-10 (01:07–01:08) on two fresh re-encoded copies of the
+photo that was cut off (runs A and B above; both `asked_in_this_run` true;
+every output scanned for the key — none). Run A: the first answer was `{}`
+(2 output tokens) and the one repair answered a complete object with SIX
+objects in 579 output tokens — more than the old bound of 500 — and it was
+ACCEPTED: an analysis that would have been cut off at 500 is accepted at
+2000. Run B: the first answer was `{}` (3 output tokens); the one repair
+answered six objects in 734 output tokens but wrote its first key as
+`)asset_id` — a stray leading character on the first key of an object, the
+same class as the `-asset_id` of run 1 — and the job was refused
+`invalid_contract`, nothing stored, the cost recorded. The refusal of run B
+carried two problems, each distinct once — the ninth round's N2 behaving
+live.
+
+Open items for PR-32's calibration, with this evidence: the empty object
+`{}` — 5 of the 15 recorded answers of the live runs, brought back by the
+repair twice (runs 5 and A), not brought back twice (run 4; run B's repair
+failed on the stray key); the stray leading character on the first key of
+an object — 3 of the 15 recorded answers carry it, by answers: run 1's two
+on `70354c6` (as `-asset_id` and as `-local_id`; the first element of
+`observations` and of `objects` was not an object either, and the raw text
+was not kept: the gate keeps nothing of an answer) and run B's repair on
+`1fc8c86` (as `)asset_id`); calibration on real photographs (G2), none of
+this drawn set being one. On the snapshot's default L1 model, 2 of the 4
+jobs that called ended FAILED `invalid_contract` (5 of the 7 paid attempts
+were refused — the four of the two failed jobs, and run 5's first, mended
+by its repair), and a retry cannot re-ask (`attempts_exhausted`, the 422
+branch of `gateway/completer.py`) — such a photo stays unanalysed until a
+new revision analyses it again. With runs A and B, 3 of the 6 jobs that
+called.
+
+The money of the ninth round and its follow-up: eleven settled calls —
+0.00205148 USD on `70354c6` (entries `L-0013` … `L-0019`; run 2 made no
+call and has no entry) and 0.00127764 USD on `1fc8c86` (entries `L-0020` …
+`L-0023`) — stage `PR-08`, cap 0.10, in `docs/budget-ledger.json`.
+
 ## Not run
 
-The live gate of this round (`l1_probe --live`) is the Lead's re-run after
-the round — the probe runs of 2026-12-09 above were the Lead's, through the
-wrapper; nothing in the repository calls a provider on its own. G1's proof
-for findings 1 and 2 is the Lead's accepted analysis.
+The live gate of this round (`l1_probe --live`) is the Lead's — it ran on
+the eighth round's head `70354c6` (runs 1–5 above) and again on the pushed
+final head `1fc8c86` (runs A and B); nothing in the repository calls a
+provider on its own. G1's proof for findings 1 and 2 is the Lead's accepted
+analyses (runs 3, 5 and A); N1's proof is run A.

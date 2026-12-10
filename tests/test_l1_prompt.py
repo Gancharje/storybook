@@ -23,10 +23,11 @@ from travelbook.gateway.interface import Image
 from travelbook.knowledge import l1
 
 # The prompt version that runs: the SHA-256 of ``common.md`` followed by
-# ``l1.md`` -- the v1.3 baseline with the ruled revision of PR-08 (the form of
-# a new local id; the live probe of 2026-12-09). A change here is a new prompt
-# version, on purpose.
-DEPLOYED_PROMPT_VERSION = "e38739863b3eaf69bd29ce4878d51e9b64ab1a35150e9d426aac08d22f3a05bb"
+# ``l1.md`` -- the v1.3 baseline with the ruled revisions of PR-08 (the form
+# of a new local id, the live probe of 2026-12-09; the size the answer is
+# asked for -- at most 8 observations, 8 objects, 3 requests -- the live gate
+# of 2026-12-10). A change here is a new prompt version, on purpose.
+DEPLOYED_PROMPT_VERSION = "289bdc394e95c7757932cbaa90f6b74edbcd1e7408005589b20fef80884da048"
 
 
 def a_prompt(**changes) -> object:
@@ -82,6 +83,20 @@ def test_the_prompt_states_the_form_of_a_new_local_id():
         "(obs_1, obj_1, req_1); a colon marks a typed id that already exists "
         "(asset:p01), never a new local id."
     ) in system
+
+
+def test_the_prompt_states_the_size_the_answer_is_asked_for():
+    """(ruling N1 of the live gate of 2026-12-10) A complete, correct answer
+    with five objects was cut off by the provider at ``max_output_tokens`` 500
+    -- about 110 tokens per object in the trip's language -- and the photo
+    ended FAILED. The prompt states the size it is asked for, the numbers the
+    model and the output bound agree on; "a few meaningful" invited an
+    exhaustive answer the bound cannot carry."""
+    system = a_prompt().system
+    assert "at most 8 observations" in system
+    assert "at most 8 objects" in system
+    assert "at most 3 requests" in system
+    assert "a few meaningful" not in system
 
 
 def test_the_data_message_is_data_and_carries_no_words_of_the_host():
