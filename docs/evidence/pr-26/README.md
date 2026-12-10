@@ -303,8 +303,8 @@ nothing produces them yet; `artwork.images.Region.protected` lives upstream
 with no producer into the matcher — so nothing changed and the open item is
 recorded in ADR-0057's left-open. L8: the three font measurers are named in
 the ADR with why there are three, and `FOLD_ZONE_MM` cannot fire on any
-packaged template (P05, the only spread, stops its slots on the zone's
-edge) — said there too.
+packaged template (the two spreads, P05 and S08, stop their slots on the
+zone's edge) — said there too.
 
 Commands and exit codes on the final head: the whole file once —
 `bash lanes/t2.sh W26 tests/test_templates_matcher.py -q`: 86 passed,

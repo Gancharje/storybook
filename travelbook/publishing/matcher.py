@@ -880,7 +880,7 @@ def _feasible(
             and candidate.text is not None
             and not callout_fits(slot, candidate.text)
         ):
-            return False  # the renderer would lay it outside its box (K7 6)
+            return False  # the renderer would lay it outside its box
         if not candidate.ready:
             return True  # drawn to the slot's geometry
         aspect = candidate.width_px / candidate.height_px if candidate.width_px else None
