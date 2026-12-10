@@ -80,6 +80,7 @@ from travelbook.contracts.problems import Problem, Problems
 from travelbook.core import refs, storage
 from travelbook.core.errors import conflict, unprocessable
 from travelbook.core.refs import KINDS, Ref, TRIP_CONTEXT, valid_id
+from travelbook.core.storage import shaped_like_key
 from travelbook.interview import reading as interview_reading
 from travelbook.interview import refs as interview_refs
 from travelbook.knowledge import analysis, corrections, grouping, reading
@@ -848,55 +849,34 @@ def _refused(problems: Problems):
     return unprocessable("invalid_input", MESSAGE, {"problems": problems.as_json()})
 
 
-# A string that is a location: a path of a file system, a drive letter, a
-# URL with a scheme, or a network path. The free text of the person is never
-# refused for its shape; an address is refused where the builder names
-# something -- a reference, a key, a path, an address, and the lists of them
-# -- and a value that has the form of a key of the private store is refused
-# wherever it stands, under whatever key, alone or in a list.
-_ADDRESS_LIKE = re.compile(
-    r"^/"
-    r"|^[A-Za-z]:[\\\\/]"
-    r"|^[A-Za-z][A-Za-z0-9_+.-]*://"
-    r"|\\\\"
-)
-# The keys of the builder whose values name something and are never prose:
-# the names, and the suffixes they are built from, in the singular and in
-# the plural. This lane's guess, until PR-15 names its own.
-STRUCTURAL_KEYS = frozenset(
-    {
-        "key",
-        "path",
-        "url",
-        "address",
-        "keys",
-        "paths",
-        "urls",
-        "addresses",
-        "thumbnails",
-        "refs",
-    }
-)
-STRUCTURAL_SUFFIXES = (
-    "_key",
-    "_path",
-    "_url",
-    "_address",
-    "_keys",
-    "_paths",
-    "_urls",
-    "_addresses",
-    "_thumbnails",
-    "_refs",
-)
+# The builder's rule, which the reader keeps (PR-15): every text the builder
+# places is scanned, and one that carries a shape nothing that leaves for a
+# model may carry is emptied and named among the diagnostics -- its only
+# exception is the person's own words, kept as they were typed. So an
+# address can stand in real output only where the person's words stand;
+# anywhere else it is refused here, by the one grammar the builder scans
+# with (``_ADDRESS``, ``_bare_host`` -- above, PR-15's own), and a value
+# that has the form of a key of the private store is refused wherever it
+# stands, under whatever key, alone or in a list. A name of a file of the
+# trip is no address (PR-15): the reader refuses it nowhere.
+# The collections whose rows carry the words the person typed.
+_ANSWER_ROWS = ("trip_context", "raw_answers")
 
 
-def structural_key(key: object) -> bool:
-    """Whether ``key`` names a reference, a key, a path or an address, and so
-    never holds a free text of the person."""
-    if not isinstance(key, str):
-        return False
-    return key in STRUCTURAL_KEYS or reference_key(key) or key.endswith(STRUCTURAL_SUFFIXES)
+def _words_of_the_person(key: str, where: str, container: str) -> bool:
+    """Whether the member is the person's own words, kept as they were typed:
+    the text of an answer row, and the text of a correction -- the fields
+    PR-15's builder leaves unscanned, whatever they carry."""
+    return key == "text" and (
+        container in _ANSWER_ROWS or where.endswith(".correction.text")
+    )
+
+
+def _an_address(text: str) -> bool:
+    """Whether the text carries an address by the one grammar of the
+    builder: a scheme with its target, a host the web names itself, a
+    mailbox, or a bare dotted name that a host could be."""
+    return _ADDRESS.search(text) is not None or _bare_host(text)
 
 
 class Snapshot:
@@ -936,7 +916,7 @@ class Snapshot:
         for key in (*COLLECTIONS, PROTECTED, EXCLUDED):
             if self.data.get(key) is not None and not isinstance(self.data[key], list):
                 problems.add(f"$.{key}", "type", "must be a list")
-        for key, value, where, _container, _draft in members(self.data):
+        for key, value, where, container, _draft in members(self.data):
             # A string member, and every string item of a list member: an
             # address is refused at the place it stands, index named.
             if isinstance(value, str):
@@ -957,7 +937,7 @@ class Snapshot:
                         f"{key} is shaped like a key of the private storage: the snapshot "
                         "carries data, not addresses of files",
                     )
-                elif structural_key(key) and _ADDRESS_LIKE.search(text):
+                elif not _words_of_the_person(key, where, container) and _an_address(text):
                     problems.add(
                         place,
                         "value",

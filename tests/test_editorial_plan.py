@@ -261,17 +261,17 @@ def test_a_snapshot_that_is_not_an_object_is_refused():
 @pytest.mark.parametrize(
     ("key", "value"),
     [
-        ("media_path", "/home/user/photo.jpg"),
-        ("media_path", "C:\\Users\\anyone\\p.jpg"),
         ("storage_url", "https://example.test/photo.jpg"),
         ("storage_key", "ftp://host.example/file"),
-        ("answer_path", "\\\\server\\share\\p.jpg"),
+        ("note", "письмо на someone@example.test уже есть"),
+        ("description", "смотрите www.example.test/photo"),
     ],
 )
-def test_an_address_under_a_key_that_names_something_is_refused(key, value):
-    """The keys of the builder that name a reference, a key, a path or an
-    address never hold a free text of the person: an address under one of
-    them is refused with its path."""
+def test_an_address_is_refused_under_any_key_but_the_persons_words(key, value):
+    """PR-15's builder empties an address wherever it was placed and keeps
+    only the person's own words; the reader keeps her rule, not a guessed
+    list of key names: an address under any key but the person's words
+    cannot be real output, and is refused with its path."""
     problems = refused_snapshot(
         mutated(sparse(), lambda s: s["photo_descriptions"][0].update({key: value}))
     )
@@ -282,6 +282,72 @@ def test_an_address_under_a_key_that_names_something_is_refused(key, value):
             "message": f"{key} carries an address: the snapshot carries data, not addresses",
         }
     ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/home/user/photo.jpg",
+        "C:\\Users\\anyone\\p.jpg",
+        "\\\\server\\share\\p.jpg",
+    ],
+)
+def test_the_name_of_a_file_of_the_trip_is_no_address(value):
+    """PR-15's rule, which the reader keeps: an address is a scheme with its
+    target, a host the web names itself, or a mailbox -- the name of a file
+    of the trip is no address, and is left as it stands."""
+    view = Snapshot(
+        mutated(sparse(), lambda s: s["photo_descriptions"][0].update(media_path=value))
+    )
+    assert view.records[Ref("asset", "p01")]["media_path"] == value
+
+
+@pytest.mark.parametrize(
+    ("collection", "field"),
+    [
+        ("photo_descriptions", "description"),
+        ("topics", "summary"),
+        ("memories", "summary"),
+    ],
+)
+def test_an_address_under_any_field_the_builder_scans_is_refused(collection, field):
+    """PR-15's builder scans every text it places and empties one that
+    carries a shape nothing that leaves for a model may carry; its only
+    exception is the person's own words -- the text of an answer row, and
+    the text of a correction. The reader keeps the builder's rule, not a
+    guessed list of key names: an address under any other field cannot be
+    real output, and is refused with its path."""
+    problems = refused_snapshot(
+        mutated(
+            sparse(),
+            lambda s: s[collection][0].update(
+                {field: "смотрите https://example.test/дорога"}
+            ),
+        )
+    )
+    assert problems == [
+        {
+            "path": f"$.{collection}[0].{field}",
+            "code": "value",
+            "message": f"{field} carries an address: the snapshot carries data, not addresses",
+        }
+    ]
+
+
+def test_the_text_of_a_correction_holding_an_address_is_left_alone():
+    """The words of a correction are the person's, kept as they were typed:
+    a correction of a claim that mentions a page is read as it was written,
+    as the text of an answer is."""
+    talking = mutated(
+        sparse(),
+        lambda s: s["claims"][0].update(
+            correction={"id": "cor:9", "action": "correct", "text": "вернее https://example.test/правда"}
+        ),
+    )
+    view = Snapshot(talking)
+    assert view.records[Ref("claim", "c01")]["correction"]["text"] == (
+        "вернее https://example.test/правда"
+    )
 
 
 def test_a_value_shaped_like_a_key_of_the_private_storage_is_refused():
@@ -303,8 +369,8 @@ def test_a_value_shaped_like_a_key_of_the_private_storage_is_refused():
 
 def test_a_list_of_key_shaped_strings_is_refused_at_the_item():
     """The direct items of a list are checked where they stand: keys of the
-    private storage are refused under any key, and addresses under the keys
-    that name something, each with its index in the path."""
+    private storage are refused under any key, and an address under any key
+    but the person's words, each with its index in the path."""
     shaped = f"{uuid.uuid4()}/proxy/{uuid.uuid4()}.jpg"
     problems = refused_snapshot(
         mutated(sparse(), lambda s: s["photo_descriptions"][0].update(notes=[shaped]))
@@ -314,11 +380,11 @@ def test_a_list_of_key_shaped_strings_is_refused_at_the_item():
     ]
     assert "is shaped like a key of the private storage" in problems[0]["message"]
 
-    paths = mutated(
+    addresses = mutated(
         sparse(),
-        lambda s: s["photo_descriptions"][0].update(paths=["/x.jpg", "улица вечером"]),
+        lambda s: s["photo_descriptions"][0].update(paths=["https://example.test/x.jpg", "улица вечером"]),
     )
-    problems = refused_snapshot(paths)
+    problems = refused_snapshot(addresses)
     assert [(problem["path"], problem["code"]) for problem in problems] == [
         ("$.photo_descriptions[0].paths[0]", "value")
     ]
