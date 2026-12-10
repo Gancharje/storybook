@@ -22,7 +22,7 @@ from django.test import Client
 
 from tests import interview_standin as standin
 from travelbook.core.errors import ApiError, unprocessable
-from travelbook.interview import services, shape
+from travelbook.interview import rules, services, shape
 from travelbook.trips import services as trips
 from travelbook.trips.limits import as_json, current
 from travelbook.trips.models import Revision, Trip
@@ -549,6 +549,18 @@ class LeavingOut(standin.Session):
         return {member: value for member, value in shown.items() if member not in LEFT_OUT}
 
 
+class UnknownSkip(standin.Session):
+    """A session whose interaction names a skip the page does not know. The
+    real session always shows ``skip`` on every question; an unknown status is
+    a defensive state, built here by hand: how the page leaves a status it does
+    not know alone, and never sends it, is what this is for."""
+
+    def _shown(self, trip):
+        shown = super()._shown(trip)
+        shown["skip"] = "finish"
+        return shown
+
+
 def test_what_the_interaction_leaves_out_is_absent_from_the_screen_and_never_an_error(
     owner, en_trip, monkeypatch
 ):
@@ -628,9 +640,10 @@ def test_each_screen_holds_the_options_and_the_photos_the_plan_gives_and_nothing
         assert page.said(WORDS[language]["photos"], "legend") is bool(step["photos"])
         assert page.said(WORDS[language]["answers"], "legend") is bool(step["options"])
 
-        # The secondary choice is offered exactly when the plan names one, and once.
+        # The secondary choice is the session's one skip — the only status a
+        # screen of the real session names — drawn once, on every question.
         assert [button for button in page.buttons() if button[0] == "status"] == [
-            ("status", step["skip"], SKIP_WORDS[step["skip"]][language == "ru"])
+            ("status", "skip", SKIP_WORDS["skip"][language == "ru"])
         ]
         # A free text is asked for exactly when the plan asks, and never as a duty.
         areas = page.controls("answer", "textarea", "text")
@@ -697,8 +710,10 @@ def test_a_free_text_answer_is_sent_exactly_as_it_was_typed(session, ru_trip):
 @pytest.mark.parametrize("language", ["en", "ru"])
 def test_every_way_to_leave_a_question_is_one_distinct_choice(monkeypatch, owner, language):
     """Skip, unknown, declined, not tried and not applicable are five different
-    choices, each drawn as one button with its own label, and each stored as
-    its own status — never as an answer."""
+    ways of leaving a question, each stored as its own status — never as an
+    answer. However the person leaves it, the screen shows the session's one
+    skip — the only status a screen of the real session names — and the press
+    is stored as the session stores it: ``skipped`` is the word of a pass."""
     session = installed(monkeypatch, steps=KINDS)
     trip = trips.create_trip(owner, language=language, consent=True)
     client = page_client(owner)
@@ -707,19 +722,25 @@ def test_every_way_to_leave_a_question_is_one_distinct_choice(monkeypatch, owner
         page = screen(trip, client)
         assert page.buttons("answer") == [
             (None, None, WORDS[language]["continue"]),
-            ("status", kind, SKIP_WORDS[kind][column]),
+            ("status", "skip", SKIP_WORDS["skip"][column]),
         ]
         assert 'name="status"' in page.html
         response = send(client, trip, "answer", status=kind)
         assert response.status_code == 302 and response.url == page_url(trip)
     stored = [item for item in session.stored if item["function"] == "answer"]
-    assert [item["status"] for item in stored] == list(standin.SKIPS)
+    assert [item["status"] for item in stored] == [
+        rules.STATUS_OF_SKIP[kind] for kind in standin.SKIPS
+    ]
     for item in stored:
         assert (item["option_ids"], item["asset_id"], item["text"]) == ([], None, None)
 
 
 def test_no_secondary_choice_is_drawn_when_the_plan_offers_none(monkeypatch, en_trip):
-    installed(monkeypatch, steps=({**standin.PLAN[0], "skip": None},))
+    """The real session always shows ``skip`` on every question: it never
+    offers a question without a way to leave it. How the page survives an
+    interaction without the member at all — a defensive state, built here by
+    hand — is that it draws no secondary choice and sends none."""
+    standin.install(monkeypatch, LeavingOut())
     page = screen(en_trip, page_client(en_trip.owner))
     assert page.buttons("answer") == [(None, None, WORDS["en"]["continue"])]
     assert 'name="status"' not in page.html
@@ -728,8 +749,10 @@ def test_no_secondary_choice_is_drawn_when_the_plan_offers_none(monkeypatch, en_
 
 def test_an_unknown_skip_status_is_not_drawn_and_not_sent(monkeypatch, session, en_trip):
     """A status the page does not know draws no button and is not the page's
-    word to send: the form refuses it, and the session is not asked."""
-    installed(monkeypatch, steps=({**standin.PLAN[0], "skip": "finish"},))
+    word to send: the form refuses it, and the session is not asked. The real
+    session always shows ``skip`` on every question; an unknown status is a
+    defensive state, built here by hand."""
+    standin.install(monkeypatch, UnknownSkip())
     client = page_client(en_trip.owner)
     page = screen(en_trip, client)
     assert page.buttons("answer") == [(None, None, WORDS["en"]["continue"])]
@@ -929,17 +952,24 @@ def test_a_text_of_invisible_characters_alone_is_an_empty_answer(session, en_tri
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
-def test_a_context_only_stage_says_so_next_to_its_photos(session, owner, language):
+def test_a_context_only_stage_says_so_next_to_its_photos(monkeypatch, owner, language):
     """The plan's flag is on the screen, next to the photos: a photo there
-    places the part of the trip in its context, and leads no theme."""
+    places the part of the trip in its context, and leads no theme. The hero
+    of the stand-in's plan carries no flag, so the test gives the flag a step
+    of its own: the flagged stage says the line next to its photos, once; the
+    plan's own hero, without the flag, says nothing."""
     trip = trips.create_trip(owner, language=language, consent=True)
     client = page_client(trip.owner)
+    installed(monkeypatch, steps=standin.PLAN)
+    answer_something(client, trip)
+    answer_something(client, trip)
     page = screen(trip, client)
     assert not page.said(WORDS[language]["for_context"], "p", **{"class": "iv-context"})
-    answer_something(client, trip)
-    answer_something(client, trip)
+    installed(monkeypatch, steps=({**standin.PLAN[2], "context_only": True},))
     page = screen(trip, client)
     assert page.said(WORDS[language]["for_context"], "p", **{"class": "iv-context"})
+    lines = page.written("p", **{"class": "iv-context"})
+    assert [" ".join(line.split()) for line in lines] == [WORDS[language]["for_context"]]
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
@@ -949,12 +979,14 @@ def test_the_context_words_are_said_once_when_the_stage_label_names_the_flag(
     """The real session names a context-only stage "A photo for context"
     (its ``stage_label``, as the eyebrow says it): the line next to the
     photos says what the flag means, in other words — the words of the
-    eyebrow are not said a second time."""
+    eyebrow are not said a second time. The hero of the stand-in's plan
+    carries no flag, so the test gives the flag to a step of its own."""
     label = {"en": "A photo for context", "ru": "Фото для контекста"}[language]
     step = {
         **standin.PLAN[2],
         "id": "00000000-0000-4000-8000-000000000030",
         "label": {"en": label, "ru": label},
+        "context_only": True,
     }
     installed(monkeypatch, steps=[step])
     trip = trips.create_trip(owner, language=language, consent=True)
