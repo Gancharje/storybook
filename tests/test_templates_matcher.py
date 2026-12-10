@@ -913,6 +913,13 @@ CANDIDATE_CASES = (
 )
 
 
+def test_an_empty_ready_text_is_refused_at_the_gate():
+    """An empty or blank ready text is no component: the gate refuses it
+    like a missing one."""
+    with pytest.raises(matcher.MatcherError):
+        matcher.Candidate(id="x", type="T03", role="caption", ready=True, text="   ")
+
+
 @pytest.mark.parametrize(
     "make",
     [case for _name, case in CANDIDATE_CASES],

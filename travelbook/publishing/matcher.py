@@ -207,7 +207,7 @@ class Candidate:
                 f"the candidate {self.id!r} asks the role {self.role!r} "
                 f"the catalogue gives no {self.type!r}"
             )
-        if self.ready and rule.production == "text" and self.text is None:
+        if self.ready and rule.production == "text" and not (self.text or "").strip():
             raise MatcherError(f"the ready text candidate {self.id!r} carries no text")
         if self.ready and self.type == "I05" and self.text is None:
             # The callout is drawn from its note: the renderer lays the text
