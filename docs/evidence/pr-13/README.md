@@ -181,14 +181,14 @@ Told of this head.
   every answer of the trip no applied extraction lists, whatever asked for
   it. What the newest boundary named narrows the count, and the job's own
   state is answered with it, when the runner is here -- the narrowing is
-  the jobs sync's (ADR-0042's integration passage). An answer stored after
+  the jobs sync's (ADR-0043's integration passage). An answer stored after
   the last boundary is counted at the boundary that ends its stage.
 - A response whose request cannot be stored refuses the whole output (the
   answers stay uncovered for the next boundary) -- the same rule PR-11
   applies to a chosen option, not a partial application.
 - The semantic part of N05 (whether a photo belongs to the episode) is not
   built here: it stays with QA, recorded in the fixtures' README and in
-  ADR-0042. The host refuses what it can prove (a photo that is not of the
+  ADR-0043. The host refuses what it can prove (a photo that is not of the
   trip, an overlap with the held context photos).
 - The action is stored, never dispatched (PR-14). Nothing registers a
   handler of this app yet: `l4`'s registration hands the registry a maker
@@ -196,7 +196,7 @@ Told of this head.
   ready), and the handlers of L1, L2 and L3 are not registered either.
   No model is called on this head: the gateway is stood in for by the
   tests' stand-ins, which run the validators the layer gave them.
-- What is still paid for twice, told plainly (N5, told in ADR-0042 as
+- What is still paid for twice, told plainly (N5, told in ADR-0043 as
   well): a death while the call runs, or between its return and the
   checkpoint, pays the chunk again on the redelivery; the checkpoint is
   kept with the job, so a chunk a cancelled or terminal job paid for is
@@ -241,7 +241,7 @@ boundary, the checkpoint, the lease, the deferral and `job_deferred` are the
 jobs sync's, with the runner; their tests run there. The X-rulings that are
 this branch's own hold: X1 (the refused call's id) and X2 (the T10 test)
 pass on the moved modules; X3 is this section; X4, X5, X6 and X7 belong to
-the jobs sync, as ADR-0042's integration passage says; X9 answered: the
+the jobs sync, as ADR-0043's integration passage says; X9 answered: the
 `F("memories")` of the one-query read resolves to the `memories` column of
 the through table of `Claim` (the link of the claim to its memory), and the
 grouping by it is what the one-query test reads.
