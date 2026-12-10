@@ -61,6 +61,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from django.conf import settings
+from django.db import IntegrityError
 from django.utils import timezone
 from PIL import Image as PillowImage
 
@@ -476,22 +477,37 @@ class _ArtRoad:
             )
             if recovered is not None:
                 return recovered
-            call = ModelCall.objects.create(
-                job_id=job_pk,
-                operation=operation,
-                attempt=attempt,
-                model=model,
-                request_fingerprint=digest,
-                prompt_version=version,
-                # The configuration a row was estimated under is the digest of
-                # the snapshot file (ruling H), as the completer writes it;
-                # the dated label the snapshot gives itself is kept inside the
-                # price snapshot.
-                config_version=config.version(),
-                price_snapshot=snapshots,
-                estimated_cost_usd=estimate,
-                task_uuid=task_uuid,
-            )
+            try:
+                call = ModelCall.objects.create(
+                    job_id=job_pk,
+                    operation=operation,
+                    attempt=attempt,
+                    model=model,
+                    request_fingerprint=digest,
+                    prompt_version=version,
+                    # The configuration a row was estimated under is the digest of
+                    # the snapshot file (ruling H), as the completer writes it;
+                    # the dated label the snapshot gives itself is kept inside the
+                    # price snapshot.
+                    config_version=config.version(),
+                    price_snapshot=snapshots,
+                    estimated_cost_usd=estimate,
+                    task_uuid=task_uuid,
+                )
+            except IntegrityError:
+                # (L2) The partial unique index of the prepared rows refused
+                # the write: a prepared row of the key appeared since the
+                # read -- another worker's attempt, as the completer reads
+                # its own. Nothing was written by this delivery and nothing
+                # was asked; what the caller reads is the retryable wait.
+                raise ApiError(
+                    completer.ATTEMPT_UNDERWAY,
+                    completer.ATTEMPT_UNDERWAY_MESSAGE,
+                    completer.THROTTLED,
+                    {"attempt": attempt, "retry_after_seconds": self._attempt_timeout()},
+                    retryable=True,
+                    job_id=job_id,
+                ) from None
             if self.guard is not None:
                 try:
                     self.guard.reserve(call)
@@ -523,10 +539,18 @@ class _ArtRoad:
                     )
                     self._fault(call, error)
                     raise
-            started = timezone.now()
-            ModelCall.objects.filter(pk=call.pk).update(started_at=started)
-            call.started_at = started
             try:
+                # (L2) The write that starts the attempt holds to the row it
+                # saw, as the completer starts: a row that was settled
+                # meanwhile -- a concurrent pass, a person -- is no longer
+                # ours to ask, and no request is sent.
+                started = timezone.now()
+                begun = ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).update(
+                    started_at=started
+                )
+                if not begun:
+                    raise RuntimeError("the model call was settled before the attempt began")
+                call.started_at = started
                 response = self.transport.infer_image(draft)
             except TransportError as error:
                 # One attempt per delivery: whatever the transport said, the
@@ -549,11 +573,12 @@ class _ArtRoad:
                 raise api_error(
                     error.category, call, retry_after=error.retry_after, job_id=job_id
                 ) from None
-            except Exception as error:
-                # A fault while asking: whether the request left is not known.
+            except BaseException as error:
+                # A fault while starting or asking, of any kind: whether the
+                # request left is not known (L2, as the completer settles).
                 self._fault(call, error)
                 self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
-                raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
+                raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from error
 
             try:
                 # The figures are read inside the guarded block: a fault here

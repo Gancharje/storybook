@@ -17,11 +17,13 @@ import urllib.error
 import urllib.request
 import uuid
 import zlib
+from contextlib import nullcontext
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 
 import pytest
+from django.db import transaction
 from django.utils import timezone
 from PIL import Image as PillowImage
 
@@ -431,6 +433,82 @@ def test_two_run_attempts_are_the_cap_and_a_third_is_refused(settings, tmp_path,
     assert scripted.requests == [] and ModelCall.objects.count() == 2
     rows = ModelCall.objects.order_by("created_at", "attempt")
     assert [row.attempt for row in rows] == [1, 2]
+
+
+def test_a_row_written_between_the_read_and_the_write_is_refused_underway(
+    settings, tmp_path, trip, guard, monkeypatch
+):
+    """L2: the partial unique index of the prepared rows holds at the road's
+    own write too. A prepared row of the logical call that appeared between
+    the road's read and its write -- another worker's attempt -- is what the
+    caller reads as the retryable ``attempt_underway``, never a raw fault."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+    ModelCall.objects.create(
+        job=job,
+        operation="art_edit",
+        attempt=1,
+        model=FLUX,
+        request_fingerprint=digest_of(),
+        prompt_version="0" * 64,
+        config_version=config.version(),
+        price_snapshot=config.prices(FLUX).snapshot(FLUX),
+        estimated_cost_usd=FLUX_CEILING,
+        task_uuid=uuid.uuid4(),
+        started_at=timezone.now(),
+    )
+    scripted = ScriptedImages()
+
+    def blind(self, *args, **kwargs):
+        # The read a moment before the other worker's write landed: the road
+        # saw no history, and the write is what meets the index.
+        return None, 1
+
+    monkeypatch.setattr(art._ArtRoad, "_previous", blind)
+
+    class NoPlace:
+        """The limiter stand-in of this test: the place is a formality here,
+        what the test reads is the write of the row."""
+
+        def place(self, kind, *, seconds, job_id=None):
+            return nullcontext()
+
+    # The index violation ends the statement, not the work: under its own
+    # savepoint the road refuses and the test reads on, the way a call in
+    # autocommit does.
+    with transaction.atomic(), pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard, limiter_=NoPlace()), trip=trip, job=job)
+    error = raised.value
+    assert (error.code, error.status, error.retryable) == ("attempt_underway", 429, True)
+    assert scripted.requests == []  # nothing was asked on another worker's attempt
+    assert ModelCall.objects.count() == 1  # the standing row, and no second one
+
+
+def test_a_row_settled_between_the_reserve_and_the_start_pays_nothing(
+    settings, tmp_path, trip, guard
+):
+    """L2: the write that starts the attempt holds to the row it saw. A row
+    that was settled meanwhile -- another end won the race between the road's
+    read and its start -- is no longer ours to ask: no request is made, and
+    what the caller reads is the road's ``outcome_unknown`` for the fault."""
+
+    class SettledMeanwhile:
+        """A guard of the road whose row another end settled before the start."""
+
+        def reserve(self, call):
+            ModelCall.objects.filter(pk=call.pk).update(
+                status=Status.FAILED, error_category="internal", actual_cost_usd=Decimal(0)
+            )
+
+        def settle(self, call, outcome):
+            raise AssertionError("nothing was asked; there is nothing to settle")
+
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=SettledMeanwhile()), trip=trip)
+    error = raised.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+    assert scripted.requests == []  # the settled row is not ours to ask
 
 
 def test_an_accepted_call_is_never_paid_again(settings, tmp_path, trip, guard):
