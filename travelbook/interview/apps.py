@@ -40,7 +40,11 @@ class InterviewConfig(AppConfig):
         # the start here as a blank ``RUNWARE_MODEL_L3`` does. The runner's
         # own checkpoint hands the answer of a paid call back to the job
         # before the extraction is committed, as the plan's registration
-        # does.
+        # does. The budget of one call must hold the system message and the
+        # output of one call and its repair: a setting that leaves nothing
+        # for the answers is a mistake of the deployment, named at the start
+        # in the same way -- never a per-job retry of it.
+        l4.context_budget()
         l4_job.register(
             registry,
             completer,

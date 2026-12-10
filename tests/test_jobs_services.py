@@ -1213,3 +1213,89 @@ def test_progress_follows_one_job_through_its_states(trip, broker, frozen, handl
         support.counts(succeeded=1),
     ]
     assert calls == [1, 2]
+
+
+# --- What a layer reads of the jobs --------------------------------------------------
+
+
+def test_the_newest_job_of_an_operation_is_read_once_whatever_its_revision(trip, broker):
+    """``newest_of`` answers the newest job of an operation on the trip --
+    whatever the revision it was made for, unlike ``jobs_of`` and
+    ``progress`` -- as the page shows a job and with its payload: one row,
+    read once. None for an operation the trip never asked for."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    older = queued(trip, "l2")
+    newest = queued(trip, "l4", payload={"answers": [1, 2]})
+    moved_on(trip, 2)
+    found = services.newest_of(trip, "l4")
+    assert (found["id"], found["payload"], found["revision"]) == (
+        str(newest.pk),
+        {"answers": [1, 2]},
+        1,
+    )
+    # A job of a revision the trip left is still the newest of its operation.
+    found = services.newest_of(trip, "l2")
+    assert (found["id"], found["revision"], found["status"]) == (str(older.pk), 1, Status.STALE)
+    assert services.newest_of(trip, "l1") is None
+    with CaptureQueriesContext(connection) as read:
+        services.newest_of(trip, "l4")
+    assert len(read.captured_queries) == 1
+
+
+def test_a_job_that_started_earlier_is_seen_running_until_its_lease_runs_out(trip, broker):
+    """``running_before`` answers whether a job of an operation on the trip
+    that started BEFORE the job named did is running under a lease that has
+    not run out: never the job itself, never a job that is no row of the
+    database or that has not started, never one that started after it, never
+    one whose lease ran out or that ended, never one of another operation or
+    of another trip -- only a live one that started earlier."""
+    first = queued(trip, "l4", payload={"n": 1})
+    second = queued(trip, "l4", payload={"n": 2})
+    assert services.running_before(trip, "l4", second.pk) is False
+    assert services.running_before(trip, "l4", uuid.uuid4()) is False
+    held = runner.claim(first.pk)
+    assert held is not None
+    # A job that has not started yet has no place in the order.
+    assert services.running_before(trip, "l4", second.pk) is False
+    assert services.running_before(trip, "l4", first.pk) is False
+    # Both run: the later one is held by the earlier, never the other way.
+    assert runner.claim(second.pk) is not None
+    assert services.running_before(trip, "l4", second.pk) is True
+    assert services.running_before(trip, "l4", first.pk) is False
+    assert services.running_before(trip, "l2", second.pk) is False
+    # The first's worker died and its lease ran out: it holds the road no more.
+    Job.objects.filter(pk=first.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
+    assert services.running_before(trip, "l4", second.pk) is False
+    # Back under its lease, the job ends: it holds the road no more either.
+    Job.objects.filter(pk=first.pk).update(lease_expires_at=timezone.now() + timedelta(seconds=60))
+    assert runner.finish(held, {}) == Status.SUCCEEDED
+    assert services.running_before(trip, "l4", second.pk) is False
+    # A job of another trip holds nothing here.
+    stranger = trips.create_trip(
+        get_user_model().objects.create_user("stranger-of-the-road", password=PHRASE),
+        language="ru",
+        consent=True,
+    )
+    assert runner.claim(queued(stranger, "l4").pk) is not None
+    assert services.running_before(trip, "l4", second.pk) is False
+    # And it holds the road of its own trip for the job that starts after it.
+    later = runner.claim(queued(stranger, "l4", payload={"n": 2}).pk)
+    assert later is not None
+    assert services.running_before(stranger, "l4", later.pk) is True
+
+
+def test_two_jobs_that_started_at_one_moment_are_ordered_by_their_id(trip, broker):
+    """Two claims on one reading of the clock have one ``started_at``: the
+    smaller id is the one that started first, so the other waits for it and
+    never the other way -- the order is total, and two jobs claimed at one
+    moment never wait on each other."""
+    first = queued(trip, "l4", payload={"n": 1})
+    second = queued(trip, "l4", payload={"n": 2})
+    moment = timezone.now()
+    assert runner.claim(first.pk, now=moment) is not None
+    assert runner.claim(second.pk, now=moment) is not None
+    earlier, later = sorted((first, second), key=lambda job: job.pk)
+    assert services.running_before(trip, "l4", later.pk) is True
+    assert services.running_before(trip, "l4", earlier.pk) is False

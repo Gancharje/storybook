@@ -8,10 +8,12 @@ stood in for by ``tests.l1.Gateway``, which runs the validators the layer gave
 it -- the extraction is validated exactly as ``gateway.complete`` would. No
 model is called.
 
-The runner of PR-05 is not in this base: a job is what ``jobs.interface`` hands
-over, and the tests build the payload a boundary names with the production
-function itself (``l4_job.payload_of``), the one the boundary hands the
-runner's enqueue.
+The runner of PR-05 is in this base, and no test delivers the job of L4 by
+itself (``tests.conftest``, ``HELD_BACK``): the tests build the payload a
+boundary names with the production function itself (``l4_job.payload_of``),
+the one the boundary hands the runner's enqueue, and a test that wants the
+road hands the messages that were held back to a worker itself
+(``deliver``).
 """
 
 from __future__ import annotations
@@ -88,11 +90,13 @@ def boundary(book) -> dict:
     return l4_job.boundary(book.trip, session_of(book))
 
 
-def deliver(broker) -> list[str]:
-    """Hand every message a walk's boundaries left to a worker, in order, as
-    a worker process receives it (``runner.execute``); answer the statuses.
-    The list is emptied: what was delivered is delivered."""
-    messages, broker[:] = broker[:], []
+def deliver(handed_over) -> list[str]:
+    """Hand every message that was held back to a worker, in order, as a
+    worker process receives it (``runner.execute``); answer the statuses.
+    ``handed_over`` is the fixture of ``tests.conftest``: what a walk's
+    boundaries queued and no worker received. The list is emptied: what was
+    delivered is delivered."""
+    messages, handed_over[:] = handed_over[:], []
     return [runner.execute(message) for message in messages]
 
 
