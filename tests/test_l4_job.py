@@ -402,9 +402,11 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     assert (first["pending"], first["failed"], first["last"], first["job"]) == (0, 0, None, None)
     mine.walked(book)
     state = l4.extraction_state(book.trip)
-    # The four answers of the funnel and the story of the example.
+    # The four answers of the funnel and the story of the example; the job
+    # of the boundary is queued -- handed to the broker, not run.
     assert state["pending"] == 5
     assert (state["failed"], state["last"]) == (0, None)
+    assert state["job"]["status"] == "queued"
     payload = mine.payload_of(book)
     gateway = Gateway(mine.response())
     mine.run(book.trip, payload, gateway)
@@ -438,9 +440,9 @@ def test_the_state_of_a_stopped_interview_names_the_waiting_story(book):
 
 def test_the_state_of_a_failed_last_row_is_read_in_three_queries(book):
     """The state is what a page reads at every answer: the applied rows, the
-    answers' ids, and the last row read once, its revision joined -- three
-    queries, ``made_in_revision`` costing no fetch of its own, the last row
-    a failed attempt included."""
+    newest job of the operation (its payload names the answers), and the last
+    row read once, its revision joined -- three queries, ``made_in_revision``
+    costing no fetch of its own, the last row a failed attempt included."""
     from django.db import connection
     from django.test.utils import CaptureQueriesContext
 
