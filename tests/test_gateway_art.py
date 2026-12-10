@@ -260,6 +260,13 @@ def test_a_reported_cost_settles_the_call_at_it(settings, tmp_path, trip, guard)
     assert row.reserved_usd == 0 and row.unknown_usd == 0
     assert budget.unended() == []
     assert artwork.cost_usd == D("0.00400000")
+    # (F7) The row says where its figure comes from and what the provider
+    # itself returned, as the completer's rows do; the report reads the same.
+    (call,) = ModelCall.objects.all()
+    assert call.cost_source == "provider"
+    assert D(call.provider_cost_usd) == D("0.00400000")
+    (group,) = budget.report()["by_operation_and_model"]
+    assert group["cost_usd"]["sources"] == {"provider": 1}
 
 
 def test_the_record_carries_where_its_cost_comes_from_and_that_it_is_generated(

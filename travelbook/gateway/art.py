@@ -507,6 +507,7 @@ class _ArtRoad:
                         Decimal(0),
                         "",
                         tell=False,
+                        source="",
                     )
                     raise
                 except Exception as error:
@@ -518,6 +519,7 @@ class _ArtRoad:
                         Decimal(0),
                         "",
                         tell=False,
+                        source="",
                     )
                     self._fault(call, error)
                     raise
@@ -533,7 +535,17 @@ class _ArtRoad:
                 # the wait the provider named; everything of unknown fate is
                 # never retried on its own.
                 status, owed = _ended(error.category)
-                self._end(call, started, status, error.category, owed, error.provider_request_id)
+                self._end(
+                    call,
+                    started,
+                    status,
+                    error.category,
+                    owed,
+                    error.provider_request_id,
+                    # The zero of an attempt that never ran is structural: no
+                    # reported figure stands behind it (F7, as the completer).
+                    source="" if owed is not None else "unknown",
+                )
                 raise api_error(
                     error.category, call, retry_after=error.retry_after, job_id=job_id
                 ) from None
@@ -570,6 +582,8 @@ class _ArtRoad:
                         actual,
                         response.provider_request_id,
                         duration=response.duration_ms,
+                        provider=actual,
+                        source="provider" if actual is not None else "unknown",
                     )
                     raise _refuse(
                         INVALID_OUTPUT,
@@ -587,6 +601,8 @@ class _ArtRoad:
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
+                    provider=actual,
+                    source="provider" if actual is not None else "unknown",
                 )
                 used_seed = response.seed if response.seed is not None else seed
                 provenance = {
@@ -707,6 +723,7 @@ class _ArtRoad:
                         Decimal(0),
                         "",
                         never_started=True,
+                        source="",
                     ):
                         underway = row
                 else:
@@ -815,7 +832,15 @@ class _ArtRoad:
                 # task.
                 error = TransportError(TIMEOUT, provider_request_id=error.provider_request_id)
             status, owed = _ended(error.category)
-            self._end(row, started, status, error.category, owed, error.provider_request_id)
+            self._end(
+                row,
+                started,
+                status,
+                error.category,
+                owed,
+                error.provider_request_id,
+                source="" if owed is not None else "unknown",
+            )
             raise api_error(error.category, row, job_id=job_id) from None
         except Exception as error:
             self._fault(row, error)
@@ -845,6 +870,8 @@ class _ArtRoad:
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
+                    provider=actual,
+                    source="provider" if actual is not None else "unknown",
                 )
                 raise _refuse(
                     INVALID_OUTPUT,
@@ -859,6 +886,8 @@ class _ArtRoad:
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
+                provider=actual,
+                source="provider" if actual is not None else "unknown",
             )
             used_seed = response.seed
             provenance = {
@@ -924,6 +953,8 @@ class _ArtRoad:
         duration: int | None = None,
         tell: bool = True,
         never_started: bool = False,
+        provider: Decimal | None = None,
+        source: str = "unknown",
     ) -> bool:
         """The settlement: one statement, then the guard -- written once.
         The statement holds to the row it saw (``status=prepared``, and with
@@ -931,7 +962,12 @@ class _ArtRoad:
         row only the first writes anything and only it tells the guard: money
         moves once per attempt. It answers whether this end was the one that
         wrote. A succeeded attempt with no cost reported keeps its actual at
-        None: the estimate stays held until a person ends the call."""
+        None: the estimate stays held until a person ends the call.
+        ``provider`` is the cost the provider itself returned, kept beside
+        ``actual``; ``source`` is where ``actual`` comes from -- empty for
+        the structural zero of an attempt that never ran, else ``provider``
+        (the picture's own cost, the only figure an image attempt can name)
+        or ``unknown`` (F7, as the completer's rows are written)."""
         finished = timezone.now()
         clocked = (
             None if started is None else max(0, int((finished - started).total_seconds() * 1000))
@@ -943,6 +979,8 @@ class _ArtRoad:
             "output_tokens": None,
             "reasoning_tokens": None,
             "actual_cost_usd": actual,
+            "provider_cost_usd": provider,
+            "cost_source": source,
             "duration_ms": duration if duration else clocked,
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
