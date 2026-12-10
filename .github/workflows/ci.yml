@@ -178,7 +178,11 @@ jobs:
           server --command "SELECT pg_reload_conf()"
           for setting in fsync synchronous_commit full_page_writes; do
             # psql prints a space before a value even with --tuples-only: it is not part of it.
+            # A read that fails prints nothing: it is said as not read, never as off.
             value="$(server --tuples-only --command "SHOW $setting" | tr -d "[:space:]")"
+            if [ -z "$value" ]; then
+              value="not read"
+            fi
             echo "$setting: $value"
             if [ "$value" != off ]; then
               echo "::warning::$setting stayed $value: the tests run on a server with durability"
