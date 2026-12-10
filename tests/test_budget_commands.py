@@ -2047,6 +2047,27 @@ def test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1(trip):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_l2_probe_says_why_a_cap_cannot_be_read(
+    caps, tmp_path, world, trip, private_media, monkeypatch
+):
+    """(LOW 3) A cap that cannot be read is refused at the completer's build
+    with the gateway's sentence: the live road never prints just the name of
+    the error, and nothing is asked or written."""
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    caps.PROJECT_BUDGET_USD = D("5.00")
+    # The stage label is known (the gate's own check passes), but its cap is
+    # not an amount: only the guard's build of the live completer reads it.
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(
+        tmp_path / "caps.json", stages={"PR-08": "not-an-amount"}
+    )
+
+    with pytest.raises(CommandError, match="DEV_STAGE_BUDGETS_PATH"):
+        the_l2_probe_printed("--live", "--stage", "PR-08", "--trip", str(trip.id))
+
+
+@pytest.mark.django_db(transaction=True)
 def test_accepted_analyses_count_photos_not_rows_of_every_generation(
     caps, world, trip, private_media, monkeypatch
 ):

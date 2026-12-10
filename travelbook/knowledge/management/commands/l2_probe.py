@@ -54,6 +54,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Count
 from django.test import override_settings
@@ -181,7 +182,9 @@ def run(
         handler = l2_job.make_handler(
             done, checkpoint=jobs_services.checkpoint, pause=jobs_services.pause
         )
-    except ValueError as error:
+    except (ValueError, ImproperlyConfigured) as error:
+        # A configuration that cannot be read (a ``ConfigError`` of the
+        # gateway, an ``ImproperlyConfigured`` of Django) says why here.
         raise CommandError(str(error)) from None
     # The one job of this process runs under the handler the gate made, with
     # the completer it built: what the start registered is put back after.
