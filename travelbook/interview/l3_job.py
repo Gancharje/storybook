@@ -339,11 +339,13 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
 def register(registry, completer: Completer, *, model_id: str | None = None) -> None:
     """Make the handler of L3 the one the runner runs for ``l3``.
 
-    The seam for PR-05 and PR-06: the registry of the runner is given, never
-    imported -- a layer is written before the runner exists. The interview
-    app calls this from its ``ready`` with ``jobs.registry`` and
-    ``gateway.complete`` once both are in its base, and until then a test
-    passes a stand-in for either.
+    The registry of the runner is given, never imported -- a layer never
+    imports the runner. The interview app calls this from its ``ready`` with
+    ``jobs.registry`` and the completer of the mode, and a test passes a
+    stand-in for either. Without a model id given, the model each job names
+    is the one configured then; the app resolves ``RUNWARE_MODEL_L3`` here
+    and hands it in, so a blank setting ends the start. At this head L3 runs
+    on L2's model: the settings name ``deepseek:v4@flash`` for both.
     """
     registry.register(OPERATION, make_handler(completer, model_id=model_id))
 

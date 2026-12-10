@@ -935,6 +935,35 @@ def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book
     assert l3_job.TARGETED_OPERATION not in registry.handlers
 
 
+@override_settings(LLM_MODE="offline")
+def test_the_plan_is_registered_at_the_worker_start(world, trip, photos, monkeypatch):
+    """The interview app's ``ready`` registers the handler of the plan, as the
+    knowledge app's start registers L1 and L2: after it, the registry holds a
+    handler for ``l3``, and it is the L3 handler -- it plans the trip through
+    the completer it was given. Offline the completer exists when the start
+    ends, and the start builds no network client."""
+    from django.apps import apps
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    assert runtime.mode() == "offline"
+
+    # The start that ran when the application was set up.
+    assert "l3" in job_registry.registered()
+    assert job_registry.handler_for("l3") is not None
+
+    # A start of its own, on a cleared registry, with the completer of the
+    # mode stood in for: what is registered plans the trip.
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    apps.get_app_config("interview").ready()
+    assert sorted(job_registry.registered()) == ["l3"]
+
+    Grouped(world, trip, photos)
+    result = job_registry.handler_for("l3")(Job(trip))
+    assert (result["operation"], counts(trip)[:2]) == ("l3", (1, 0))
+
+
 def test_the_service_validators_of_the_job_check_the_trip_too(book):
     trip = book.trip
     validate = l3_job.make_validator(trip, 1, book.snapshot().shown)
