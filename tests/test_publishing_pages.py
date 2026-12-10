@@ -27,6 +27,7 @@ nothing; the pictures are plain synthetic rasters; nothing here is anybody's
 experience.
 """
 
+import io
 import json
 import socket
 
@@ -49,12 +50,15 @@ CHOICES = [
 
 def single_choice_plan(template_id: str, variant_id: str) -> planner.BookPlan:
     """The plan of one choice: every page of the template, every content
-    slot of the variant placed (a ``same_asset_as`` slot shows the same
-    component its target does -- one fill, two windows)."""
+    slot of the variant placed -- ONE layout carrying both pages'
+    placements when the template is a spread (a two-page choice is one
+    layout of one unit; two layouts of the same unit id would leave the
+    second page of P05 and S08 blank, F3c). A ``same_asset_as`` slot shows
+    the same component its target does -- one fill, two windows."""
     record = library.template(template_id)
     used: dict[str, str] = {}
-    layouts = []
     pages = []
+    placements = []
     for page_index in range(record.page_count):
         pages.append(
             planner.BookPage(
@@ -65,7 +69,6 @@ def single_choice_plan(template_id: str, variant_id: str) -> planner.BookPlan:
                 role="unit",
             )
         )
-        placements = []
         for slot in record.variant_slots(variant_id, page_index):
             if slot.owned:
                 continue
@@ -86,19 +89,19 @@ def single_choice_plan(template_id: str, variant_id: str) -> planner.BookPlan:
                     else None,
                 )
             )
-        layouts.append(
-            planner.UnitPlan(
-                unit_id="unit:probe",
-                template_id=template_id,
-                variant_id=variant_id,
-                page_count=record.page_count,
-                page_index=0,
-                placements=tuple(placements),
-                unused=(),
-                warnings=(),
-                decorations=(),
-            )
+    layouts = [
+        planner.UnitPlan(
+            unit_id="unit:probe",
+            template_id=template_id,
+            variant_id=variant_id,
+            page_count=record.page_count,
+            page_index=0,
+            placements=tuple(placements),
+            unused=(),
+            warnings=(),
+            decorations=(),
         )
+    ]
     return planner.BookPlan(
         layouts=tuple(layouts),
         pages=tuple(pages),
@@ -121,6 +124,22 @@ def _label_size_mm(width_mm: float) -> float:
     name = render._registered("lato/Lato-Regular.ttf")
     at_six = pdfmetrics.stringWidth("proben", name, 6.0 * render.PT_PER_MM) / render.PT_PER_MM
     return min(6.0, max(1.5, (width_mm - 2.0) * 6.0 / at_six))
+
+
+def _page_holds(pdf: bytes, index: int) -> tuple[list[tuple[int, int]], str]:
+    """What one physical page holds, read back from the bytes: the pixel
+    sizes of its image XObjects and its extracted text (pypdf, the same
+    reader the renderer's own tests read the bytes with)."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(io.BytesIO(pdf))
+    page = reader.pages[index]
+    images = []
+    for _name, ref in (page.get("/Resources", {}).get("/XObject") or {}).items():
+        object = ref.get_object()
+        if object.get("/Subtype") == "/Image":
+            images.append((int(object["/Width"]), int(object["/Height"])))
+    return images, (page.extract_text() or "")
 
 
 def fills_of(plan: planner.BookPlan) -> dict[str, render.Fill]:
@@ -205,6 +224,37 @@ def test_the_golden_geometry_comes_out_of_the_render_unchanged(template_id: str)
         assert (page.width_mm, page.height_mm) == library.PAGE_MM
 
 
+# -- the spread's second page draws (F3c) -------------------------------------
+
+
+def test_page_2_of_p05_windows_drew_its_placements():
+    """F3c: the helper's ONE layout carries both pages' placements, so page
+    2 of the spread prints its own -- the ``pan_right`` window's image and
+    the ``pan_cap`` caption's text, read back from the PDF by what the page
+    holds. The old helper (one layout per page of the same unit id, and
+    ``_layout_of`` returning the first for both) left page 2 paper."""
+    plan = single_choice_plan("P05", "windows")
+    result = render.render_book(plan, fills=fills_of(plan), language="ru")
+    images, text = _page_holds(result.pdf, 1)
+    assert images, "page 2 of the spread holds no drawn image"
+    # the windowed region of a 3000 px source: pan_right's window keeps
+    # the 0.457831 share of the width, the cover cut takes none of it
+    assert any(1371 <= width <= 1375 for width, _height in images), images
+    assert "Подпись" in text  # the pan_cap caption's sample words
+
+
+def test_page_2_of_s08_scene_drew_its_placements():
+    """F3c: page 2 of a S08 scene choice draws the scene's picture (the
+    whole contained source) and the template's own label words -- the old
+    helper left the scene page paper, its label alone."""
+    plan = single_choice_plan("S08", "scene")
+    result = render.render_book(plan, fills=fills_of(plan), language="ru")
+    images, text = _page_holds(result.pdf, 1)
+    assert images, "page 2 of the spread holds no drawn image"
+    assert (3000, 2000) in images  # the scene's source, contained whole
+    assert "Сцена восстановлена как иллюстрация" in text  # the scene_label's RU words
+
+
 # -- the AC20 book ------------------------------------------------------------
 
 
@@ -246,10 +296,10 @@ def _the_book() -> list[planner.PlannedUnit]:
     return units
 
 
-def test_the_ac20_book_of_28_pages_renders_whole_with_a_thumbnail_per_page():
+def _the_ac20_book() -> tuple[planner.BookPlan, dict[str, render.Fill]]:
+    """The whole AC20 book, planned, with one fill per placed candidate."""
     book = planner.plan_book(_the_book(), cap=80, profile=PROFILE)
     assert book.blocked is False, [block.reason for block in book.blocks]
-    assert book.page_count == 28
     fills: dict[str, render.Fill] = {}
     for planned in _the_book():
         for candidate in planned.candidates:
@@ -264,6 +314,12 @@ def test_the_ac20_book_of_28_pages_renders_whole_with_a_thumbnail_per_page():
                 fills[candidate.id] = render.Fill(kind="vector", svg="")  # the pool holds none
             else:
                 fills[candidate.id] = render.Fill(kind="text", text=candidate.text)
+    return book, fills
+
+
+def test_the_ac20_book_of_28_pages_renders_whole_with_a_thumbnail_per_page():
+    book, fills = _the_ac20_book()
+    assert book.page_count == 28
     findings = preflight.check(book, fills=fills, language="ru")
     refusals = [finding for finding in findings if finding.severity == preflight.REFUSAL]
     assert refusals == [], [finding.as_json() for finding in refusals]
@@ -278,6 +334,19 @@ def test_the_ac20_book_of_28_pages_renders_whole_with_a_thumbnail_per_page():
     document = pdfium.PdfDocument(result.pdf)
     assert len(document) == 28
     document.close()
+
+
+def test_the_ac20_book_names_the_colophon_credits_as_a_warning_and_nothing_else():
+    """F3b: the one blank the library itself leaves -- the colophon's
+    ``credits`` slot (P03.colophon; the MVP has no credits text and the
+    library has no credits-less P03 yet) -- warns with its own code and
+    nothing else warns or refuses on the whole AC20 book."""
+    book, fills = _the_ac20_book()
+    findings = preflight.check(book, fills=fills, language="ru")
+    assert not [finding for finding in findings if finding.severity == preflight.REFUSAL]
+    warnings = [finding for finding in findings if finding.severity == preflight.WARNING]
+    assert [(finding.code, finding.slot) for finding in warnings] == [("credits_blank", "credits")]
+    assert warnings[0].page == next(page.index for page in book.pages if page.template_id == "P03")
 
 
 # -- the offline rule ---------------------------------------------------------

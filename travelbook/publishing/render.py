@@ -436,7 +436,9 @@ def _render_page(canvas: Canvas, book: _Book, page) -> dict:
         if placement is None:
             if item.owned:
                 _draw_label(canvas, book, page.index, item)
-            # an unfilled optional slot stays paper; the preflight judges the required ones
+            # an unfilled content slot stays paper; the preflight judges every
+            # content slot of the choice (slot_missing -- or the colophon
+            # credits blank, which warns with its own code)
             continue
         fill = book.fills.get(placement.candidate_id)
         if fill is None:

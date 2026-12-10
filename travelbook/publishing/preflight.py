@@ -5,9 +5,12 @@ The rules of the card, in one place:
 
 * the plan is whole (``plan_blocked``) -- a blocked plan renders nothing;
   the revision in force is the service's own check (it has the trip);
-* every required slot of the chosen variant is filled
-  (``component_missing``, ``slot_missing``) -- a variant is a whole layout,
-  there is no blank region;
+* every content slot of the chosen variant is filled, whatever its
+  ``required`` flag says (``component_missing``, ``slot_missing``) -- a
+  variant is a whole layout, optional content is a separate variant, not a
+  blank region; the one blank the library itself leaves (the colophon's
+  credits, until a credits-less P03 exists) warns with its own code
+  (``credits_blank``) instead of refusing;
 * no two slots of the chosen variant overlap unpermitted
   (``slot_overlap``) -- the loader refuses the authored overlaps; here the
   ACTUAL choice of a plan is judged again, pair by pair;
@@ -85,6 +88,22 @@ def _layout_of(plan, page):
     return None
 
 
+# The one blank the library itself leaves, by template id and slot id, with
+# its reason (F3b): the colophon's credits slot is unfilled in every book --
+# the MVP has no credits text, and the library has no credits-less P03 yet --
+# so the blank is the template library's open item (PR-23/24), and it warns
+# with its own code instead of refusing the book. No other content slot gets
+# this treatment; the open item travels in the evidence README and the ADR.
+_BLANK_WARNINGS: dict[tuple[str, str], tuple[str, str]] = {
+    ("P03", "credits"): (
+        "credits_blank",
+        "the colophon's credits slot is unfilled: the library has no "
+        "credits-less P03 yet and the MVP has no credits text (the template "
+        "library's open item, PR-23/24)",
+    ),
+}
+
+
 def check(
     plan,
     *,
@@ -140,22 +159,29 @@ def plan_finding(plan) -> Finding | None:
 
 
 def _slots_of_page(page, chosen, placements, fills) -> list[Finding]:
-    """Every required slot of the choice is filled, and no two slots of the
-    choice overlap unpermitted."""
+    """Every content slot of the choice is filled -- whatever its ``required``
+    flag says: optional content means a separate variant, not a blank region
+    (spec/04) -- and no two slots of the choice overlap unpermitted. A slot
+    the template owns words for takes no placement: it is filled by the
+    template itself, and is not judged here."""
     findings: list[Finding] = []
     for slot_id, slot in chosen.items():
-        # a slot the template owns words for takes no placement: it is
-        # filled by the template itself, in the book's language
-        if slot.required and not slot.owned and slot_id not in placements:
-            findings.append(
-                _refusal(
-                    "slot_missing",
-                    page.index,
-                    slot_id,
-                    "a required slot of the choice carries no placement",
+        if slot.owned:
+            continue
+        if slot_id not in placements:
+            excused = _BLANK_WARNINGS.get((page.template_id, slot_id))
+            if excused is not None:
+                findings.append(_warning(excused[0], page.index, slot_id, excused[1]))
+            else:
+                findings.append(
+                    _refusal(
+                        "slot_missing",
+                        page.index,
+                        slot_id,
+                        "a content slot of the choice carries no placement",
+                    )
                 )
-            )
-        if slot_id in placements:
+        else:
             placement = placements[slot_id]
             if placement.candidate_id not in fills:
                 findings.append(

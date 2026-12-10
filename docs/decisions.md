@@ -3497,8 +3497,13 @@ metadata is fixed (invariant), so document hashes are meaningful keys of the
 content. What is left open: the trip-stage transitions (`producing ->
 rendered -> approved`) are the flow's to drive; a colophon's credits text
 has no record to print (the page prints the template's own hand until one
-exists); the running head/folio words wait for a plan record; the hard ppi
-gate ships off (`PREFLIGHT_HARD_PPI=false`) for the proof profile. Rollback:
+exists) -- the one blank is the template library's open item (PR-23/24):
+until a credits-less P03 exists, `preflight.py` excuses P03.colophon's
+`credits` in ONE place (by template id and slot id, with the reason) and
+warns with its own code (`credits_blank`) instead of refusing, and no other
+content slot gets that treatment; the running head/folio words wait for a
+plan record; the hard ppi gate ships off (`PREFLIGHT_HARD_PPI=false`) for
+the proof profile. Rollback:
 the migration's reverse drops `BookRender` and `finalized_at`; the modules
 are leaves the planner does not import.
 

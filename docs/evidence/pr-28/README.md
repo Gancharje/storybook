@@ -70,7 +70,7 @@ bytes (the renderer is deterministic; `invariant=1`).
   image, wrong geometry); the colophon and padding pages draw the
   template's own hand (the stamp's word); the label speaks the book's
   language; no source id is printed on the page.
-- `tests/test_publishing_preflight.py` — 13 tests: one per rule --
+- `tests/test_publishing_preflight.py` — 14 tests: one per rule --
   `plan_blocked`, `slot_missing`, `component_missing`, the permitted
   overlap of S03 draws no finding and the same choice without the permit
   is `slot_overlap`, `missing_glyph`, `word_too_wide` and `too_many_lines`
@@ -89,13 +89,14 @@ bytes (the renderer is deterministic; `invariant=1`).
   duplicated, with pages, files, hashes, warnings); two renders of one
   plan make two drafts of the same bytes; the registry knows
   `finalize_plan` and `render`.
-- `tests/test_publishing_pages.py` — 65 tests: the regression over the
+- `tests/test_publishing_pages.py` — 68 tests: the regression over the
   whole library (AC20, AC21) -- all 31 templates x all 53 declared
   variants render and preflight clean (a spread renders its two pages in
-  one choice); the golden geometry comparison for the ten golden
-  documents (the geometry the render records for every placement equals
-  the `rect_mm` of the template JSON document itself); the AC20 book of
-  28 pages renders whole, preflight clean, one thumbnail per page; with
+  one choice, page 2 drawing its own placements); the golden geometry
+  comparison for the ten golden documents (the geometry the render records
+  for every placement equals the `rect_mm` of the template JSON document
+  itself); the AC20 book of 28 pages renders whole, preflight clean, one
+  thumbnail per page, its one warning the colophon's `credits_blank`; with
   every socket refused the render completes (no network, no model call).
 
 Counts and exit codes are in `PROGRESS.md`, as the workflow keeps them.
@@ -155,6 +156,27 @@ truthing of ADR-0059 and PROGRESS is the lane's final move.
   handler at `svgdraw.py` replaced by `pass` -- the two doctype tests go
   red (the old truthy assertion could not fail; that was the finding);
   restored, green. Green: renderer file 42.
+- F3: every content slot of a unit page the plan does not own is
+  `slot_missing`, whatever its `required` flag says -- optional content is a
+  separate variant, not a blank region (spec/04 line 30; `_slots_of_page`)
+  -- and the ONE blank the library itself leaves, the colophon's `credits`
+  (P03.colophon, unfilled in every book; the MVP has no credits text),
+  stands excused in ONE place by template id and slot id with its reason
+  and warns with its own code (`credits_blank`) instead of refusing: the
+  template library's open item (PR-23/24), carried in this README's limits
+  and in ADR-0059. `single_choice_plan` now builds ONE two-page layout
+  carrying BOTH pages' placements -- two layouts of one unit id left page 2
+  of P05 and S08 paper (`_layout_of` returned the first for both). Tests:
+  page 2 of `P05.windows` and of `S08.scene` drew its placements (the
+  pan_right window's image and the pan_cap caption's words; the scene's
+  contained picture and the scene_label's RU words -- read back from the
+  PDF by what the page holds); the AC20 book names `credits` as a warning
+  and nothing else; an unfilled optional content slot is a refusal too.
+  Red, the mutation each names: the preflight made to judge only
+  `required: true` again (the optional-slot and the credits tests: no
+  finding) and the helper keeping only page 0's placements (the page-2
+  tests: no image on page 2); each restored byte-for-byte, `git diff`
+  empty for the file. Green: pages file 68, preflight file 14.
 
 ## Golden geometry: what the golden set is here
 
@@ -179,7 +201,11 @@ repository; the comparison to it is PR-23's pinned test, not re-done here.
   print profile's decision.
 - No running head or folio: no record carries the words; the zones stay
   white. The colophon's credits text has no record to print; the page
-  carries the template's own hand (rule + stamp).
+  carries the template's own hand (rule + stamp). NOT DONE, the template
+  library's open item (PR-23/24): the colophon's `credits` slot is unfilled
+  in every book and the MVP has no credits text -- until a credits-less P03
+  exists, the one blank warns with its own code (`credits_blank`) instead
+  of refusing, by template id and slot id, in `preflight.py`.
 - PDF-side checks (page count, size, fonts embedded, RU/EN extraction)
   are proven with pypdf in the suite; the production image does not carry
   pypdf (`uv sync --locked --no-dev`), so the production preflight judges

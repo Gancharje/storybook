@@ -171,6 +171,21 @@ def test_a_required_slot_without_a_placement_is_a_refusal():
     assert "slot_missing" in codes(findings)
 
 
+def test_an_unfilled_optional_content_slot_is_a_refusal_too():
+    """Every content slot of the chosen variant that carries no placement is
+    ``slot_missing``, whatever its ``required`` flag says: optional content
+    means a separate variant, not a blank region (spec/04; F3a). S08's
+    ``scene`` slot is ``required: false``; a choice that leaves it empty is
+    refused all the same."""
+    from tests.test_publishing_pages import fills_of, single_choice_plan
+
+    plan = single_choice_plan("S08", "scene")
+    stored = _without_placement(plan, "scene")
+    findings = preflight.check(stored, fills=fills_of(plan), language="ru")
+    assert "slot_missing" in codes(findings)
+    assert refusals(findings)
+
+
 def test_a_placement_without_content_is_a_refusal():
     book, fills, story = a_story_book_with_story_id()
     del fills[story]
