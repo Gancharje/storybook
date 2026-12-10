@@ -157,10 +157,12 @@ def module_assign(tree: ast.Module, name: str) -> ast.expr | None:
     return None
 
 
-def assigns_initial_true(tree: ast.Module) -> bool:
-    """Whether the migration module writes ``initial = True`` explicitly."""
+def marks_itself_initial(tree: ast.Module) -> bool:
+    """Whether the migration module writes that it is initial. The value is
+    read as the executor reads it, where everything but ``None`` and ``False``
+    marks the migration: ``initial = 1`` as much as ``initial = True``."""
     value = module_assign(tree, "initial")
-    return isinstance(value, ast.Constant) and value.value is True
+    return isinstance(value, ast.Constant) and value.value is not None and value.value is not False
 
 
 def dependency_apps(tree: ast.Module) -> set[str]:
@@ -202,9 +204,9 @@ def test_an_explicit_initial_is_true_only_where_no_dependency_names_its_own_app(
     for app_label, path in project_migrations():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         if app_label in dependency_apps(tree):
-            if assigns_initial_true(tree):
+            if marks_itself_initial(tree):
                 problems.append(f"{app_label}:{path.name} marks initial and depends on its own app")
-        elif assigns_initial_true(tree):
+        elif marks_itself_initial(tree):
             marked.append(f"{app_label}:{path.name}")
     assert marked, "no migration is marked initial: the walk found nothing"
     assert problems == []

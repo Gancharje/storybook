@@ -2689,6 +2689,17 @@ parallel; L4 and the adaptive branches come later.
     exit 0. Live truth: the interview session makes no model call — everything
     here is offline, against the plans the tests write; nothing of PR-11 needs
     a live gate.
+    The last review (2026-12-10, on `55fb5cd0`) closed every ruling and found
+    nothing high or medium. Its lows: the guard of `initial` reads the mark as
+    the executor does — everything but `None` and `False`, so `initial = 1` is
+    seen (`5f27a7a3`; proved red under that mark, and passed by the old read);
+    the records are trued to the head that merges. Ruled a known low, no code
+    here: a stop and a resume carry no order between them — a stop moves no
+    revision, so `expected_revision` cannot tell a resume sent before it and
+    delivered after it from one sent after, and such a resume reopens the
+    interview. Nothing is lost and nothing is paid by it: the session makes no
+    model call. The order between the two commands is PR-30's to give
+    (reliability hardening), or an earlier PR's that sends both from one page.
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge
