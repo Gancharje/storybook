@@ -1,24 +1,32 @@
 """The job of L4, end to end against the stand-ins: the input a boundary is
 given, built from real records only; that a boundary of the interview names
-its answers where a structured click names none; that the same answers are
-asked for once whatever asks again; that a revision that moved on is 409 and
-keeps nothing; that a refused call leaves the answers pending and the job
-says why; and where a page reads the state of it all.
+its answers and asks for the one job of ``l4`` where a structured click
+names none; that the same answers are asked for once whatever asks again;
+that a revision that moved on is 409 and keeps nothing; that a refused call
+leaves the answers pending and the job says why; and where a page reads the
+state of it all. Through the runner, once on the whole road: the job a
+boundary enqueues runs the handler, the extraction is applied, and nothing
+is asked twice; a budget refusal pauses the job and keeps no failure of the
+extraction; and the answer of a paid call is kept with the job before the
+write, so a worker that dies between the two pays nothing again.
 
-The runner of PR-05 is not in this base: the lease of a job, the checkpoint of
-a paid call, the deferral behind an older live one and the ends the runner
-writes are the jobs sync's, and their tests run there. The photos, their
-analyses, the grouping and the plan are real, as the answers are
+The lease of a job, the attempts ending, the deferral behind an older live
+one and the ends the runner writes are the runner's on ``main``; the tests
+of the runner hold them (``tests.test_jobs_services``,
+``tests.test_jobs_worker``) and this file does not rewrite them. The photos,
+their analyses, the grouping and the plan are real, as the answers are
 (``tests.test_interview_kit``, ``tests.l4``). The gateway is stood in for by
-``tests.l1.Gateway``, which runs the validators the layer gave it. No model is
-called.
+``tests.l1.Gateway``, which runs the validators the layer gave it. No model
+is called.
 """
 
 import uuid
 
 import pytest
+from django.utils import timezone
 
 from tests import l4 as mine
+from tests import test_jobs_support as support
 from tests.l1 import Gateway
 from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -35,6 +43,8 @@ from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import ApiError
 from travelbook.interview import l4, l4_job, services
 from travelbook.interview.models import Extraction
+from travelbook.jobs import registry, runner
+from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Claim, ObjectCandidate, PhotoAnalysis
 from travelbook.trips import services as trips
@@ -47,6 +57,12 @@ pytestmark = [pytest.mark.django_db, runs_the_handler]
 CUE = mine.CUE_TEXT
 STORY = mine.STORY_TEXT
 
+# The broker of a test, from the base the jobs' tests share: the fence of
+# the enqueue test of J1-3, where a boundary's message must not run by
+# itself (the eager delivery of the test profile would end the job before
+# the test reads its row).
+broker = support.broker
+
 
 @pytest.fixture
 def book(trip):
@@ -55,6 +71,26 @@ def book(trip):
     planned = Book(trip).begin()
     planned.plan(planned.fixtured("pe-07.json")["funnels"][0], active=["f01"])
     return planned
+
+
+@pytest.fixture
+def registered(monkeypatch):
+    """The handler the runner runs for ``l4``, answered by the registry's own
+    lookup -- the public way in; the app's registration stands untouched, and
+    the test's handler is what ``handler_for("l4")`` says for as long as the
+    test runs."""
+    real = registry.handler_for
+
+    def with_gateway(gateway):
+        handler = l4_job.make_handler(gateway, model_id=mine.MODEL)
+        monkeypatch.setattr(
+            registry,
+            "handler_for",
+            lambda operation: handler if operation == "l4" else real(operation),
+        )
+        return handler
+
+    yield with_gateway
 
 
 # --- What a call is given ------------------------------------------------------
@@ -506,39 +542,6 @@ def test_a_boundary_without_a_model_stores_the_answers_and_says_why(book, settin
     assert state["pending"] == 5
 
 
-def test_the_maker_builds_the_completer_once_lazily(book):
-    """The registry is given a maker: the completer is built at the first job
-    and once -- nothing of the gateway exists before a job asks for it."""
-
-    class Registry:
-        """The registry of the runner, as its docstring has it."""
-
-        def __init__(self):
-            self.handlers = {}
-
-        def register(self, operation, handler):
-            self.handlers[operation] = handler
-
-        def handler_for(self, operation):
-            return self.handlers[operation]
-
-    registry = Registry()
-    made = []
-
-    def make():
-        made.append(1)
-        return Gateway(mine.response())
-
-    l4_job.register_maker(registry, make, model_id=mine.MODEL)
-    assert made == [], "nothing is built at the registration"
-    handler = registry.handler_for("l4")
-    empty = {"answers": [], "spent_steps": 0, "stopped": False, "finished": True}
-    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
-    assert len(made) == 1
-    handler(mine.Job(trip=book.trip, payload=empty, revision=book.trip.current_revision))
-    assert len(made) == 1
-
-
 def test_a_failed_row_names_the_attempt_and_the_sent_chunk(book):
     mine.walked(book)
     payload = mine.payload_of(book)
@@ -589,3 +592,106 @@ def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
     monkeypatch.setattr(l4, "chunks", counted)
     mine.run(book.trip, mine.payload_of(book), Gateway(mine.response()))
     assert asked["n"] == 1
+
+
+# --- The checkpoint of a paid call (J1-1) -------------------------------------------
+
+
+def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
+    """(M2 of the review, the twin of L3's checkpoint test) The answer of the
+    call is kept with the job (``checkpoint``) the moment it is paid for --
+    before the extraction is applied. A worker that dies there is followed by
+    a redelivery that reads the checkpoint and applies it -- one paid call,
+    one stored chunk."""
+    from travelbook.jobs import services as jobs
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+    real_apply = l4.apply
+    committed = {"apply": 0}
+
+    def dies_once(*args, **kwargs):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died here")
+        return real_apply(*args, **kwargs)
+
+    monkeypatch.setattr(l4, "apply", dies_once)
+    job = Job.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash="0" * 64,
+        payload=dict(payload),
+        max_attempts=3,
+        attempts=1,
+        status=Status.RUNNING,
+        lease_owner="worker-of-the-test",
+        lease_expires_at=timezone.now() + timezone.timedelta(seconds=60),
+    )
+    handler = l4_job.make_handler(gateway, model_id=mine.MODEL, checkpoint=jobs.checkpoint)
+    with pytest.raises(RuntimeError, match="the worker died here"):
+        handler(job)
+    row = Job.objects.get(pk=job.pk)
+    kept = row.result.get(l4_job.ANSWERS_KEY) or {}
+    assert kept, "the answer of the chunk stands with the job"
+    assert gateway.calls == 1
+    # The redelivery reads the checkpoint and writes what was paid for.
+    again = Gateway(mine.response())
+    result = l4_job.make_handler(again, model_id=mine.MODEL, checkpoint=jobs.checkpoint)(row)
+    assert again.calls == 0
+    assert result["covered"] == 5
+    extraction = mine.applied(book.trip)
+    assert len(extraction.answer_refs) == 5
+
+
+def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeypatch):
+    """(N6 of the review) A failure row is true: when the answer the
+    checkpoint kept is refused at the write, the row names the chunk that was
+    sent -- by the attempt before it -- and the call that produced it, as the
+    row of a run that was sent names its own."""
+    from travelbook.jobs import services as jobs
+
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    gateway = Gateway(mine.response())
+
+    def dying_apply(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(l4, "apply", dying_apply)
+    job = Job.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash="0" * 64,
+        payload=dict(payload),
+        max_attempts=3,
+        attempts=1,
+        status=Status.RUNNING,
+        lease_owner="worker-of-the-test",
+        lease_expires_at=timezone.now() + timezone.timedelta(seconds=60),
+    )
+    handler = l4_job.make_handler(gateway, model_id=mine.MODEL, checkpoint=jobs.checkpoint)
+    with pytest.raises(RuntimeError):
+        handler(job)
+    monkeypatch.undo()
+    row = Job.objects.get(pk=job.pk)
+    [(hash_, kept)] = (row.result or {}).get(l4_job.ANSWERS_KEY, {}).items()
+
+    def refusing_apply(*args, **kwargs):
+        raise refusal([Problem("$.claims[0]", "ref", "the claim does not hold")])
+
+    monkeypatch.setattr(l4, "apply", refusing_apply)
+    with pytest.raises(ApiError):
+        handler(row)
+    # The newest failed row is the refusal of the redelivery; the first stands
+    # for the attempt that died.
+    failure = (
+        Extraction.objects.filter(trip=book.trip, status="failed")
+        .order_by("-created_at", "-pk")
+        .first()
+    )
+    assert failure.input_hash == hash_
+    assert failure.model_call_ids == [kept["model_call_id"]]
