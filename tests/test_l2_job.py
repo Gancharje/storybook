@@ -552,7 +552,10 @@ def test_the_bound_of_l2_is_sized_to_the_answer_the_contract_asks():
                     "local_id": f"t{t}",
                     "title": "Т" * title,
                     "summary": "С" * summary,
-                    "asset_ids": [asset.replace("000000000000", f"{i:012d}") for i in range(t * per, (t + 1) * per)],
+                    "asset_ids": [
+                        asset.replace("000000000000", f"{i:012d}")
+                        for i in range(t * per, (t + 1) * per)
+                    ],
                     "object_ids": ["object:o1", "object:o2", "object:o3"],
                 }
                 for t in range(10)
