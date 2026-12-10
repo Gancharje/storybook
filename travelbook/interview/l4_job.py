@@ -63,13 +63,14 @@ from travelbook.interview.models import Session
 # The fence of the jobs sync, exactly what this module takes of the runner
 # and nothing more: the two refusals of the gateway known here by their codes
 # -- a pause (``PAUSE_CODES``) or a wait (``WAIT_CODES``) keeps no failure of
-# the extraction -- and the public services a boundary and the handler use,
-# the one job of a boundary (``enqueue``) and the answer of a paid call
-# (``checkpoint``). The registry, a task and the runner itself stay theirs,
-# and the seam test of ``tests/test_l3_architecture`` allows exactly this.
-from travelbook.jobs import services as jobs
+# the extraction -- and one public service, the one job of a boundary
+# (``enqueue``). The answer of a paid call is kept through ``checkpoint``,
+# which the start hands to the handler as an argument, as it does for the
+# plan; a registry, a task and the runner itself stay theirs. The seam test
+# of ``tests/test_l3_architecture`` allows exactly these three names.
 from travelbook.jobs.interface import Handler, Job
 from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
+from travelbook.jobs.services import enqueue
 from travelbook.trips import services as trips
 
 # The operation as the runner knows it: the extraction of a boundary.
@@ -151,7 +152,7 @@ def boundary(trip, session) -> dict[str, Any]:
     # the session's budget and stop state. The revision is the one in force,
     # read by the enqueue under the trip's row, which this transaction
     # already holds.
-    jobs.enqueue(
+    enqueue(
         trip,
         operation=OPERATION,
         payload=payload_of(session),
