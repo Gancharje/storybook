@@ -397,6 +397,27 @@ def test_two_run_attempts_are_the_cap_and_a_third_is_refused(settings, tmp_path,
     assert [row.attempt for row in rows] == [1, 2]
 
 
+def test_an_accepted_call_is_never_paid_again(settings, tmp_path, trip, guard):
+    """F4: a logical call whose earlier attempt was accepted already is not
+    paid again. The road refuses before anything is written or asked, the
+    way the completer refuses it -- ``result_accepted``, a code the job
+    runner pauses on, until a person frees the key (budget_accept)."""
+    configure(settings, tmp_path)
+    job = a_job(trip)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost="0.00400000"))
+    artwork = ask(road(scripted, guard=guard), trip=trip, job=job)
+    assert len(scripted.requests) == 1  # the one paid attempt
+    again = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    with pytest.raises(ApiError) as raised:
+        ask(road(again, guard=guard), trip=trip, job=job)
+    error = raised.value
+    assert (error.code, error.status, error.retryable) == ("result_accepted", 429, False)
+    assert error.details["model_call_id"] == str(artwork.model_call_id)
+    assert again.requests == []  # the second payment was refused before the transport
+    assert ModelCall.objects.count() == 1  # and no second row was written
+    assert budget.current().paid_attempts == 1
+
+
 def digest_of(
     *,
     operation="art_edit",

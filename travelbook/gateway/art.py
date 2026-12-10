@@ -651,6 +651,20 @@ class _ArtRoad:
         request ran; a call of no job has no history to count."""
         if job is None:
             return None, 1
+        # (F4) A logical call whose earlier attempt was accepted already is
+        # not paid again: the refusal the completer raises, before anything
+        # is written or asked -- the standing answer is what the job keeps,
+        # and a person frees the key (budget_accept).
+        accepted_call = budget.accepted(operation, digest, job_id=job_id)
+        if accepted_call is not None:
+            raise ApiError(
+                completer.RESULT_ACCEPTED,
+                completer.RESULT_ACCEPTED_MESSAGE,
+                completer.THROTTLED,
+                {"model_call_id": str(accepted_call.id)},
+                retryable=False,
+                job_id=job_id,
+            )
         previous = list(
             ModelCall.objects.filter(
                 job_id=job.id, operation=operation, request_fingerprint=digest
