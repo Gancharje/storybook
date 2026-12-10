@@ -61,9 +61,12 @@ NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}
 PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen", "result_accepted"})
 # The refusals of the gateway that name a wait (PR-07, ruling M3): ``busy`` --
 # no place among the calls in flight -- and ``attempt_underway`` -- another
-# worker's attempt of the same call still out. The call was not made, so the
-# wait is not one of the job's attempts; it is counted on the job as a wait.
-WAIT_CODES = frozenset({"busy", "attempt_underway"})
+# worker's attempt of the same call still out. ``rate_limited`` is a wait too
+# (the live gate of PR-09, 2026-12-10): the provider's own 429 is the gateway
+# refusing to run the call for now -- the call was not made, whether the
+# throttle is the gateway's limiter or the provider's. In every case the wait
+# is not one of the job's attempts; it is counted on the job as a wait.
+WAIT_CODES = frozenset({"busy", "attempt_underway", "rate_limited"})
 # The blocked states the layers refuse with a 409 (ADR-0037, ADR-0038): the
 # barrier of L1 -- a photo that is not analysed yet -- and the barrier of L2 --
 # no grouping yet, or one that is not about the photos of now. They are NOT a

@@ -1013,16 +1013,22 @@ def test_a_refusal_that_may_not_be_retried_fails_the_job_once(trip, broker, froz
 
 
 def test_the_wait_the_provider_names_is_kept_and_is_capped(trip, broker, frozen, handlers):
+    """A 429 the provider answers with a wait of its own (``rate_limited``)
+    is a wait as ``busy`` is (the live gate of PR-09, 2026-12-10): the call
+    did not run, so no attempt is spent and the wait is counted on the job --
+    at the delay the provider named, kept as it stands, and never longer than
+    the longest wait of the runner."""
     job = support.queued(trip, handlers(the_provider_names_its_wait))
     assert tasks.run(str(job.pk)) == FAILED
     row = support.fresh(job)
-    assert (row.retryable, row.error_code) == (True, "rate_limited")
+    assert (row.status, row.attempts, row.waits, row.retryable) == (FAILED, 1, 1, True)
+    assert row.error_code == "rate_limited"
     assert row.retry_after == frozen.at + timedelta(seconds=40)
     other = support.queued(trip, handlers(the_provider_names_an_endless_wait))
     assert tasks.run(str(other.pk)) == FAILED
-    assert support.fresh(other).retry_after == frozen.at + timedelta(
-        seconds=settings.JOBS_RETRY_MAX_SECONDS
-    )
+    row = support.fresh(other)
+    assert (row.attempts, row.waits) == (1, 1)
+    assert row.retry_after == frozen.at + timedelta(seconds=settings.JOBS_RETRY_MAX_SECONDS)
 
 
 @pytest.mark.parametrize(
@@ -1081,6 +1087,70 @@ def test_a_job_that_waits_past_the_bound_is_paused_with_a_reason(trip, broker, f
     assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
     assert row.waits == runner.MAX_WAITS
     assert "busy" in row.reason and "resume the job" in row.reason
+    assert row.error == "" and row.result == {}
+    assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
+
+
+def test_a_rate_limited_call_waits_and_then_succeeds_untouched(trip, broker, frozen, handlers):
+    """(the live gate of PR-09, 2026-12-10) The provider's 429 used to cost
+    the job its attempts: the fourth attempt of the grouping ended
+    ``rate_limited`` and the job FAILED with its attempts used up. A rate
+    limit of the provider is a wait, not a spent attempt: the job waits, is
+    asked again at the wait named, succeeds -- and the count of its attempts
+    never moved."""
+    asked = []
+
+    def fourth_answers(job):
+        asked.append(1)
+        if len(asked) == 1:
+            raise ApiError(
+                "rate_limited",
+                "The model provider is busy; the request did not run. Try again later.",
+                429,
+                {"retry_after_seconds": 30},
+                retryable=True,
+            )
+        return {"ok": True}
+
+    job = support.queued(trip, handlers(fourth_answers))
+    assert tasks.run(str(job.pk)) == FAILED
+    row = support.fresh(job)
+    assert (row.status, row.attempts, row.waits) == (FAILED, 1, 1)
+
+    assert reconcile.reconcile(now=frozen.at + timedelta(seconds=30))["resumed"] == 1
+    assert tasks.run(str(job.pk)) == SUCCEEDED
+
+    row = support.fresh(job)
+    # The wait gave its increment back (the row read 1 before the second
+    # claim), so the row counts the one run that really happened as the
+    # attempt it was: the 429 spent nothing, and the job's bound of attempts
+    # is where it was (a job past the bound: the test after this one).
+    assert (row.status, row.attempts) == (SUCCEEDED, 2)
+    assert row.waits == 0  # a verdict that is not a wait starts the count anew
+    assert len(asked) == 2
+
+
+def test_a_job_the_provider_limits_past_the_bound_is_paused(trip, broker, frozen, handlers):
+    """(the live gate of PR-09, 2026-12-10) ``rate_limited`` past the bound
+    of waits pauses the job with the reason a person can act on, and no
+    attempt was spent."""
+    job = support.queued(trip, handlers(the_provider_names_its_wait))
+    for number in range(1, runner.MAX_WAITS + 1):
+        assert tasks.run(str(job.pk)) == FAILED
+        row = support.fresh(job)
+        # The wait costs no attempt and is counted as a wait.
+        assert (row.attempts, row.waits, row.retryable) == (1, number, True)
+        frozen.advance(40)
+        assert reconcile.reconcile(now=frozen.at)["resumed"] == 1
+    row = support.fresh(job)
+    assert (row.attempts, row.waits) == (1, runner.MAX_WAITS)
+
+    assert tasks.run(str(job.pk)) == Status.PAUSED
+
+    row = support.fresh(job)
+    assert row.status == Status.PAUSED and row.attempts == 1  # not one attempt was spent
+    assert row.waits == runner.MAX_WAITS
+    assert "rate_limited" in row.reason and "resume the job" in row.reason
     assert row.error == "" and row.result == {}
     assert reconcile.reconcile(now=frozen.at) == NOTHING  # a paused job is not asked again
 
