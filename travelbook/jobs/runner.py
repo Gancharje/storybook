@@ -236,9 +236,12 @@ class Heartbeat:
                 except Exception as error:
                     # The kind of the failure alone: a message of the pause
                     # may hold an address. A heart that cannot wait cannot
-                    # keep the lease either; ending as lost fences the
-                    # handler's finish, where a silent death would leave it
-                    # running on a lease nobody keeps.
+                    # keep the lease either; the lost event marks the death
+                    # for whoever watches the heart, and the runner itself
+                    # never reads it -- the fence of the handler's finish is
+                    # the reconciler's, which queues the expired job again,
+                    # so a finish meets a job this worker no longer holds
+                    # instead of running on a lease nobody keeps.
                     logger.warning(
                         "The pause of job %s raised (%s); the lease is lost.",
                         self.job_id,

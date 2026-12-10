@@ -1253,7 +1253,7 @@ def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
 
 
 def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
-    trip, broker, handlers, frozen, monkeypatch
+    trip, broker, handlers, frozen, monkeypatch, caplog
 ):
     """(fix round) A pause that raises must not kill the heart silently: a
     heart that cannot wait cannot keep the lease either. It ends as lost --
@@ -1272,8 +1272,22 @@ def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
     # that raises, not an extension that came back false.
     real_extend = runner.extend
     monkeypatch.setattr(runner, "extend", lambda *args, **kwargs: True)
-    with runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat:
-        assert beat.lost.wait(5) is True
+    with caplog.at_level(logging.WARNING, logger=runner.logger.name):
+        with runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat:
+            assert beat.lost.wait(5) is True
+    # The death is pinned in the log: the kind of the failure alone, and
+    # none of the pause's own message, which may hold an address.
+    (death,) = [
+        record
+        for record in caplog.records
+        if record.name == runner.logger.name
+        and record.levelno == logging.WARNING
+        and str(job.pk) in record.getMessage()
+    ]
+    assert death.getMessage() == (
+        f"The pause of job {job.pk} raised (RuntimeError); the lease is lost."
+    )
+    assert "the pause of the heart is broken" not in death.getMessage()
 
     # The sequence: the heart died at its first beat, the lease was never
     # extended past the claim, and the handler runs on. The reconciler takes
