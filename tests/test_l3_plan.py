@@ -421,7 +421,9 @@ def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
     """What the person excluded stands out of the two inputs of L3 (L2): a
     claim that names the excluded photo as its subject or its scope is no
     known claim, and a request that names it is no available one -- the call
-    is shown nothing the command barred."""
+    is shown nothing the command barred. The request stands after the command
+    (the eighth round, N1): the closure took nothing of a request that did not
+    exist yet, so the legs of ``planning._requests`` alone keep it out."""
     from travelbook.knowledge import corrections
 
     claim = services.record_claim(
@@ -434,15 +436,8 @@ def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
         source_refs=[book.aliases[P01]],
         provenance_value=PROVENANCE,
     )
-    a_request_of(
-        book.trip,
-        subject_ref=book.aliases[P01],
-        scope_ref=book.aliases[P01],
-        source_refs=[book.aliases[P01]],
-    )
     standing = book.snapshot()
     assert str(refs.claim_ref(claim)) in {row["id"] for row in standing.source.known_claims}
-    assert book.aliases[P01] in {row["subject_ref"] for row in standing.source.available_requests}
     corrections.create(
         book.trip,
         action="exclude",
@@ -452,27 +447,24 @@ def test_the_inputs_of_l3_carry_no_claim_or_request_the_exclusion_bars(book):
     )
     barred = book.snapshot()
     assert str(refs.claim_ref(claim)) not in {row["id"] for row in barred.source.known_claims}
-    assert book.aliases[P01] not in {
-        member
-        for row in barred.source.available_requests
-        for member in (row["subject_ref"], row["scope_ref"])
-    }
-
-
-def test_a_request_whose_sources_the_exclusion_bars_is_no_available_one(book):
-    """A request's sources are all the evidence it has (F4): a request whose
-    ``source_refs`` name the excluded photo is no available one, whatever its
-    subject and its scope stand at."""
-    from travelbook.knowledge import corrections
-
     asked = a_request_of(
         book.trip,
-        subject_ref=book.aliases[P02],
-        scope_ref=book.aliases[TOPIC],
+        subject_ref=book.aliases[P01],
+        scope_ref=book.aliases[P01],
         source_refs=[book.aliases[P01]],
     )
-    standing = book.snapshot()
-    assert str(services.ref_of(asked)) in {row["id"] for row in standing.source.available_requests}
+    assert asked.status == "candidate"
+    ids = {row["id"] for row in book.snapshot().source.available_requests}
+    assert str(services.ref_of(asked)) not in ids
+
+
+def test_a_request_whose_subject_the_exclusion_bars_is_no_available_one(book):
+    """The subject leg of the available requests (N1): the person excludes the
+    photo first, and the request that names it as its subject stands after the
+    command -- the closure took nothing of a request that did not exist yet,
+    so it is still a candidate, and the leg alone keeps it out of the input."""
+    from travelbook.knowledge import corrections
+
     corrections.create(
         book.trip,
         action="exclude",
@@ -480,10 +472,56 @@ def test_a_request_whose_sources_the_exclusion_bars_is_no_available_one(book):
         idempotency_key=uuid.uuid4(),
         request_hash="a" * 64,
     )
-    barred = book.snapshot()
-    assert str(services.ref_of(asked)) not in {
-        row["id"] for row in barred.source.available_requests
-    }
+    asked = a_request_of(book.trip, subject_ref=book.aliases[P01], scope_ref=book.aliases[TOPIC])
+    assert asked.status == "candidate"
+    ids = {row["id"] for row in book.snapshot().source.available_requests}
+    assert str(services.ref_of(asked)) not in ids
+
+
+def test_a_request_whose_scope_the_exclusion_bars_is_no_available_one(book):
+    """The scope leg (N1): the person excludes the photo first, and the
+    request that names it as its scope stands after the command -- still a
+    candidate, the closure took nothing of it --, and the leg alone keeps it
+    out of the input."""
+    from travelbook.knowledge import corrections
+
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    asked = a_request_of(book.trip, subject_ref=book.aliases[P02], scope_ref=book.aliases[P01])
+    assert asked.status == "candidate"
+    ids = {row["id"] for row in book.snapshot().source.available_requests}
+    assert str(services.ref_of(asked)) not in ids
+
+
+def test_a_request_whose_sources_the_exclusion_bars_is_no_available_one(book):
+    """A request's sources are all the evidence it has (F4): a request whose
+    ``source_refs`` name the excluded photo is no available one, whatever its
+    subject and its scope stand at. The request stands after the command (the
+    eighth round, N1): the closure took nothing of it, so the sources leg
+    alone keeps it out of the input."""
+    from travelbook.knowledge import corrections
+
+    corrections.create(
+        book.trip,
+        action="exclude",
+        target_ref=book.aliases[P01],
+        idempotency_key=uuid.uuid4(),
+        request_hash="a" * 64,
+    )
+    asked = a_request_of(
+        book.trip,
+        subject_ref=book.aliases[P02],
+        scope_ref=book.aliases[TOPIC],
+        source_refs=[book.aliases[P01]],
+    )
+    assert asked.status == "candidate"
+    ids = {row["id"] for row in book.snapshot().source.available_requests}
+    assert str(services.ref_of(asked)) not in ids
 
 
 def test_a_request_the_closure_took_out_of_the_book_is_no_available_one(book):

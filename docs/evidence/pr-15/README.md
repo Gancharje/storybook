@@ -917,8 +917,12 @@ One commit per ruling, records last. The minimum local proof through
 - F4 — `test_a_request_whose_sources_the_exclusion_bars_is_no_available_one`
   (`tests/test_l3_plan.py`): the test that pins the sources leg -- a topic
   request whose `source_refs` name the excluded photo is no available one
-  (1 passed; no red available: the behaviour stands, and the ruling names no
-  mutation). For claims the asymmetry stands on purpose -- a claim whose
+  (seen red once under the mutation the eighth round names (N1) -- the
+  sources condition removed at `planning.py:294-298`, restored byte-for-byte
+  -- and green once with the three legs of a request the closure did not
+  take, 4 passed: the test stands its request after the command now, and the
+  sources leg alone keeps it out of the input). For claims the asymmetry
+  stands on purpose -- a claim whose
   subject or scope is in force may stand on its other sources, while a
   request's sources are all the evidence it has; the sentence is owed at the
   final truthing and is not said here twice.
