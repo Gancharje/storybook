@@ -1,0 +1,9 @@
+{% comment %}
+The progress of the interview, as the plan states it: the stage that is on and
+what is answered and left. Counts, never a share: a share of a plan that
+changes would be a number made up.
+{% endcomment %}<p class="iv-progress">
+  <span>{% include "web/interview/_t.html" with ru="Отвечено" en="Answered" %} {{ progress.answered }}</span>
+  <span aria-hidden="true"> · </span>
+  <span>{% include "web/interview/_t.html" with ru="Осталось" en="Remaining" %} {{ progress.remaining }}</span>
+</p>

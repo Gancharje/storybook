@@ -9,20 +9,25 @@ picture by its key and never by a path.
 """
 
 import io
+import shutil
 import uuid
 from pathlib import Path
 
 import pytest
 from django.core.management import CommandError, call_command
 from django.test import override_settings
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from tests import handoff
-from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, png
+from tests.l1 import MODEL, Gateway, Photos, Task, for_photo, outside, png
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import l1, l1_job, overlay
-from travelbook.knowledge.overlay import COLOURS, PAPER
+from travelbook.knowledge.overlay import COLOURS, INK, MARGIN, PAPER
+
+# The command's setup analyses photos through the handler: outside a
+# transaction, as the handler demands.
+pytestmark = outside
 
 PHOTO = (118, 136, 96)
 SURE = overlay.Candidate("чашка", "visible", (0.1, 0.2, 0.5, 0.8))
@@ -134,7 +139,9 @@ def test_transparency_is_flattened_onto_white():
         ((0.0, 0.0, 1.0, 1.0), (640, 480), (0, 0, 639, 479)),
         ((0.25, 0.5, 0.75, 1.0), (200, 40), (50, 20, 149, 39)),
         ((-0.2, -0.2, 1.7, 1.7), (100, 50), (0, 0, 99, 49)),
+        ((0.2, 0.25, 0.2001, 0.2501), (10, 8), (2, 2, 2, 2)),
     ],
+    ids=["whole", "part", "outside", "thinner-than-a-pixel"],
 )
 def test_the_corners_of_a_box_are_pixels_inside_the_picture(bbox, size, expected):
     assert overlay.pixels(bbox, size) == expected
@@ -146,6 +153,83 @@ def test_a_label_is_written_on_one_line():
         "1 чашка (visible) 0.1 0.2 0.5 0.8",
         "2 ложка (uncertain) 0.6 0.1 0.9 0.9",
     ]
+
+
+def test_without_the_pinned_fonts_the_legend_says_so_instead_of_drawing_boxes(
+    tmp_path, monkeypatch
+):
+    """The fallback of the font writes a box for every letter it cannot show:
+    the labels are withheld instead, the picture says why on the first line,
+    and the boxes and their numbers are drawn as with the fonts."""
+    from travelbook.core import fonts as font_loader
+
+    monkeypatch.setattr(font_loader.settings, "TRAVELBOOK_FONT_ROOT", tmp_path)
+    picture = opened(overlay.draw(png(), [SURE, UNSURE]))
+    band = overlay.band_height(2)
+    # The note is written on the first line of the band.
+    assert any(picture.getpixel((x, 12)) != PAPER for x in range(MARGIN, MARGIN + 300))
+    # No label is written on the second line of the band.
+    assert all(
+        picture.getpixel((x, 5 + overlay.LINE_HEIGHT + 8)) == PAPER
+        for x in range(MARGIN, 639 - MARGIN)
+    )
+    # The boxes and their numbers are drawn as with the fonts: the square of
+    # the first box holds more than its own colour -- the number on it.
+    x0, y0, x1, y1 = overlay.pixels(SURE.bbox, (640, 480))
+    assert picture.getpixel((x0, y0 + band)) == COLOURS[0]
+    square = {
+        picture.getpixel((x, y))
+        for y in range(y0 + band + 3, min(y1 + band, y0 + band + 20))
+        for x in range(x0 + 6, min(x1, x0 + overlay.TAG))
+    }
+    assert square != {COLOURS[0]}
+
+
+def test_the_legend_is_drawn_with_the_pinned_font_of_the_font_root(tmp_path, monkeypatch):
+    """The machine does not decide which face draws the labels: the test
+    builds its own font root with the pinned files copied there, and the
+    label's ink is the pinned face's -- not what the default face puts in
+    the place of the letters it cannot show, where a Cyrillic word is a row
+    of boxes of one width. It skips where the pinned fonts are not fetched
+    (the reason is named in the evidence README)."""
+    from travelbook.core import fonts as font_loader
+
+    source = Path(font_loader.settings.TRAVELBOOK_FONT_ROOT) / "lato" / "Lato-Regular.ttf"
+    if not source.is_file():
+        pytest.skip("the pinned fonts are not fetched here (tools/fetch_fonts.py)")
+    root = tmp_path / "fonts"
+    (root / "lato").mkdir(parents=True)
+    shutil.copy(source, root / "lato" / "Lato-Regular.ttf")
+    monkeypatch.setattr(font_loader.settings, "TRAVELBOOK_FONT_ROOT", root)
+
+    pinned = overlay.font()
+    assert pinned is not None
+    fallback = ImageFont.load_default(size=overlay.FONT_SIZE)
+
+    def ink_and_width(label, face):
+        picture = Image.new("RGB", (400, 60), PAPER)
+        pen = ImageDraw.Draw(picture)
+        pen.text((MARGIN, 10), label, INK, face)
+        ink = [(x, y) for y in range(60) for x in range(400) if picture.getpixel((x, y)) != PAPER]
+        return ink, max(x for x, _ in ink) - min(x for x, _ in ink)
+
+    label = "чашка кофе"
+    pinned_ink, _ = ink_and_width(label, pinned)
+    fallback_ink, _ = ink_and_width(label, fallback)
+    assert pinned_ink != fallback_ink
+    # Two Cyrillic letters of the pinned face advance differently: equal
+    # advances are the row of equal boxes a fallback draws in the place of
+    # every letter it cannot show.
+    assert pinned.getlength("ш") != pinned.getlength("г")
+
+    # And through the picture itself: every line of the list holds the
+    # pinned ink.
+    picture = opened(overlay.draw(png(), [SURE, UNSURE]))
+    for line in range(2):
+        assert any(
+            picture.getpixel((x, 5 + line * overlay.LINE_HEIGHT + 8)) != PAPER
+            for x in range(MARGIN, 639 - MARGIN)
+        ), line
 
 
 # --- What the command writes -----------------------------------------------------
@@ -208,6 +292,28 @@ def test_the_command_writes_an_overlay_per_analysed_photo_and_names_it_by_its_ke
     assert len(lines) == 4
     # A private file is named by its key; where it lies is not written here.
     assert str(private_media) not in out
+
+
+def test_a_second_run_writes_the_same_picture_again_and_leaves_no_new_file(
+    world, trip, photos, private_media
+):
+    """The key of an overlay is the analysis's own, not a new one per run: the
+    command run twice reports the same keys and replaces its files, and the
+    storage does not grow with every run of a diagnostic command."""
+    analysed(world, trip, photos, private_media)
+
+    def keys_of(output: str) -> list[str]:
+        return [line.split(" ")[1] for line in output.splitlines() if not line.startswith("    ")]
+
+    first, _ = overlay_command(str(trip.id))
+    second, _ = overlay_command(str(trip.id))
+    assert keys_of(second) == keys_of(first)
+    assert all(key.startswith(f"{trip.id}/derivative/") for key in keys_of(first))
+    # Two proxies and two overlays: the second run replaced, not added.
+    files = [path for path in Path(private_media).rglob("*") if path.is_file()]
+    assert len(files) == 4
+    for key in keys_of(first):
+        assert stored(private_media, key).size == (640, 480 + overlay.band_height(1))
 
 
 def test_only_the_photos_named_are_drawn_in_the_order_they_were_named(
@@ -307,3 +413,7 @@ def test_the_model_is_the_one_configured_unless_one_is_named(world, trip, photos
         pytest.raises(CommandError, match=r"no model is configured for L1"),
     ):
         overlay_command(str(trip.id), model=None)
+    # A blank id named on the command line is no model either, whatever the
+    # setting says.
+    with pytest.raises(CommandError, match=r"the model id of the analysis is blank"):
+        overlay_command(str(trip.id), model="   ")

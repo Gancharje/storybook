@@ -197,6 +197,7 @@ inventory.
 | Machine tests | Local Docker Compose | CI is the authority: no local Docker or Redis | ADR-0013 |
 | Independent review | Project reviewer with enforced tool allowlist | PR-00 reviewed by a general-purpose subagent with the definition applied | ADR-0017 |
 | Module list | Nine suggested apps | Plus the low-level `catalog` module | ADR-0014 |
+| Analysis progress without a model | The handoff names no status for it | HTTP 503 `not_configured` on the progress route and page (not in the status list of spec/02:30): the deployment must configure the model; the person cannot retry, and a trip that is not theirs is still a 404. Unreachable in a started process: a blank setting ends every process's start at the registration of the handlers (`knowledge.apps.KnowledgeConfig.ready`), so no request of a started process can meet the branch — it guards the route, not a state the deployment can be in | ADR-0037, item 5 |
 
 ## 11. Items that need the owner
 

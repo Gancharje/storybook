@@ -64,6 +64,9 @@ COPIES = {
         f"prompts/runtime/{name}.md": f"travelbook/contracts/prompts/{name}.md"
         for name in PROMPT_NAMES
     },
+    # The dated candidate snapshot of the models and prices the gateway reads
+    # (PR-06): data of the handoff, not a measured limit.
+    "config/runware_models.json": "config/runware_models.json",
 }
 
 
@@ -174,12 +177,27 @@ def digest_of_copies() -> dict[str, str]:
     return {path: sha256(ROOT / copy) for path, copy in COPIES.items()}
 
 
+# A ruled revision of a copied runtime prompt. The baseline's own rule for the
+# runtime prompts: never edit the v1.3 baseline in place -- a revision is a new
+# version in code with its own hash, and the baseline keeps the v1.3 hashes as
+# the immutable A/B baseline. Each entry is ``(what and why, SHA-256 of the
+# copy as it runs)``; the tests that pin provenance read it.
+PROMPT_REVISIONS: dict[str, tuple[str, str]] = {
+    "prompts/runtime/l1.md": (
+        "PR-08, ruling L2 of the live probe of 2026-12-09: the form of a new "
+        "local id, stated in one sentence with examples",
+        "1a4cbf1be9e75711e64ece4efb368374c19827d6e35aec07dfa6f44aa7bd860e",
+    )
+}
+
+
 __all__ = [
     "BASELINE",
     "COPIES",
     "EXAMPLES",
     "EXAMPLE_NAMES",
     "OUTPUTS",
+    "PROMPT_REVISIONS",
     "ROOT",
     "SCHEMAS",
     "Known",

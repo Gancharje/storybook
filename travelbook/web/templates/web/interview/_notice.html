@@ -1,0 +1,54 @@
+{% comment %}
+What the screen says of a refusal: one notice, in the words of the page — the
+message of the service is written for a caller of the API. Drawn above
+everything, and it is where focus lands when the screen opens. The notices of
+the story form are drawn inside the story, by ``_story.html``. Each barrier
+code has its own truthful sentence: what happened, and what the person can
+do — the analysis and the grouping are run again from the trip page; the
+plan is being made again.
+
+``unsent`` is text a refused answer carried whose question is gone: it is not
+lost with it. ``stripped`` says that invisible characters were removed from
+what was sent, whether or not there is a refusal to say.
+{% endcomment %}{% if notice and notice != "saved" and notice != "empty_story" and notice != "story_not_saved" or stripped %}
+<div class="iv-notice iv-focus" role="status" tabindex="-1" data-iv-focus>
+  {% if notice == "stale" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот вопрос уже отвечен или изменился, поэтому этот запрос ничего не добавил. Вот где интервью сейчас." en="This question was already answered or has changed, so this request added nothing. Here is where the interview is now." %}</p>
+  {% elif notice == "stopped" %}
+    <p>{% include "web/interview/_t.html" with ru="Интервью остановлено, поэтому этот запрос ничего не добавил." en="The interview is stopped, so this request added nothing." %}</p>
+  {% elif notice == "conflict" %}
+    <p>{% include "web/interview/_t.html" with ru="Поездка или интервью изменились после того, как открылся этот экран, поэтому этот запрос ничего не добавил. Вот всё как есть сейчас." en="The trip or the interview changed after this screen was opened, so this request added nothing. Here is where it is now." %}</p>
+  {% elif notice == "invalid" %}
+    <p>{% include "web/interview/_t.html" with ru="Такого варианта этот вопрос не предлагает. Выберите один из показанных ответов." en="That is not one of the answers this question offers. Choose one of the answers shown." %}</p>
+  {% elif notice == "not_stopped" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не остановил интервью. Вот оно как есть сейчас." en="This request did not stop the interview. Here is where it is now." %}</p>
+  {% elif notice == "not_resumed" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью. Вот оно как есть сейчас." en="This request did not resume the interview. Here is where it is now." %}</p>
+  {% elif notice == "cannot_now" %}
+    <p>{% include "web/interview/_t.html" with ru="Этот запрос не продолжил интервью: вопросы сейчас не готовы — проверьте ещё раз чуть позже. Вот оно как есть сейчас." en="This request did not resume the interview: its questions are not ready now — check again in a moment. Here is where it is now." %}</p>
+  {% elif notice == "running" %}
+    <p>{% include "web/interview/_t.html" with ru="Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас." en="The interview is already running — there was nothing to resume. Here is where it is now." %}</p>
+  {% elif notice == "not_analysed" %}
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки ещё не разобраны, поэтому отвечать пока не на что. Разбор запускается со страницы поездки." en="The photos of this trip have not been analysed yet, so there is no question to answer. The analysis is run from the trip page." %}</p>
+  {% elif notice == "not_grouped" %}
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки разобраны, но ещё не сгруппированы, поэтому отвечать пока не на что. Группировка запускается со страницы поездки." en="The photos of this trip have been analysed but not grouped yet, so there is no question to answer. The grouping is run from the trip page." %}</p>
+  {% elif notice == "regrouping" %}
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки изменились после группировки, поэтому вопросы готовятся заново: группировка запускается со страницы поездки." en="The photos of this trip changed after they were grouped, so the questions are prepared again: the grouping is run from the trip page." %}</p>
+  {% elif notice == "not_planned" %}
+    <p>{% include "web/interview/_t.html" with ru="План вопросов составляется — проверьте ещё раз чуть позже." en="The plan of the questions is being made — check again in a moment." %}</p>
+  {% elif notice == "replanning" %}
+    <p>{% include "web/interview/_t.html" with ru="Поездка изменилась после того, как вопросы были спланированы, поэтому план составляется заново: проверьте ещё раз чуть позже." en="The trip changed after the questions were planned, so the plan is made again: check again in a moment." %}</p>
+  {% elif notice == "busy" %}
+    <p>{% include "web/interview/_t.html" with ru="Слишком много запросов подряд — попробуйте ещё раз чуть позже." en="Too many requests in a row — try again in a moment." %}</p>
+  {% elif notice == "mixed" %}
+    <p>{% include "web/interview/_t.html" with ru="Выберите что-то одно: варианты, одну фотографию, статус или свой текст — и отправьте." en="Choose one thing: the options, one photo, a skip, or your own words — and send that." %}</p>
+  {% elif notice %}
+    <p>{% include "web/interview/_t.html" with ru="Не удалось сохранить. Вот экран в его нынешнем виде." en="That could not be saved. Here is the screen as it is now." %}</p>
+  {% endif %}
+  {% if stripped %}<p>{% include "web/interview/_t.html" with ru="Из вашего текста убраны невидимые символы." en="Invisible characters were removed from your text." %}</p>{% endif %}
+  {% if unsent %}
+    <p>{% include "web/interview/_t.html" with ru="Текст не сохранился. Его можно скопировать отсюда:" en="Your text was not saved. You can copy it from here:" %}</p>
+    <div class="iv-unsent">{{ unsent }}</div>
+  {% endif %}
+</div>
+{% endif %}

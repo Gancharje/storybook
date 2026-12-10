@@ -22,6 +22,8 @@ import psycopg
 import pytest
 from django.db import connection, transaction
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_assets_services import WAITING_FOR_A_LOCK
 from tests.test_interview_kit import (
     MEMORY,
@@ -47,9 +49,13 @@ from travelbook.interview import services
 from travelbook.interview.models import Answer, Session
 from travelbook.trips import services as trips
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 OPEN, STOPPED, FINISHED = Session.Status.values
+STEPS = services.STEPS
 STORY = "  We sat by the water\nuntil the light went.  "
 
 
@@ -185,7 +191,8 @@ def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
     """The plan is in force and the interview is stopped, but the walk has
     nothing left to show: the prompt that waited is stale for good and the
     budget of steps is spent. Resuming it would end the interview at once, so
-    it is refused -- by the walk's own answer -- and changes nothing."""
+    it is refused -- by the walk's own answer, the room test, with the plan
+    in force -- and changes nothing."""
     shown = current(spicy)
     say(spicy, shown, option_ids=["s1_taste"])
     services.stop(spicy.trip)
@@ -197,9 +204,12 @@ def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
     revisions = spicy.trip.revisions
     tighter = {
         **revisions.get(number=spicy.trip.current_revision).limits,
-        "max_system_steps": 2,
+        "max_system_steps": 5,
     }
     revisions.filter(number=spicy.trip.current_revision).update(limits=tighter)
+    # Pinned premise: the plan holds its one funnel under the tightened
+    # budget, so the refusal below is the room test, not a missing plan.
+    assert services.planning.in_force(spicy.trip) is not None
     before = counts(spicy.trip)
 
     error = refused(services.resume, "conflict", 409, spicy.trip)
@@ -213,6 +223,51 @@ def test_a_resume_of_an_interview_whose_budget_is_spent_changes_nothing(spicy):
     )
     opened = services.resume(spicy.trip)
     assert opened["state"]["stopped"] is False
+
+
+def test_the_state_does_not_offer_a_resume_the_walk_has_no_room_for(spicy):
+    """The plan is in force and the interview is stopped, but the session
+    cannot fit under it: what was displayed and the four steps of the next
+    funnel are past the budget of the revision. ``resume`` refuses such a
+    resume, and ``state`` refuses to offer it: ``resume_allowed`` is the very
+    test ``resume`` refuses by, so a resume button never promises a 409."""
+    shown = current(spicy)
+    assert shown is not None
+    # Another plan takes the place of the one the prompt waited under: the
+    # prompt is stale for good, and the walk would start the replacement from
+    # its first funnel. The budget of the revision keeps four steps -- the
+    # funnel fits, the one displayed step and the funnel together do not.
+    spicy.extend(PHOTOS[2])
+    spicy.group(spicy.uploads)
+    spicy.plan(spicy.fixtured("pe-07.json")["funnels"][0], active=["f01"])
+    revisions = spicy.trip.revisions
+    tighter = {
+        **revisions.get(number=spicy.trip.current_revision).limits,
+        "max_system_steps": STEPS,
+    }
+    revisions.filter(number=spicy.trip.current_revision).update(limits=tighter)
+    # Pinned premise: "no plan in force" refuses the same way "no room" does;
+    # here the plan is in force, and the refusal below is the room's.
+    assert services.planning.in_force(spicy.trip) is not None
+    services.stop(spicy.trip)
+
+    state = services.state(spicy.trip)
+    assert (state["stopped"], state["resume_allowed"]) == (True, False)
+    before = counts(spicy.trip)
+    error = refused(services.resume, "conflict", 409, spicy.trip)
+    assert error.details == {"reason": "not_allowed_now"}
+    assert session_of(spicy).status == STOPPED
+    assert counts(spicy.trip) == before
+
+    # With the budget of the revision as it was, the resume is worth it, and
+    # the state says so before it is asked.
+    revisions.filter(number=spicy.trip.current_revision).update(
+        limits=revisions.get(number=spicy.trip.current_revision - 1).limits
+    )
+    assert services.state(spicy.trip)["resume_allowed"] is True
+    opened = services.resume(spicy.trip)
+    assert opened["state"]["stopped"] is False
+    assert current(spicy)["stage"] == 1
 
 
 def test_a_resume_of_an_interview_that_is_not_stopped_is_409_and_a_stop_may_come_twice(spicy):

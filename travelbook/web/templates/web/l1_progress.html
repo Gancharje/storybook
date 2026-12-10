@@ -3,6 +3,9 @@
 {% block content %}
 <h1>Photo analysis</h1>
 <p>Every photo of <a href="{% url 'trip' trip_id=trip.id %}">{{ trip.name|default:"Untitled trip" }}</a> gets its analysis before the trip goes on. This page shows how far it is; it changes nothing.</p>
+{% if not_configured %}
+<p class="refusal">{{ message }}</p>
+{% else %}
 <dl class="facts">
   <dt>Photos</dt><dd>{{ progress.total }}</dd>
   <dt>Analysed</dt><dd>{{ progress.accepted }}</dd>
@@ -31,5 +34,6 @@
     </tbody>
   </table>
 </section>
+{% endif %}
 <p><a href="{% url 'trip' trip_id=trip.id %}">Back to the trip</a></p>
 {% endblock %}

@@ -30,14 +30,17 @@ from tests.l2 import (
     failed_of,
     groups_of,
     held,
+    in_threes,
     members_of,
     one_long_topic_per_photo,
     reconciled,
     run,
+    runs_the_handler,
     split_of,
     union,
 )
 from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.core.errors import ApiError
 from travelbook.knowledge import grouping, l2
 from travelbook.knowledge.models import Grouping
@@ -57,6 +60,7 @@ def photos(monkeypatch):
 
 
 @pytest.mark.parametrize("total", [18, 200])
+@runs_the_handler
 def test_every_photo_of_the_corpus_is_in_a_topic_of_one_call(world, trip, photos, total):
     """AC04: the union of the topics covers all 18, and all 200, in one call."""
     Corpus(world, trip, photos, total)
@@ -87,6 +91,7 @@ def test_every_photo_of_the_corpus_is_in_a_topic_of_one_call(world, trip, photos
 # --- Chunks and the call that reconciles them ---------------------------------
 
 
+@runs_the_handler
 def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, trip, photos):
     """AC04, PE-06 accepted: 200 photos in four chunks and one more call; the
     last photo is in a topic of the final answer, and every other one too. The
@@ -127,7 +132,9 @@ def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, tri
         ]
         for number, answer in enumerate(gateway.answers[:4], start=1)
     ]
-    assert [len(answer.data["topics"]) for answer in gateway.answers[:4]] == [17] * 4
+    assert [len(answer.data["topics"]) for answer in gateway.answers[:4]] == [
+        len(groups_of(chunk)) for chunk in split
+    ]
     assert [chunk["topics"][0]["id"] for chunk in index["chunks"]] == [
         "topic:c1_t0",
         "topic:c2_t0",
@@ -195,6 +202,7 @@ def test_a_corpus_that_fits_no_call_is_given_in_chunks_and_reconciled(world, tri
     assert counts(trip) == (len(groups), 200, 1, 1, 1, 0)
 
 
+@runs_the_handler
 def test_a_grouping_made_in_chunks_is_not_made_again(world, trip, photos):
     """A second run for the same photos and versions makes no call: not a
     chunk, not the reconciliation, and no record."""
@@ -208,6 +216,7 @@ def test_a_grouping_made_in_chunks_is_not_made_again(world, trip, photos):
     assert counts(trip) == before
 
 
+@runs_the_handler
 def test_the_reconciliation_leaves_the_last_photo_in_no_topic_and_nothing_is_stored(
     world, trip, photos
 ):
@@ -244,6 +253,7 @@ def test_the_reconciliation_leaves_the_last_photo_in_no_topic_and_nothing_is_sto
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_a_chunk_that_leaves_one_of_its_photos_out_is_refused_before_any_reconciliation(
     world, trip, photos
 ):
@@ -269,6 +279,7 @@ def test_a_chunk_that_leaves_one_of_its_photos_out_is_refused_before_any_reconci
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_a_chunk_that_names_a_photo_of_another_chunk_is_refused(world, trip, photos):
     Corpus(world, trip, photos, 200)
 
@@ -286,14 +297,17 @@ def test_a_chunk_that_names_a_photo_of_another_chunk_is_refused(world, trip, pho
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts(
     world, trip, photos
 ):
     """The reconciliation needs the complete index: when it does not fit one
-    call the corpus is not grouped, rather than from an index cut down."""
+    call the corpus is not grouped, rather than from an index cut down. The
+    fit is checked after the first chunk, so the job stops before the second
+    chunk is paid for."""
 
     def long_topics(prompt):
-        assert prompt.selector != l2.RECONCILIATION  # asked once, it fails the test
+        assert prompt.selector != l2.RECONCILIATION  # never reached now
         return one_long_topic_per_photo(held(prompt))
 
     Corpus(world, trip, photos, 40)
@@ -302,16 +316,41 @@ def test_an_index_that_fits_no_call_fails_and_the_corpus_is_not_grouped_in_parts
     with override_settings(L2_INPUT_TOKENS=budget), pytest.raises(l2.DoesNotFit) as caught:
         run(trip, gateway)
     assert (caught.value.code, caught.value.status) == ("context_exceeded", 422)
-    assert caught.value.message == (
-        "The complete index of the topics of the chunks exceeds the context of one call "
-        "(L2_INPUT_TOKENS); the corpus is not grouped in parts of it."
-    )
-    assert gateway.calls == 2
+    assert caught.value.message == l2.INDEX_TOO_LARGE
+    assert gateway.calls == 1
     kept = failed_of(trip)
-    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 2)
+    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 1)
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
+def test_an_index_that_grows_over_the_budget_after_the_first_chunk_stops_the_job(
+    world, trip, photos
+):
+    """The index is estimated after every chunk: only the first of three
+    chunks answers long topics, and the job stops there -- the second and the
+    third chunk and the reconciliation are not paid for."""
+    Corpus(world, trip, photos, 40)
+
+    def long_first_chunk(prompt):
+        if prompt.selector == "chunk:1/3":
+            return one_long_topic_per_photo(held(prompt))
+        return in_threes(prompt)
+
+    gateway = Model(answering(chunk=long_first_chunk))
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)):
+        assert len(split_of(trip)) == 3
+        with pytest.raises(l2.DoesNotFit) as caught:
+            run(trip, gateway)
+    assert (caught.value.code, caught.value.status) == ("context_exceeded", 422)
+    assert caught.value.message == l2.INDEX_TOO_LARGE
+    assert [prompt.selector for prompt in gateway.asked] == ["chunk:1/3"]
+    kept = failed_of(trip)
+    assert (kept.failure["code"], len(kept.model_call_ids)) == ("context_exceeded", 1)
+    assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+@runs_the_handler
 def test_the_final_answer_names_no_topic_of_a_chunk(world, trip, photos):
     """A topic a chunk proposed is not one the final answer declares: a
     relation to it is refused."""

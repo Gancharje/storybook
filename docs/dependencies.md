@@ -22,13 +22,13 @@ registry, knowledge records and the reference resolution.
 | 05 Jobs | base | — | 04 | — |
 | 06 Gateway | base, 05 | — | 05 | key for a live check (07, 32) |
 | 07 Budget | 06 | — | 06 | live gate ≤ $0.25 |
-| 08 L1 analysis | base | 04, 05, 07 | 07 | — |
+| 08 L1 analysis | base, 07 | 04, 05 | 07 | — |
 | 09 L2 grouping | base | 08 | 08 | — |
 | 10 L3 funnels, planner | base | 05, 06, 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
 | 13 L4 extraction | base | 11, 07, 05 (the jobs sync, with the runner) | 11 | — |
-| 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
+| 14 L4 dispatch | 10, 11, 13 | 11 (a replan whose replacement starts no funnel is not paid for) | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
 | 16 L5 plan | base | 15, 07 | 15 | — |
 | 17 L5 writing | base, the plan unit of schema `l5_plan` | 16, 07 | 16 | — |
@@ -74,6 +74,22 @@ What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
 phase check of `resume` against `trips.move_phase` at the entry points of
 PR-12, and the one-record idempotency of the project at the integration of the
 runner.
+
+PR-12 (2026-12-08, fix round; integrated onto PR-11 on 2026-12-09): written
+against the contract stub of PR-11, with the stand-in of
+`tests/interview_standin.py` held to that contract; the integration took the
+session of the base whole (`travelbook/interview/services.py`, migrations
+`0001`–`0011` of `interview`), added no migration of its own and patched the
+stand-in to the contract's six functions. The two `tests/*_real.py` modules
+walk the page and the API against `travelbook.interview.services` itself,
+unskipped since the integration, with the kit of PR-11's lane. What the
+session already mirrors of what the stub's round expected: a stage may carry
+`context_only: true` (said once on the page, in other words than the
+eyebrow's `stage_label`), and a replay is marked (`"replayed": true` on the
+result, answered by the endpoint as the `Idempotency-Key-Replayed` header,
+as the trips API marks one). The page strips what the session's text rules
+refuse of the characters a person cannot see (`Cf`, `Cc`); the shared
+`unstorable()` the second review expected is not on this base.
 
 PR-13 (L4 extraction), integrated onto PR-11 of 2026-12-09: no new runtime
 dependency. L4 moved with the planner into `travelbook.interview` (`l4`,

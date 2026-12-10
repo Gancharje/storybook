@@ -108,6 +108,11 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert (settings.MAX_VISION_CONCURRENCY, settings.MAX_TEXT_CONCURRENCY) == (2, 2)
     assert settings.MAX_ART_CONCURRENCY == 2
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
+    # Lane B — PR-09: the budget of one call of L2, the reserve its answer
+    # keeps, and the chunks its corpus may be split into.
+    assert settings.L2_INPUT_TOKENS == 200_000
+    assert settings.L2_OUTPUT_TOKENS == 16_000
+    assert settings.L2_MAX_CHUNKS == 20
     # A person's own machine and a test run: anyone may sign up, with a checked passphrase.
     assert settings.SIGNUP_MODE == "open"
     assert settings.INVITE_VALID_DAYS == 14
@@ -237,6 +242,9 @@ def test_valid_configuration_has_no_problems():
             "PROJECT_BUDGET_USD",
             {"PROJECT_BUDGET_USD": Decimal("6"), "DEV_TOTAL_BUDGET_USD": Decimal("5")},
         ),
+        # The development authorization of record is 5 USD (ADR-0008): a larger
+        # figure is refused at start-up.
+        ("DEV_TOTAL_BUDGET_USD", {"DEV_TOTAL_BUDGET_USD": Decimal("5.01")}),
         # Not a number: the value would defeat every cap.
         ("PROJECT_BUDGET_USD", {"PROJECT_BUDGET_USD": Decimal("NaN")}),
         ("PROJECT_BUDGET_USD", {"PROJECT_BUDGET_USD": Decimal("sNaN")}),
@@ -320,6 +328,15 @@ def test_valid_configuration_has_no_problems():
         # The context budget of one call of L4: nothing to hold the input
         # with is a deployment refused before it starts (A11, PR-13).
         ("L4_INPUT_TOKENS", {"L4_INPUT_TOKENS": 0}),
+        # The budget of one call of L2, the reserve its answer keeps and the
+        # chunks its corpus may be split into (PR-09).
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": 0}),
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": True}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": 0}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": "many"}),
+        ("L2_MAX_CHUNKS", {"L2_MAX_CHUNKS": 0}),
+        # The reserve is taken out of the budget of the same call.
+        ("L2_OUTPUT_TOKENS: larger than L2_INPUT_TOKENS", {"L2_OUTPUT_TOKENS": 200_001}),
     ],
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):
@@ -339,6 +356,15 @@ def test_a_paid_mode_requires_a_key_a_budget_and_a_model_configuration(mode, val
         "DEV_TOTAL_BUDGET_USD",
         "MODEL_CONFIG_PATH",
     ]
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\t"])
+def test_a_whitespace_model_setting_is_no_model(value):
+    """A setting of blanks is a setting of nothing: the live mode is refused
+    as without a model, the same blank the analysis reads."""
+    problems = config.validate_settings(valid(LLM_MODE="live", RUNWARE_MODEL_L1=value))
+    assert "RUNWARE_MODEL_L1: required when LLM_MODE is live" in problems, problems
+    assert config.validate_settings(valid(RUNWARE_MODEL_L1=value)) == []
 
 
 def test_an_art_model_is_required_for_the_paid_art_provider(tmp_path):
@@ -366,6 +392,18 @@ def test_debug_mode_allows_localhosts_and_a_shorter_key():
 
 def test_caps_may_go_down_but_never_above_the_owner_approved_values():
     assert config.validate_settings(valid(MAX_PHOTOS=1, MAX_BOOK_PAGES=2)) == []
+
+
+def test_the_development_authorization_is_the_record_and_never_above_it():
+    """(the spend cap of the spec, 06:22 and 08:17) The development
+    authorization of record is 5 USD (ADR-0008): the boundary itself stands,
+    a larger figure is refused at start-up and names the record."""
+    assert config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("5.00"))) == []
+    assert config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("4.99"))) == []
+    problems = config.validate_settings(valid(DEV_TOTAL_BUDGET_USD=Decimal("5.01")))
+    assert len(problems) == 1
+    assert problems[0].startswith("DEV_TOTAL_BUDGET_USD:")
+    assert "authorization of record" in problems[0] and "5.00 USD" in problems[0]
 
 
 def test_live_mode_with_everything_present_is_accepted(tmp_path):
@@ -501,6 +539,22 @@ def test_live_mode_refuses_to_start_without_a_budget():
     )
     assert result.returncode != 0
     assert "PROJECT_BUDGET_USD" in result.stderr
+
+
+def test_live_mode_refuses_to_start_without_the_model_snapshot(tmp_path):
+    """The dated snapshot of the models is a file of the repository, read at
+    start-up. A process pointed away from it does not start in live mode."""
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "LLM_MODE": "live",
+            "RUNWARE_API_KEY": STAND_IN_CREDENTIAL,
+            "PROJECT_BUDGET_USD": "5.00",
+            "MODEL_CONFIG_PATH": str(tmp_path / "none.json"),
+        },
+    )
+    assert result.returncode != 0
     assert "MODEL_CONFIG_PATH" in result.stderr
 
 
@@ -522,6 +576,45 @@ def test_a_malformed_number_stops_the_process_with_a_readable_message(name, valu
     )
     assert result.returncode != 0
     assert name in result.stderr and message in result.stderr
+
+
+def test_a_bad_budget_of_l2_stops_the_start_up(tmp_path):
+    """The token budgets of L2 are validated when Django starts, in every
+    process (PR-09): a bad value is refused before the first job reads it, not
+    as the failure of that job."""
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "L2_OUTPUT_TOKENS": "0",
+            "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
+        },
+    )
+    assert result.returncode != 0
+    assert "L2_OUTPUT_TOKENS" in result.stderr
+
+
+def test_a_budget_of_l2_that_holds_no_call_stops_the_start_up(tmp_path):
+    """``L2_INPUT_TOKENS - L2_OUTPUT_TOKENS`` must hold the system message and
+    the contract of one call, and holding exactly them is not enough (what
+    the plan refuses at run time, the start-up refuses too): the process
+    refuses to start naming both settings (PR-09). The values pass the check
+    of the settings themselves, which refuses only a reserve above the
+    budget."""
+    from travelbook.knowledge.apps import tokens_before_any_photo
+
+    needed = tokens_before_any_photo()
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "L2_INPUT_TOKENS": str(needed + 16),
+            "L2_OUTPUT_TOKENS": "16",
+            "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
+        },
+    )
+    assert result.returncode != 0
+    assert "L2_INPUT_TOKENS" in result.stderr and "L2_OUTPUT_TOKENS" in result.stderr
 
 
 def test_a_relative_path_is_taken_from_the_project_root(tmp_path):

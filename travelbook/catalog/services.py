@@ -280,14 +280,15 @@ def create_checked_request(
 
 
 def text_problems(text: object) -> list[str]:
-    """What is wrong with the text of a component."""
+    """What is wrong with the text of a component, by the one rule of a
+    storable text (``contracts.checks.unstorable``)."""
     if not isinstance(text, str) or not text:
         return ["the text is empty"]
     found = []
     if len(text) > TEXT_MAX_LENGTH:
         found.append(f"the text is longer than {TEXT_MAX_LENGTH} characters")
     if (character := unstorable(text)) is not None:
-        found.append(f"the text holds {named(character)}, which cannot be stored")
+        found.append(f"the text holds {named(character)}, a character that cannot be stored")
     return found
 
 

@@ -160,7 +160,9 @@ The lane's 31 own commits were rebased `--onto fa24277`, the approved head of
 the base, the lane's copies in `knowledge` are gone, and the interview's own
 migrations are `0005`–`0011` after the plan's `0001`–`0004`. The reviewer's
 seven items (ADR-0040 item 16) went in one commit each: the imports point at
-the planner where it lives; PR-10's seven `tests/test_l3_*.py` win unchanged;
+the planner where it lives; PR-10's seven `tests/test_l3_*.py` win unchanged
+(the lane carries an eighth, `tests/test_l3_scale.py`; it was in neither
+command of the integration and runs in section 8);
 the migrations renumbered with the dependencies the item names; the foreign
 keys in-app; `_inside` replaced by `planning.subject_in_scope`; a plan
 replaced under the same identity takes the session over; `PlanningBlocked`
@@ -168,9 +170,11 @@ carries a cause, the write of a replacement is not a reuse, and fewer than
 four steps of the budget left starts no funnel of the replacement. Four tests
 that staged plans the validation of PR-10 refuses to write were rewritten onto
 the states that exist (the refusal at the plan, the session's own gate on rows
-written by hand, a memory gone taking the plan out of force); nothing was
-weakened — each asserts the guarantee under the final division of the two
-gates. The module map keeps `gateway` and `jobs` reachable for the app (the
+written by hand, a memory gone taking the plan out of force); each asserts the
+guarantee under the final division of the two gates. "Nothing was weakened" is
+more than this record may say: the fix round after the integration review
+rewrote tests again, and section 8 says exactly what R1, R3, R4 and R6 changed.
+The module map keeps `gateway` and `jobs` reachable for the app (the
 plan's modules are the job); the session modules reach neither.
 
 On the final code, from the working copy, one pytest process at a time:
@@ -181,7 +185,8 @@ bash lanes/t.sh B3 tests/test_l3_plan.py tests/test_l3_rules.py tests/test_l3_va
   tests/test_l3_architecture.py -q
 257 passed in 58.01s                                  exit 0
 ```
-The seven files are byte-identical to `fa24277` (hashes compared, unchanged).
+The seven files are byte-identical to `fa24277` (hashes compared, unchanged);
+the eighth, `tests/test_l3_scale.py`, was in neither command.
 
 ```
 bash lanes/t.sh B3 tests/test_interview_kit.py tests/test_interview_records.py \
@@ -205,3 +210,213 @@ engineering kit: PASS                                 exit 0
 
 Full suite: not run locally, for CI (the rule of 2026-12-08 22:10; the six CI
 jobs run on the merge).
+
+## 8. The fix round after the integration review (2026-12-09)
+
+The integration review (`zcode-env/reviews/pr-11-integration-review-v1.md`,
+outside the repository) returned 2 medium and 8 low; the Lead ruled R1–R10,
+one commit each (ADR-0040 item 17). R8 is a record, no code: "fewer than four
+steps left gives no replan" is built as "the replacement starts no funnel", so
+a replan of such a walk would be paid for and start nothing — the integration
+item of PR-14, with a test that the gateway stand-in is not called (ADR-0040
+item 17). R2 and R7 are the records: this section, the correction of item 13
+(`interview/l3.py` counts funnels, and `planning._over_the_cap` takes a plan
+over the cap out of force), the numbering note of item 16 — item 15's
+migration numbers, sections 4–5 above and the PROGRESS rows before the
+integration carry the pre-integration numbering — and the eighth `test_l3`
+file below.
+
+What the round rewrote, ruling by ruling (no test was weakened; each
+rewriting adds what it proves):
+
+- R1 — the test of the memory gone calls `services.answer` on the prompt
+  that waits as well as `interaction()`: the answer is refused `plan_stale`
+  with the cause named, nothing stored, the prompt still waiting,
+  unanswered; and each of the three barriers of a photo added under way
+  refuses `answer()` too, nothing stored.
+- R3 — the counts of the cap refusal are compared with what stood before
+  the revision moved (the assertion compared the counts with themselves).
+- R4 — the walk's own cap of funnels was reached by no plan in force; a new
+  test on rows written by hand drives the walk as the services drive it and
+  proves the branch: the funnel past the cap starts no funnel, the
+  interview ends with what the two before it showed. The test of the real
+  replacement (the cap's two funnels, the end at the order's end) stands.
+- R6 — the memory funnel's output refusal asserts the path and the "lies
+  outside the scope" of the message; a hand-written memory funnel with a
+  chip about another memory refuses the answer at the session, the cause in
+  the message; and a test reaches the wrapper that turns a
+  `knowledge.services` refusal into 422 `invalid_contract` naming the
+  option (a rating whose number is not the value of the claim of the same
+  option).
+- R9 and R10 changed code, each proved red first: `resume_allowed` is the
+  room test `resume` refuses by (the state said allowed where the resume
+  was refused by the budget), and a funnel beside the active order is 409
+  `funnel_not_active` naming the funnel where a bare `ValueError` was
+  raised; the key one past the cap is 129 (the cap is 128), and both photos
+  in one answer are refused by the `interview_answer_one_photo` constraint
+  itself, on insertion. R5: the fifth migration carries no `initial`.
+
+The lane's `tests/test_l3_*.py` are EIGHT; `tests/test_l3_scale.py` was in
+neither command of the integration, and runs here on this head:
+
+```
+bash lanes/t.sh B3 tests/test_l3_scale.py -q -p no:cacheprovider
+14 passed in 66.20s                                  exit 0
+```
+
+The files of the rulings, each green at its commit, one pytest process at a
+time: after R1, `test_interview_effects` with `test_interview_session` 49
+passed; after R6, `test_interview_effects` 34; after R4, `test_interview_budget`
+14; after R9, `test_interview_stop` with `test_interview_contract` 92; after
+R10, `test_interview_budget` with `test_interview_records` 41; after R5,
+`test_migrations` 5. The five files of the rulings together with the files
+the code changes touch, on the final tree, one pytest process at a time:
+
+```
+bash lanes/t.sh B3 tests/test_interview_effects.py tests/test_interview_session.py \
+  tests/test_interview_budget.py tests/test_interview_records.py \
+  tests/test_interview_stop.py tests/test_interview_contract.py \
+  tests/test_interview_transitions.py tests/test_migrations.py \
+  tests/test_architecture.py -q
+257 passed in 156.76s                                exit 0
+```
+
+252 on the head before the round: the round adds five proofs (R6 two, R4 and
+R10 one each, R9 one). Ruff, format, `makemigrations --check --dry-run` and
+the two engineering-kit checks: exit 0. Full suite: not run locally, for CI.
+
+The round is NINE commits. The records above were written at the records
+commit; the ninth, `be6c189` — the imports of `tests/test_interview_session.py`
+in the shape ruff keeps — came after them, so the battery above ran on the
+tree before it. The files of the round ran again on the final head with the
+round that follows (section 9).
+
+## 9. The lows round (2026-12-10)
+
+The fourth independent review (`zcode-env/reviews/pr-11-review-v4.md`, outside
+the repository) said MERGE on the code and on the ten rulings of section 8;
+its one records check (M1) and eight lows were ruled L1–L8 and closed in seven
+commits, one per ruling (ADR-0040 item 18). What the round built:
+
+- L1 — a start that is refused names the funnel's place before the session
+  changes at all (`start_funnel` asks `_place` first); its docstring names the
+  409; the wording of the test and of item 17's clause says what is true: the
+  session is saved only with the display, so a refused start reserves nothing
+  in the database. A new test catches the 409 as a caller of PR-14 might and
+  saves the session it holds in the same transaction: the row comes out
+  exactly as it was (red first — the reservation the start had made in memory
+  persisted through the save).
+- L2 and L3 — the resume proofs pin their premise: the plan in force is
+  asserted where "no plan in force" refuses the same way "no room" does; and
+  the budget-spent resume runs at a budget of five steps, where the plan
+  holds its one funnel and the refusal is the room test's (with the cap at
+  two the plan was out of force by the cap — the pin was red first, and the
+  docstring corrected with it).
+- L4 — the both-photos refusal is matched by the name of the constraint
+  (`interview_answer_one_photo`); no other refusal of the database passes
+  for it.
+- L5 — the test of the walk's own cap says what its plan is — the trip's only
+  plan, written by hand, not a replacement — and asserts `stale_cause` "cap"
+  before the walk: the premise the hand-driven walk bypasses, pinned.
+- L8 — a test reads the migration files (`makemigrations --check` does not
+  read `initial`): an explicit `initial = True` appears only where no
+  dependency names the migration's own app, so `--fake-initial` cannot skip
+  what a dependency follows. What a file alone cannot name — a dependency put
+  together at run time — the test does not see, as the architecture test says
+  of its own blind spots.
+- L6 and L7 — the pointers: the replan item is named at its record (item 17)
+  in the evidence README above, and in the Integrate column of PR-14 in
+  `docs/dependencies.md`, where the row said none.
+- M1 — the ninth commit of section 8, `be6c189`, is named there, and the
+  battery ran again on the final head, below.
+
+On the final head, from the working copy, one pytest process at a time:
+
+```
+bash lanes/t.sh B3 tests/test_interview_effects.py tests/test_interview_session.py \
+  tests/test_interview_budget.py tests/test_interview_records.py \
+  tests/test_interview_stop.py tests/test_interview_contract.py \
+  tests/test_interview_transitions.py tests/test_migrations.py \
+  tests/test_architecture.py tests/test_interview_kit.py -q -p no:cacheprovider
+259 passed in 185.44s                                 exit 0
+```
+
+257 on the head before the round: the round adds two proofs (L1's refused
+start and L8's guard; the other rulings tighten assertions that were already
+true). Ruff, format, `makemigrations --check --dry-run` and the two
+engineering-kit checks: exit 0. Full suite: not run locally, for CI.
+
+## 10. The move onto PR-10's head `f896a14` (2026-12-10)
+
+The lane now stands on PR-10's final head `f896a14` (PR-10's own integration
+round of 2026-12-10 onto PR-09's `6378945`, and its records commit). The base
+has already paid for the same move on its own tests — commit `7a74c81` — and
+this round is that commit's pattern applied to the session's modules.
+
+The merge into `tb/pr-11-interview-session` was concluded as it stood: all
+conflicts were already marked resolved (`git -C lanes/B3 ls-files -u` printed
+nothing), the scan for conflict markers over `travelbook/`, `tests/`, `docs/`
+and `PROGRESS.md` printed nothing, and `git -C lanes/B3 add PROGRESS.md` plus
+the merge commit `4b5f014` ("PR-11: the move onto PR-10's head f896a14, the
+merge resolved") left `git status --short` empty. The PROGRESS.md the merge
+carries says the truth about the base: the PR-11 row reads "stacked on PR-10's
+head `f896a14` — the move onto it is merged on the lane (the session's check
+of a subject delegates to `planning.subject_in_scope`); review and merge after
+PR-10".
+
+What the move broke. The interview's fixtures pay the stand-in photo analysis
+through the real job's handler (`tests/test_interview_kit.py::Book.analyse` →
+`l1_job.make_handler(Gateway(output), model_id=L1_MODEL)`). With the module
+inside a transaction — the world PR-10's base now enforces — that handler
+refuses the paid call with `RuntimeError: the analysis of a photo is not run
+inside a transaction: a paid call must not hold the row lock of the trip`
+(`travelbook/knowledge/l1_job.py:333`). The base's answer (commit `7a74c81`)
+is to run such tests outside a transaction via the `runs_the_handler` mark
+(`paid_calls_outside_a_transaction`, which asks `transactional_db`) and to
+count the readers' SELECTs alone. This round applies it file by file:
+
+- `tests/test_interview_contract.py`, `tests/test_interview_session.py`,
+  `tests/test_interview_stop.py`, `tests/test_interview_budget.py`,
+  `tests/test_interview_effects.py` — each gains the two imports (`from
+  tests.l2 import paid_calls_outside_a_transaction as
+  paid_calls_outside_a_transaction` and `from tests.l2 import
+  runs_the_handler`), the base's three-line comment, and `pytestmark =
+  [pytest.mark.django_db, runs_the_handler]`. None of these files counts its
+  queries through `CaptureQueriesContext`, so no `reads_of` helper is needed:
+  a bound's number did not change anywhere in this round.
+- `tests/test_interview_transitions.py` — found red by the combined run below
+  with the same error line (14 errors at setup); a failure of the first kind,
+  so the same change applies.
+
+The commands, with counts and exit codes, from the working copy against the
+lane's own database (`bash lanes/t2.sh B3`):
+
+```
+# RED — the merged tree before the adaptation:
+bash lanes/t2.sh B3 tests/test_interview_contract.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_budget.py tests/test_interview_effects.py -q
+4 passed, 155 errors in 34.47s (a first run took 45.05s)     exit 1
+# every error at the setup of the fixtures, the one line above.
+
+# GREEN — the same command after the adaptation:
+bash lanes/t2.sh B3 tests/test_interview_contract.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_budget.py tests/test_interview_effects.py -q
+159 passed in 322.61s                                        exit 0
+
+# the transitions file, red inside the combined run, green alone:
+bash lanes/t2.sh B3 tests/test_interview_transitions.py -q
+14 passed in 29.01s                                          exit 0
+
+# the combined run — the lane's own files and the base's shared ones:
+bash lanes/t2.sh B3 tests/test_interview_budget.py tests/test_interview_contract.py \
+  tests/test_interview_effects.py tests/test_interview_kit.py \
+  tests/test_interview_records.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_transitions.py \
+  tests/test_l3_interview.py tests/test_architecture.py tests/test_settings.py -q
+413 passed, 1 skipped in 387.20s                             exit 0
+```
+
+The adaptation is committed as `cf69caf` ("PR-11: the session's tests pay the
+stand-ins outside a transaction, and the readers' bound counts reads") and its
+transitions part as `55affee`; the records of the move are this section. No
+production code changed in the round.

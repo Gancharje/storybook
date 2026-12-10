@@ -19,7 +19,12 @@ class L1ProgressView(ApiView):
 
     def get(self, request, trip_id, *args, **kwargs):
         trip = services.get_trip(request.user, trip_id)
-        versions = analysis.versions_in_force()
+        try:
+            versions = analysis.versions_in_force()
+        except ValueError:
+            # No model is configured: a 503 that says so, not a 500 that
+            # hides it.
+            raise analysis.NotConfigured() from None
         return JsonResponse(
             {
                 "trip_id": str(trip.id),

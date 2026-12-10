@@ -9,6 +9,8 @@ the synthetic fixtures (``pe-08`` and ``context`` of the handoff, and
 
 import pytest
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import not_applicable, visual
 from tests.test_interview_kit import (
     P01,
@@ -29,7 +31,10 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.interview import services
 from travelbook.interview.models import Funnel, Interaction
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 
 def variant_of(book) -> str:

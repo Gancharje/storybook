@@ -303,12 +303,13 @@ def test_the_contract_sent_is_the_contract_of_the_file():
 
 def test_what_is_sent_stays_small():
     """The whole text of a call on 200 synthetic photos, in estimated tokens:
-    well inside the default budget, so that the corpus goes in one call."""
+    well inside the default budget, so that the corpus goes in one call even
+    beside the system message and the reserve for the answer."""
     sent = l2.build_prompt(a_call(200))
     assert len(sent.system) < 3_000
     used = l2.estimate_tokens(sent.user)
     assert used < 50_000, used
-    assert used < l2.context_budget()
+    assert used + fixed_cost() < l2.context_budget()
     assert l2.plan(photos(200), language=LANGUAGE).chunked is False
 
 
@@ -358,27 +359,52 @@ def test_the_versions_do_not_depend_on_how_the_corpus_is_split():
 # --- The size of a call ---------------------------------------------------------
 
 
-def test_the_estimate_is_an_upper_bound_and_not_a_count():
+def test_the_estimate_is_conservative_and_not_a_count():
+    """The estimate of a call's size, and not a count of its tokens: two ASCII
+    letters or digits one token between them, every other character -- the
+    punctuation and the whitespace of JSON among them -- one of its own. It is
+    not a proven upper bound: a tokenizer may spend more than this on text it
+    has never seen, and the measured numbers come with the live gate of
+    PR-32 (ADR-0038). The numbers are pinned here, not derived from the
+    formula the estimator is."""
     assert l2.estimate_tokens("") == 0
     assert l2.estimate_tokens("a" * 101) == 51  # two characters of ASCII a token, rounded up
     assert l2.estimate_tokens("Чашка") == 5  # one token a character of anything else
-    assert l2.estimate_tokens("a Ч") == 2
-    for text in (
-        "asset:01234567-89ab-cdef-0123-456789abcdef",
-        "Чашка кофе на столе",
-        "a" * 7 + "б",
-    ):
-        assert l2.estimate_tokens(text) >= len(text) // 2
+    assert l2.estimate_tokens("a Ч") == 3  # the space is a token of its own
+    assert l2.estimate_tokens("a,b") == 3  # so is the punctuation of JSON
+    assert l2.estimate_tokens('{"a": 1}') == 8  # a run of one character is its half rounded up
+    # A reference of the wire, a Russian sentence, and the two mixed.
+    assert l2.estimate_tokens("asset:01234567-89ab-cdef-0123-456789abcdef") == 24
+    assert l2.estimate_tokens("Чашка кофе на столе") == 19
+    assert l2.estimate_tokens("a" * 7 + "б") == 5
 
 
-def test_the_budget_is_a_whole_number_of_tokens():
+def test_the_budget_the_reserve_and_the_chunks_are_whole_numbers():
     assert l2.context_budget() == 200_000
-    for value in (0, -5, True, "many", None):
-        with (
-            override_settings(L2_INPUT_TOKENS=value),
-            pytest.raises(ValueError, match="L2_INPUT_TOKENS"),
-        ):
-            l2.context_budget()
+    assert l2.output_reserve() == 16_000
+    assert l2.max_chunks() == 20
+    for name, value in (
+        (l2.BUDGET_SETTING, 0),
+        (l2.BUDGET_SETTING, -5),
+        (l2.BUDGET_SETTING, True),
+        (l2.BUDGET_SETTING, "many"),
+        (l2.BUDGET_SETTING, None),
+        (l2.OUTPUT_SETTING, 0),
+        (l2.OUTPUT_SETTING, True),
+        (l2.OUTPUT_SETTING, "many"),
+        (l2.OUTPUT_SETTING, None),
+        (l2.CHUNKS_SETTING, 0),
+        (l2.CHUNKS_SETTING, True),
+        (l2.CHUNKS_SETTING, "many"),
+        (l2.CHUNKS_SETTING, None),
+    ):
+        with override_settings(**{name: value}), pytest.raises(ValueError, match=name):
+            if name == l2.BUDGET_SETTING:
+                l2.context_budget()
+            elif name == l2.OUTPUT_SETTING:
+                l2.output_reserve()
+            else:
+                l2.max_chunks()
 
 
 def test_a_corpus_that_fits_is_sent_whole_in_the_order_of_the_photos():
@@ -391,11 +417,12 @@ def test_a_corpus_that_fits_is_sent_whole_in_the_order_of_the_photos():
 
 def test_a_corpus_that_does_not_fit_is_split_in_order_into_chunks_that_each_fit():
     """The context size check (spec/01): the whole corpus when it fits, and
-    otherwise chunks in the order of the photos, each as full as the budget
-    allows, so that every photo is in exactly one chunk."""
+    otherwise chunks in the order of the photos, each as full as what is left
+    of the budget allows -- the system message and the reserve for the answer
+    are subtracted first -- so that every photo is in exactly one chunk."""
     corpus = photos(45)
     room_for = 10
-    budget = overhead() + room_for * size_of(corpus[0]) + 2
+    budget = fixed_cost() + overhead() + room_for * size_of(corpus[0]) + 2
     with override_settings(L2_INPUT_TOKENS=budget):
         assert l2.plan(corpus, language=LANGUAGE).chunked is True  # it does not fit whole
         plan = l2.plan(corpus, language=LANGUAGE)
@@ -405,14 +432,14 @@ def test_a_corpus_that_does_not_fit_is_split_in_order_into_chunks_that_each_fit(
             ref_of(number) for number in range(45)
         ]
         for number, chunk in enumerate(plan.chunks):
-            used = l2.estimate_tokens(
+            used = fixed_cost() + l2.estimate_tokens(
                 l2.serialize(l2.build_context(language=LANGUAGE, photos=chunk))
             )
             assert used <= budget, number
             # As full as the budget allows: the first photo of the next chunk
             # would not have fitted in this one.
             if number + 1 < len(plan.chunks):
-                with_next = l2.estimate_tokens(
+                with_next = fixed_cost() + l2.estimate_tokens(
                     l2.serialize(
                         l2.build_context(
                             language=LANGUAGE, photos=[*chunk, plan.chunks[number + 1][0]]
@@ -424,9 +451,41 @@ def test_a_corpus_that_does_not_fit_is_split_in_order_into_chunks_that_each_fit(
         assert l2.plan(corpus, language=LANGUAGE) == plan
 
 
+def test_the_system_message_and_the_reserve_are_subtracted_in_the_plan():
+    """The budget of a call holds the system message and the answer's reserve
+    as well: a chunk is as full as what is left of the budget allows, not as
+    the budget itself."""
+    corpus = photos(20)
+    budget = fixed_cost() + overhead() + 3 * size_of(corpus[0])
+    with override_settings(L2_INPUT_TOKENS=budget):
+        plan = l2.plan(corpus, language=LANGUAGE)
+        assert plan.chunked is True
+        assert len(plan.chunks[0]) == 3
+        for number, chunk in enumerate(plan.chunks):
+            spent = fixed_cost() + l2.estimate_tokens(
+                l2.serialize(l2.build_context(language=LANGUAGE, photos=chunk))
+            )
+            assert spent <= budget, number
+            if number + 1 < len(plan.chunks):
+                with_next = fixed_cost() + l2.estimate_tokens(
+                    l2.serialize(
+                        l2.build_context(
+                            language=LANGUAGE, photos=[*chunk, plan.chunks[number + 1][0]]
+                        )
+                    )
+                )
+                assert with_next > budget, number
+
+
+def fixed_cost() -> int:
+    """What a call costs before anything about the photos is counted: the
+    system message and the reserve for the answer."""
+    return l2.estimate_tokens(l2.system_prompt()) + l2.output_reserve()
+
+
 def overhead() -> int:
-    """The estimated tokens of a call that holds no photo: the instructions
-    and the contract."""
+    """The estimated tokens of the data message of a call that holds no photo:
+    the contract and the constraints."""
     return l2.estimate_tokens(l2.serialize(l2.build_context(language=LANGUAGE, photos=[])))
 
 
@@ -439,7 +498,7 @@ def test_a_photo_that_fits_no_chunk_fails_and_is_not_shortened():
     huge = photos(1)
     huge[0]["description"] = "Очень длинное описание. " * 400
     before = json.dumps(huge, ensure_ascii=False)
-    budget = overhead() + 2 * size_of(photos(1)[0])
+    budget = fixed_cost() + overhead() + 2 * size_of(photos(1)[0])
     with override_settings(L2_INPUT_TOKENS=budget), pytest.raises(l2.DoesNotFit) as caught:
         l2.plan([*photos(3), *huge], language=LANGUAGE)
     assert (caught.value.code, caught.value.status, caught.value.retryable) == (
@@ -658,11 +717,32 @@ def test_the_reconciliation_is_one_call_with_the_complete_index():
         BASELINE_PROMPT_VERSION,
         (),
     )
-    assert l2.estimate_tokens(sent.user) < l2.context_budget()
+    assert l2.estimate_tokens(sent.user) + fixed_cost() < l2.context_budget()
+
+
+def test_the_system_message_and_the_reserve_are_subtracted_in_the_reconciliation():
+    """The index fits beside the system message and the reserve, and beside
+    nothing less: a budget that holds the index alone does not hold the call
+    (ADR-0038). A small reserve keeps the index the larger part of the call."""
+    _chunks, _outputs, index = chunked()
+    spent = l2.estimate_tokens(
+        l2.serialize(l2.build_reconciliation(language=LANGUAGE, index=index))
+    )
+    with override_settings(L2_OUTPUT_TOKENS=50):
+        # The data message alone would fill the budget: the call is not made.
+        with override_settings(L2_INPUT_TOKENS=spent), pytest.raises(l2.DoesNotFit) as caught:
+            l2.reconciliation_of(LANGUAGE, photos(200), index)
+        assert (
+            "complete index of the topics of the chunks exceeds the context" in caught.value.message
+        )
+        # With the fixed parts of the call beside it, it is one call.
+        with override_settings(L2_INPUT_TOKENS=fixed_cost() + spent):
+            assert l2.reconciliation_of(LANGUAGE, photos(200), index).selector == l2.RECONCILIATION
 
 
 def test_a_reconciliation_that_does_not_fit_fails_and_is_not_split_again():
     _chunks, _outputs, index = chunked()
-    with override_settings(L2_INPUT_TOKENS=5_000), pytest.raises(l2.DoesNotFit) as caught:
+    budget = fixed_cost() + 5_000
+    with override_settings(L2_INPUT_TOKENS=budget), pytest.raises(l2.DoesNotFit) as caught:
         l2.reconciliation_of(LANGUAGE, photos(200), index)
     assert "complete index of the topics of the chunks exceeds the context" in caught.value.message

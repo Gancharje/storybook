@@ -1,0 +1,68 @@
+{% comment %}
+One question, and only what the plan offers for it.
+
+The choices are real radio or checkbox inputs with their labels: the input
+covers its label, so a tap and the cursor of a screen reader land on what is
+drawn, and the focus ring is drawn on the label. ``photos`` is the list of the
+interaction, in its order; a photo whose thumbnail is a path of this site
+shows that thumbnail with its alt text, and one that is not shows no image at
+all. The reference of the chosen photo is what the form sends, as the plan
+wrote it. A stage the plan marks as context-only says so next to its
+photos: a photo there places the part of the trip in its context, and is
+no leading photo.
+
+The secondary choice is drawn only when the plan names one of the five skip
+statuses the page knows; any other value of the plan is not drawn and never
+sent. The free text is drawn only when the plan asks for one, and is never
+required.
+{% endcomment %}<header class="iv-head">
+  {% include "web/interview/_progress.html" with progress=interaction.progress %}
+  <p class="iv-eyebrow">{% include "web/interview/_t.html" with ru="Этап" en="Stage" %} {{ interaction.stage }} · {{ interaction.stage_label }}</p>
+  <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{{ interaction.question }}</h1>
+</header>
+<form method="post" action="{% url 'interview_answer' trip_id=trip.id %}" class="iv-form" data-iv-once>
+  <div class="iv-hidden">{% csrf_token %}{{ answer.interaction_id }}{{ answer.question_version }}{{ answer.revision }}{{ answer.nonce }}<input type="hidden" data-iv-action></div>
+  {% if interaction.options %}
+  <fieldset class="iv-group">
+    <legend class="iv-vh">{% include "web/interview/_t.html" with ru="Варианты ответа" en="Answers" %}</legend>
+    <div class="iv-chips">
+      {% for option in interaction.options %}
+      <div class="iv-chip">
+        <input type="{% if interaction.multiple %}checkbox{% else %}radio{% endif %}" name="option_ids" value="{{ option.id }}" id="iv-option-{{ forloop.counter0 }}" class="iv-input">
+        <label for="iv-option-{{ forloop.counter0 }}">{{ option.label }}</label>
+      </div>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+  {% if photos %}
+  <fieldset class="iv-group">
+    <legend class="iv-vh">{% include "web/interview/_t.html" with ru="Фотографии" en="Photos" %}</legend>
+    {% if interaction.context_only %}<p class="iv-context">{% include "web/interview/_t.html" with ru="Выбранное фото покажет тему в её контексте — открывать тему оно не будет." en="The photo chosen here shows the theme in its context — it does not lead the theme." %}</p>{% endif %}
+    <div class="iv-photos">
+      {% for photo in photos %}
+      <div class="iv-photo">
+        <input type="radio" name="asset" value="{{ photo.ref }}" id="iv-photo-{{ forloop.counter0 }}" class="iv-input">
+        <label for="iv-photo-{{ forloop.counter0 }}">
+          <span class="iv-photo-frame">{% if photo.shown %}<img src="{{ photo.thumb_url }}" alt="{{ photo.alt }}" decoding="async" loading="lazy" width="320" height="240">{% else %}<span class="iv-photo-absent">{{ photo.alt }}</span>{% endif %}</span>
+          <span class="iv-photo-state" aria-hidden="true"><svg class="iv-mark" viewBox="0 0 16 16" focusable="false"><path d="M3.5 8.5 6.5 11.5 12.5 4.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>{% include "web/interview/_t.html" with ru="Выбрано" en="Selected" %}</span>
+        </label>
+      </div>
+      {% endfor %}
+    </div>
+  </fieldset>
+  {% endif %}
+  {% if interaction.free_text %}
+  <div class="iv-field">
+    <label class="iv-label" for="{{ answer.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Свой ответ своими словами" en="Your answer in your own words" %} <span class="iv-optional">{% include "web/interview/_t.html" with ru="(необязательно)" en="(optional)" %}</span></label>
+    {{ answer.text }}
+    <p class="help" id="iv-answer-hint">{% include "web/interview/_t.html" with ru="До " en="Up to " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+    {% if field == "answer_too_long" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Не больше " en="No more than " %}{{ limit }}{% include "web/interview/_t.html" with ru=" знаков." en=" characters." %}</p>
+    {% elif field == "answer_refused" %}<p class="iv-field-notice" role="alert">{% include "web/interview/_t.html" with ru="Текст этого поля не сохранён — проверьте его и попробуйте ещё раз." en="The text of this field was not saved — check it and try again." %}</p>{% endif %}
+  </div>
+  {% endif %}
+  <div class="iv-actions">
+    <button type="submit" class="iv-btn">{% include "web/interview/_t.html" with ru="Далее" en="Continue" %}</button>
+    {% if interaction.skip and interaction.skip in skips %}<button type="submit" name="status" value="{{ interaction.skip }}" class="iv-btn iv-btn-quiet">{% include "web/interview/_skip.html" with skip=interaction.skip %}</button>{% endif %}
+  </div>
+</form>

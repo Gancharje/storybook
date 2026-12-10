@@ -32,6 +32,7 @@ from travelbook.contracts.checks import (
     EVIDENCE_KINDS,
     Expected,
     cited_texts,
+    members,
     named,
     unstorable,
 )
@@ -85,16 +86,18 @@ QUOTING_ROLES = catalog.LAYER_PRODUCERS
 
 
 def _text(value: object, at: str, name: str, maximum: int, problems: Problems) -> None:
-    """A non-empty text of at most ``maximum`` characters, without anything
-    that cannot be stored as it was typed (``contracts.checks.unstorable``):
-    every format character is kept -- the zero-width joiner of a family emoji
-    too --, and the bidirectional controls are refused."""
+    """A non-empty text of at most ``maximum`` characters, by the one rule of
+    a storable text (``contracts.checks.unstorable``): a lone surrogate, a
+    control character other than tabulator, line break and carriage return,
+    and the bidi controls of Cf are refused, each named."""
     if not isinstance(value, str) or not value:
         problems.add(at, "text", f"{name} is empty")
     elif len(value) > maximum:
         problems.add(at, "length", f"{name} is longer than {maximum} characters")
     elif (character := unstorable(value)) is not None:
-        problems.add(at, "text", f"{name} holds {named(character)}, which cannot be stored")
+        problems.add(
+            at, "text", f"{name} holds {named(character)}, a character that cannot be stored"
+        )
 
 
 def _texts(value: object, at: str, name: str, count: int, maximum: int, problems: Problems) -> None:
@@ -816,7 +819,35 @@ def request_problems(
             trip.id, revision, item, local=local, draft=draft, dependencies=dependencies, path=path
         )
     )
+    # The one rule of a storable text (``unstorable``) for what the request
+    # itself says: the same words the validators of the layer said of the
+    # answer, said again before anything is written.
+    if character := unstorable(item.get("description")):
+        problems.add(
+            f"{path}.description",
+            "text",
+            f"description holds {named(character)}, a character that cannot be stored",
+        )
+    constraints = item.get("visual_constraints")
+    for index, constraint in enumerate(constraints if isinstance(constraints, list) else []):
+        if character := unstorable(constraint):
+            problems.add(
+                f"{path}.visual_constraints[{index}]",
+                "text",
+                f"visual constraint holds {named(character)}, a character that cannot be stored",
+            )
     payload = item.get("payload")
+    if isinstance(payload, dict):
+        for key, value, where, _container, _draft in members(payload, f"{path}.payload"):
+            listed = value if isinstance(value, list) else [value]
+            for number, text in enumerate(listed):
+                if character := unstorable(text):
+                    place = f"{where}[{number}]" if isinstance(value, list) else where
+                    problems.add(
+                        place,
+                        "text",
+                        f"{key} holds {named(character)}, a character that cannot be stored",
+                    )
     if not isinstance(payload, dict):
         return problems.items
     reader = Reader(trip.id, revision, local, draft, Problems())

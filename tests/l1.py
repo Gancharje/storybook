@@ -1,10 +1,15 @@
 """Helpers of the tests of L1 (PR-08).
 
-The photos are synthetic images made here. The gateway of PR-06/07 does not
-exist on this lane yet and is stood in for (``Gateway``); the assets service
-of PR-04 exists, and ``Photos`` stands in for the one function of it a test
-of another lane's planner reads (``trips.services.assets_ready``) when it
-runs without real ``Asset`` rows:
+The gateway of PR-06/07 is stood in for, because a lane writes and tests its
+module before it exists -- and the assets service too, but only where a test
+needs it: the readable photo ids of the handoff fixtures (``asset:p01``), and
+trips of many photos that are not worth a row and a file each (the 18- and
+200-photo counts of the barrier). The real road of PR-04 exists on this lane
+and is exercised, with real ``Asset`` rows and real bytes, by the tests of the
+real road (``tests/test_l1_pipeline.py``, ``tests/test_l1_barrier.py``);
+``Photos`` stands in for the one function of it a test of another lane's
+planner reads (``trips.services.assets_ready``) when it runs without real
+``Asset`` rows:
 
 * ``Photos`` -- the active photos of the trips of a test, as
   ``trips.services.assets_ready`` hands them over (oldest first), installed
@@ -12,7 +17,9 @@ runs without real ``Asset`` rows:
 * ``Gateway`` -- ``gateway.complete``: it keeps each prompt it was asked, reads
   the answer as the gateway does (one strict JSON object, then the service
   validators it was given) and raises otherwise;
-* ``Task`` -- a job as its handler sees it (``jobs.interface.Job``).
+* ``Task`` -- a job as its handler sees it (``jobs.interface.Job``);
+* ``Upload``, ``add_photos``, ``remove_photo`` -- the real road: files as
+  ``trips.services.add_assets`` reads them, and the service itself.
 
 The outputs under ``fixtures/handoff/l1`` are synthetic too (``cases.json``).
 """
@@ -28,6 +35,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import pytest
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image
@@ -47,6 +55,12 @@ FIXTURES = Path(__file__).with_name("fixtures") / "handoff" / "l1"
 MODEL = "fixture:l1"
 
 P01, P02 = "asset:p01", "asset:p02"
+
+# The analysis of one photo runs outside any transaction -- a paid call must
+# not hold the row lock of the trip (spec/01) -- and the handler refuses one.
+# Every test that runs a handler, the barrier or the overlay command opens its
+# own transaction: one marker here, so that the rule is written once.
+outside = pytest.mark.django_db(transaction=True)
 
 
 def cases() -> list[dict]:
@@ -126,10 +140,27 @@ def counts(trip) -> tuple[int, ...]:
 
 
 class Photos:
-    """A stand-in for ``trips.services.assets_ready``: it holds the photos of
-    a trip as dicts in memory, so that a test of the planner can run without
-    real ``Asset`` rows. The rows of ``trips.Asset`` are what production
-    serves; a test on real rows creates them directly."""
+    """The active photos of the trips of a test, as
+    ``trips.services.assets_ready`` and ``trips.services.assets_active`` hand
+    them over (active, normalised, oldest first) -- a stand-in, installed over
+    those two functions with ``monkeypatch``.
+
+    The real road of PR-04 is on this lane and is walked wherever it is
+    cheap: all of ``tests/test_l1_progress.py`` and every small test of
+    ``tests/test_l1_barrier.py`` use real ``Asset`` rows and real bytes. The
+    tests that keep this stand-in need what the real road cannot give:
+
+    * ``tests/test_l1_pipeline.py`` and ``tests/test_l1_overlay.py`` -- the
+      outputs of the fixtures name their photos by readable ids
+      (``asset:p01``, ``asset:pe01``), and an ``Asset`` row is named by its
+      UUID, so the readable id is let to exist here;
+    * ``tests/test_l1_barrier.py`` -- the two scale tests (18 and 200 photos)
+      count rows that nobody reads and nobody opens.
+
+    The photos of a trip are held as dicts in memory, so that a test of the
+    planner can run without real ``Asset`` rows. The rows of ``trips.Asset``
+    are what production serves; a test on real rows creates them directly.
+    """
 
     def __init__(self):
         self.by_trip: dict = {}
@@ -163,11 +194,16 @@ class Photos:
         self.by_trip[trip.id].remove(asset)
 
     def install(self, monkeypatch) -> None:
-        """Answer for ``trips.services.assets_ready`` -- that one function,
-        which exists and reads ``Asset`` rows. A test that stands it in for
-        dicts runs its planner without real ``Asset`` rows; a test on real
-        rows does not install this stand-in at all."""
-        monkeypatch.setattr(trips_services, "assets_ready", self.ready, raising=False)
+        """Answer for ``trips.services.assets_ready`` and for
+        ``trips.services.assets_active`` (every photo of the stand-in is a
+        ready one) for the time of the test. The real functions exist on this
+        lane (PR-04); the stand-in stays for the readable ids of the fixtures
+        and for the scale tests, and the real road is tested where real
+        ``Asset`` rows are made. A test that stands it in for dicts runs its
+        planner without real ``Asset`` rows; a test on real rows does not
+        install this stand-in at all."""
+        monkeypatch.setattr(trips_services, "assets_ready", self.ready)
+        monkeypatch.setattr(trips_services, "assets_active", self.ready)
 
 
 class Gateway:
@@ -186,10 +222,12 @@ class Gateway:
         self.asked: list[Prompt] = []
         self.schemas: list[str | None] = []
         self.answers: list[Answer] = []
+        self.held_checks: list[object] = []
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None) -> Answer:
+    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None):
         self.asked.append(prompt)
         self.schemas.append(schema)
+        self.held_checks.append(still_held)
         if not self.outputs:
             raise AssertionError("the model was asked once more than the test answers")
         output = self.outputs.pop(0)
@@ -201,6 +239,8 @@ class Gateway:
         problems = list(validate(answer)) if validate is not None else []
         if problems:
             raise refusal(problems)
+        if still_held is not None and job is not None:
+            still_held(job)
         answer = Answer(
             data=answer,
             model_call_id=uuid.uuid4(),
@@ -231,10 +271,47 @@ class Task:
     revision: int = 1
     attempts: int = 1
     id: uuid.UUID = field(default_factory=uuid.uuid4)
+    # The rest of the interface: what an earlier attempt kept (nothing here --
+    # a redelivery is tested against a real row), and the lease of the worker
+    # that holds the job (no worker holds a stand-in, so nothing of it is
+    # checkpointed).
+    result: dict = field(default_factory=dict)
+    lease_owner: str = ""
 
     @property
     def payload(self) -> dict:
         return {"asset_ref": self.asset_ref}
+
+
+class Upload:
+    """A file as ``trips.services.add_assets`` reads it: a name and its bytes."""
+
+    def __init__(self, name: str, data: bytes):
+        self.name = name
+        self.size = len(data)
+        self._data = data
+
+    def read(self, count=-1):
+        return self._data if count < 0 else self._data[:count]
+
+
+def add_photos(trip, *files: Upload) -> list[dict]:
+    """Photos on the real road of PR-04: ``trips.services.add_assets`` with
+    real bytes. What the answer accepted, in the order of the files."""
+    answer = trips_services.add_assets(
+        trip.owner, trip.id, files, idempotency_key=str(uuid.uuid4())
+    )
+    assert answer.status == 201, answer.body
+    return answer.body["accepted"]
+
+
+def remove_photo(trip, asset_id: str) -> None:
+    """The owner removes one photo on the real road: the row stays and says
+    removed, and the trip gets its next revision."""
+    answer = trips_services.remove_asset(
+        trip.owner, trip.id, asset_id, idempotency_key=str(uuid.uuid4())
+    )
+    assert answer.status == 200, answer.body
 
 
 __all__ = [
@@ -245,6 +322,8 @@ __all__ = [
     "Gateway",
     "Photos",
     "Task",
+    "Upload",
+    "add_photos",
     "case",
     "cases",
     "codes",
@@ -253,5 +332,7 @@ __all__ = [
     "for_photo",
     "key_of",
     "move_on",
+    "outside",
     "png",
+    "remove_photo",
 ]

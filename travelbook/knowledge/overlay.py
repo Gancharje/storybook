@@ -15,10 +15,10 @@ import io
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from django.conf import settings
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to
+from travelbook.core import fonts
+from travelbook.core.storage import InvalidKey, LocalStorage, derived_key, key_belongs_to
 from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Certainty, PhotoAnalysis
 
@@ -57,9 +57,12 @@ class Candidate:
 
 
 def boxes_of(kept: PhotoAnalysis) -> list[Candidate]:
-    """The candidates of an analysis that have a box, in the order they were made."""
+    """The candidates of the analysis in force that have a box, in the order
+    they were made: ``kept`` is the generation the versions select, and its
+    own records are read, the way the barrier and the progress read their
+    generation — not the flags that move around it."""
     found = []
-    for candidate in kept.object_candidates.filter(active=True).order_by("created_at", "id"):
+    for candidate in kept.object_candidates.order_by("created_at", "id"):
         if candidate.bbox_xmin is None:
             continue
         found.append(
@@ -77,14 +80,12 @@ def boxes_of(kept: PhotoAnalysis) -> list[Candidate]:
     return found
 
 
-def font() -> ImageFont.ImageFont:
-    """A font that writes the labels of the trip's language. The one of the
-    project's pages when it is there; Pillow's own otherwise."""
-    path = settings.TRAVELBOOK_FONT_ROOT / "lato" / "Lato-Regular.ttf"
-    try:
-        return ImageFont.truetype(str(path), FONT_SIZE)
-    except OSError:
-        return ImageFont.load_default(size=FONT_SIZE)
+def font() -> ImageFont.FreeTypeFont | None:
+    """The pinned font of the project's pages (``TRAVELBOOK_FONT_ROOT``), with
+    the letters of every language a trip is written in; None when the fonts
+    are not there -- the legend then says so instead of drawing the boxes the
+    fallback writes for what it cannot show."""
+    return fonts.pinned_face("lato/Lato-Regular.ttf", FONT_SIZE)
 
 
 def one_line(text: str) -> str:
@@ -100,14 +101,14 @@ def band_height(count: int) -> int:
 
 def pixels(bbox: Box, size: tuple[int, int]) -> tuple[int, int, int, int]:
     """The corners of a box in pixels of a picture of ``size``, inclusive and
-    inside the picture."""
+    inside the picture; a box thinner than a pixel is a pixel, never a box
+    turned inside out."""
     width, height = size
-    return (
-        max(0, round(bbox[0] * width)),
-        max(0, round(bbox[1] * height)),
-        min(width - 1, round(bbox[2] * width) - 1),
-        min(height - 1, round(bbox[3] * height) - 1),
-    )
+    x0 = max(0, round(bbox[0] * width))
+    y0 = max(0, round(bbox[1] * height))
+    x1 = min(width - 1, round(bbox[2] * width) - 1)
+    y1 = min(height - 1, round(bbox[3] * height) - 1)
+    return x0, y0, max(x1, x0), max(y1, y0)
 
 
 def _dashed(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], colour, width: int) -> None:
@@ -159,12 +160,21 @@ def draw(proxy: bytes, boxes: Sequence[Candidate], *, max_side: int = MAX_SIDE) 
     picture.paste(image, (0, band))
     pen = ImageDraw.Draw(picture)
     face = font()
+    if face is None:
+        # The fallback writes a box for every letter it cannot show: the
+        # labels are withheld, and the picture says why.
+        pen.text(
+            (MARGIN, 5),
+            "The pinned fonts are missing: the labels of the boxes are not drawn.",
+            INK,
+        )
     for number, candidate in enumerate(boxes, start=1):
         colour = COLOURS[(number - 1) % len(COLOURS)]
-        label = _fitted(
-            pen, f"{number} {one_line(candidate.label)}", face, image.width - 2 * MARGIN
-        )
-        pen.text((MARGIN, 5 + (number - 1) * LINE_HEIGHT), label, INK, face)
+        if face is not None:
+            label = _fitted(
+                pen, f"{number} {one_line(candidate.label)}", face, image.width - 2 * MARGIN
+            )
+            pen.text((MARGIN, 5 + (number - 1) * LINE_HEIGHT), label, INK, face)
         x0, y0, x1, y1 = pixels(candidate.bbox, image.size)
         top = y0 + band
         box = (x0, top, x1, y1 + band)
@@ -204,10 +214,13 @@ def read_proxy(trip, asset_ref: str, *, storage: LocalStorage | None = None) -> 
 
 def make(trip, kept: PhotoAnalysis, *, storage: LocalStorage | None = None) -> str:
     """The overlay of one accepted analysis, written to the private storage of
-    the trip as a derivative; the key of the picture is returned."""
+    the trip as a derivative; the key of the picture is returned. The key is
+    the analysis's own: a second run of the command writes the same file again
+    where the first put it, instead of leaving a new one behind every run."""
     store = storage if storage is not None else analysis.private_storage()
     proxy = read_proxy(trip, kept.asset_ref, storage=store)
-    return store.save(trip.id, "derivative", draw(proxy, boxes_of(kept)), "png")
+    key = derived_key(trip.id, "derivative", kept.id, "png")
+    return store.save_as(key, draw(proxy, boxes_of(kept)))
 
 
 __all__ = [

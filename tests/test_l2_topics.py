@@ -28,9 +28,11 @@ from tests.l2 import (
     in_threes,
     ref_of,
     run,
+    runs_the_handler,
     the_accepted,
 )
 from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.core.errors import ApiError
 from travelbook.knowledge import grouping, l2
 from travelbook.trips.models import Trip
@@ -110,6 +112,7 @@ def test_without_a_session_the_answer_is_401_in_the_error_shape():
     assert response["Cache-Control"] == NO_STORE
 
 
+@runs_the_handler
 def test_the_owner_reads_the_topics_in_force(world, trip, photos):
     grouped(world, trip, photos, 4)
     kept = the_accepted(trip)
@@ -145,6 +148,7 @@ def test_the_owner_reads_the_topics_in_force(world, trip, photos):
     assert counts(trip) == (2, 4, 0, 0, 1, 0)  # reading wrote nothing
 
 
+@runs_the_handler
 def test_the_route_answers_with_a_trailing_slash_as_well(world, trip, photos):
     grouped(world, trip, photos, 3)
     client = api(trip.owner)
@@ -166,6 +170,7 @@ def test_before_any_grouping_the_route_says_so(world, trip, photos):
     assert found["photos"] == {"total": 3, "analysed": 3, "covered": 0}
 
 
+@runs_the_handler
 def test_a_grouping_that_is_not_about_the_photos_of_now_is_stale(world, trip, photos):
     corpus = Corpus(world, trip, photos, 3)
     run(trip, Model(in_threes))
@@ -179,6 +184,7 @@ def test_a_grouping_that_is_not_about_the_photos_of_now_is_stale(world, trip, ph
     assert "out of date" in page_of(trip)
 
 
+@runs_the_handler
 def test_why_the_latest_attempt_failed_is_sent_as_a_code_and_a_sentence(world, trip, photos):
     Corpus(world, trip, photos, 3)
 
@@ -195,6 +201,7 @@ def test_why_the_latest_attempt_failed_is_sent_as_a_code_and_a_sentence(world, t
     assert (found["state"], found["topics"]) == ("none", [])
 
 
+@runs_the_handler
 def test_nobody_else_reads_the_topics(world, trip, photos):
     grouped(world, trip, photos, 3)
     peter = User.objects.create_user("peter", password="a passphrase for the test")
@@ -207,11 +214,13 @@ def test_nobody_else_reads_the_topics(world, trip, photos):
     assert response.json() == api(trip.owner).get(API_ROUTE.format(trip_id=uuid.uuid4())).json()
 
 
+@runs_the_handler
 def test_a_route_that_names_no_trip_is_404(world, trip, photos):
     grouped(world, trip, photos, 3)
     assert api(trip.owner).get("/api/v1/trips/not-an-id/topics").status_code == 404
 
 
+@runs_the_handler
 def test_the_route_is_read_only(world, trip, photos):
     grouped(world, trip, photos, 3)
     client = api(trip.owner)
@@ -239,6 +248,7 @@ def test_a_visitor_is_asked_to_sign_in_before_the_topics_page():
     assert response.url.startswith("/accounts/login/?next=")
 
 
+@runs_the_handler
 def test_the_owner_sees_each_topic_with_its_photos(world, trip, photos):
     route = grouped(world, trip, photos, 4)
     Trip.objects.filter(pk=trip.pk).update(name="Shanghai")
@@ -265,6 +275,7 @@ def test_the_owner_sees_each_topic_with_its_photos(world, trip, photos):
     assert "/files/" not in content
 
 
+@runs_the_handler
 def test_a_photo_whose_analysis_saw_uncertainly_says_so(world, trip, photos):
     grouped(world, trip, photos, 3, uncertain=(1,))
     content = page_of(trip)
@@ -282,6 +293,7 @@ def test_a_trip_that_is_not_grouped_yet_says_so(world, trip, photos):
     assert "<dt>In a topic</dt><dd>0</dd>" in content
 
 
+@runs_the_handler
 def test_the_text_of_the_model_is_shown_as_text_and_never_as_markup(world, trip, photos):
     def titled(prompt):
         answer = in_threes(prompt)
@@ -311,6 +323,7 @@ def test_why_the_latest_attempt_failed_is_shown_as_text_and_never_as_markup(worl
     assert "<script>alert(2)</script>" not in content
 
 
+@runs_the_handler
 def test_the_relations_between_the_topics_are_listed(world, trip, photos):
     Corpus(world, trip, photos, 6)
     with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=2)):
@@ -325,6 +338,7 @@ def test_the_relations_between_the_topics_are_listed(world, trip, photos):
     assert "<td>Последний снимок снят там же</td>" in content
 
 
+@runs_the_handler
 def test_a_trip_of_somebody_else_is_a_404_page(world, trip, photos):
     route = grouped(world, trip, photos, 3)
     Trip.objects.filter(pk=trip.pk).update(name="Shanghai")
@@ -338,6 +352,7 @@ def test_a_trip_of_somebody_else_is_a_404_page(world, trip, photos):
     assert "Shanghai" not in text and "asset:a" not in text and "Тема" not in text
 
 
+@runs_the_handler
 def test_a_trip_that_does_not_exist_is_a_404_page(world, trip, photos):
     grouped(world, trip, photos, 3)
     owner = Client()
@@ -346,6 +361,7 @@ def test_a_trip_that_does_not_exist_is_a_404_page(world, trip, photos):
     assert owner.get("/trips/not-an-id/topics/").status_code == 404
 
 
+@runs_the_handler
 def test_the_page_is_read_only(world, trip, photos):
     route = grouped(world, trip, photos, 3)
     owner = Client()  # the token of the session is not what is tested here

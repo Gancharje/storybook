@@ -222,6 +222,12 @@ LOGGING = {
         # Named so that it does not depend on Django's own default: a refused
         # host, a failed CSRF check, a body over the limit of the server.
         "django.security": {"level": "WARNING"},
+        # The provider SDK and its HTTP library write the request line at
+        # DEBUG and INFO. Whatever the root logger is set to, neither is
+        # read: a call of the gateway is named in its own log
+        # (gateway.completer) or not at all.
+        "openai": {"level": "WARNING"},
+        "httpx2": {"level": "WARNING"},
         "travelbook": {"level": "INFO"},
     },
 }
@@ -243,6 +249,28 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_WORKER_CONCURRENCY = env.int("CELERY_WORKER_CONCURRENCY", default=2)
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+# A job whose handler hangs must not hold its worker for ever: the runner's
+# heartbeat would keep its lease alive as long as the process lives. The soft
+# limit raises inside the handler (the attempt is counted and the job may be
+# retried); the hard limit ends the process, the lease runs out and the
+# reconciler gives the job to another worker.
+CELERY_TASK_SOFT_TIME_LIMIT = env.int("CELERY_TASK_SOFT_TIME_LIMIT", default=1200)
+CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=1260)
+# The reconciler runs every minute. It is a task of ``travelbook.jobs.tasks``,
+# in the queue the worker shares with the jobs, and its message never
+# expires: one that waited behind a long backlog runs late — a pass reads what
+# is there and changes only what needs changing — instead of never running
+# while the backlog is longer than its message lived.
+CELERY_BEAT_SCHEDULE = {
+    "travelbook.jobs.reconcile": {
+        "task": "travelbook.jobs.tasks.reconcile",
+        "schedule": 60.0,
+    }
+}
+# The schedule is kept in memory: with the worker's embedded beat there is no
+# directory of the image that the application may write a schedule file to,
+# and a task with one fixed interval needs none.
+CELERY_BEAT_SCHEDULER = "celery.beat.Scheduler"
 
 # Provider and models: offline by default. A live call needs a key, a budget and
 # a verified model configuration (checked at start-up, enforced by the gateway).
@@ -309,15 +337,52 @@ if (
         f"MAX_PROJECT_BYTES must be a positive integer, got {MAX_PROJECT_BYTES!r}"
     )
 
+# Lane A — PR-05
+# Jobs. ``JOBS_EAGER`` runs a queued job in the process at the commit of the
+# transaction that queued it, through the same claim, heartbeat and finish as
+# a worker: the test adapter (true in the test profile, false everywhere
+# else). A lease is how long a job is held for a worker that fell silent; the
+# reconciler queues it again when it ran out. A job that fails is asked again
+# after a wait that starts at the base, doubles for every failed attempt,
+# moves by a third up or down, and never exceeds the retry cap — until the
+# attempts are used up. A queued job handed to the broker more than the resend
+# age ago is handed over again. Whole seconds, one or more.
+
+JOBS_EAGER = env.bool("JOBS_EAGER", default=False)
+JOBS_LEASE_SECONDS = env.int("JOBS_LEASE_SECONDS", default=60)
+JOBS_MAX_ATTEMPTS = env.int("JOBS_MAX_ATTEMPTS", default=4)
+JOBS_RETRY_BASE_SECONDS = env.int("JOBS_RETRY_BASE_SECONDS", default=5)
+JOBS_RETRY_MAX_SECONDS = env.int("JOBS_RETRY_MAX_SECONDS", default=300)
+JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
+# The operation of the smoke test of the Compose stack
+# (``travelbook.jobs.smoke``) has a handler only where this is on: in the
+# worker of the stack the CI starts, where a handler registered in one
+# container has to run in another. Nowhere else — it is no work of the
+# product, and no deployment sets it.
+JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
+
 # Lane B — PR-09
 # L2 groups all the photos of a trip in one call when they fit, and in chunks
 # with a reconciliation when they do not (spec/01). This is how many estimated
-# tokens one call may hold -- the instructions, what L1 saw of the photos and
-# the contract together. An estimate and not a provider limit: the context of
-# the candidate model is unverified (spec/07), so lower it when the verified
-# context is smaller. Nothing is ever cut to fit; a corpus that fits no chunk
-# fails with that reason (travelbook/knowledge/l2.py).
+# tokens one call may hold in all: the instructions, what L1 saw of the photos,
+# the contract, and the reserve the answer of the call keeps (L2_OUTPUT_TOKENS).
+# An estimate and not a provider limit: the context of the candidate model is
+# unverified (spec/07), so lower it when the verified context is smaller.
+# Nothing is ever cut to fit; a corpus that fits no chunk fails with that
+# reason (travelbook/knowledge/l2.py).
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
+# The answer of one call is reserved this many estimated tokens before the
+# input is planned, so that a corpus planned to the last token of the budget
+# cannot crowd out its own answer. An estimate and not a provider limit, and
+# not derived from what an answer can hold: the operator chooses it, the
+# gateway binds its maximum output for a call of L2 to it at integration, and
+# the measured numbers come with the live gate of PR-32.
+L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
+# A plan that needs more chunks than this is refused before the first call:
+# it is the cap on how many calls one grouping may cost. The fit of the
+# index the reconciliation reads is checked after every chunk on its own.
+# Nothing is cut to fit.
+L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)
 
 # Lane B — PR-10
 # L3 plans the interview of a trip in one call (spec/01): the topics with

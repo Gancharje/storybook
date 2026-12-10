@@ -313,6 +313,11 @@ def cited_texts(source_refs: object, original_text: Expected) -> list[str]:
     return texts
 
 
+# The one rule of a storable text lives in `core.text` -- the lowest layer,
+# which every app may import (trips and publishing may not import contracts)
+# -- and is handed on here, where every caller of the contracts reads it.
+from travelbook.core.text import named, unstorable  # noqa: E402
+
 __all__ = [
     "EVIDENCE_KINDS",
     "LOCAL_KINDS",
