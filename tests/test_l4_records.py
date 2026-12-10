@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.db import DatabaseError, IntegrityError
 from django.test import override_settings
 
@@ -1077,12 +1078,17 @@ def test_the_claims_of_the_memories_are_read_in_one_query(world):
 
 def test_a_claim_of_another_trip_never_stands_behind_a_memory(world):
     """The claims behind a memory are this trip's: the link table carries no
-    trip of its own, so the read names the trip -- a claim of another trip
-    joined to a memory of this one is not what the memory holds."""
+    trip of its own, so the read names the trip -- a claim of another
+    person's trip, the stranger a second owner, joined to a memory of this
+    one is not what the memory holds."""
     run(world, mine.response(claims=[evening_claim(world)], memories=[evening_memory(world)]))
     memory = Memory.objects.get(trip=world.trip, summary="Вечер у воды, свет и тишина.")
     [ours] = Claim.objects.filter(trip=world.trip, predicate="led_to_quiet")
-    stranger_trip = trips.create_trip(world.trip.owner, language="ru", consent=True)
+    stranger_trip = trips.create_trip(
+        get_user_model().objects.create_user("stranger", password="a passphrase for a test"),
+        language="ru",
+        consent=True,
+    )
     stranger = Claim.objects.create(
         trip=stranger_trip,
         revision=trips.revision_in_force(stranger_trip),
