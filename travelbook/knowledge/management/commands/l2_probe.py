@@ -54,6 +54,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Count
 from django.test import override_settings
@@ -181,7 +182,9 @@ def run(
         handler = l2_job.make_handler(
             done, checkpoint=jobs_services.checkpoint, pause=jobs_services.pause
         )
-    except ValueError as error:
+    except (ValueError, ImproperlyConfigured) as error:
+        # A configuration that cannot be read (a ``ConfigError`` of the
+        # gateway, an ``ImproperlyConfigured`` of Django) says why here.
         raise CommandError(str(error)) from None
     # The one job of this process runs under the handler the gate made, with
     # the completer it built: what the start registered is put back after.
@@ -218,15 +221,20 @@ def run(
 
     row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
     calls = runtime.call_rows_of(job.pk)
-    asked = len(calls["calls"]) if made else 0
+    asked = len(calls["calls"]) if made and ran_here else 0
     # The grouping of THIS run's calls, if any: the one whose calls are
-    # contained in the call rows of this run's job -- chosen by that overlap,
-    # never by "latest", which an older grouping of the trip would steal
-    # (M1). A failed attempt records no id of its own (the call that failed
-    # answered nothing), so its row carries no calls and is still the run's.
+    # contained in the call rows of this run's job and whose row was made by
+    # this job or after it -- chosen by that overlap, never by "latest",
+    # which an older grouping of the trip would steal (M1). A failed attempt
+    # records no id of its own (the call that failed answered nothing), so
+    # its row carries no calls and is still the run's when it was made by
+    # this job (N1): an older failed row of the trip, with its empty calls,
+    # is contained by any set and would be read for this run.
     kept = (
         Grouping.objects.filter(
-            trip_id=anchor, model_call_ids__contained_by=runtime.call_ids_of(job.pk)
+            trip_id=anchor,
+            model_call_ids__contained_by=runtime.call_ids_of(job.pk),
+            created_at__gte=job.created_at,
         )
         .order_by("-created_at", "-id")
         .first()

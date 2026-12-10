@@ -24,7 +24,7 @@ against the lane's own database. One pytest process at a time; the full
 suite is not run locally, for CI.
 
 ## 2. Targeted tests (one process per command; the code head of the merge-gate
-round is `a88be440` and the records commits follow it)
+round is `12951dc7` and the records commits follow it)
 
 ```
 bash lanes/t.sh B tests/test_l2_grouping.py …
@@ -275,7 +275,8 @@ offline: an HTTP client or a socket was made'` — the naive
 `completer_of_mode` built the paid client). Green at the end of the round:
 the probe tests of the new block in `tests/test_budget_commands.py`
 (7 in the first green run, the stage and the refusal after their fixes —
-fifteen at this head), the kit self-tests 37 OK. The wider files and the full suite: CI.
+fifteen at the head of that round, eighteen at the head that merges), the
+kit self-tests 37 OK. The wider files and the full suite: CI.
 
 ## 9. The live gate (2026-12-10, 02:47-03:15 MSK, head f7e7fd2)
 
@@ -334,7 +335,7 @@ Where each finding landed:
   a chunk needs (`L2_OUTPUT_TOKENS`, default 6000) — this round, commit
   `c019f11`; what R2 changed for L2 the merge-gate round brought back: the
   bound STAYS 16 000 (`L2_OUTPUT_TOKENS` 16 000, `OUTPUT_TOKENS["l2"]`
-  8 000) — one call may carry the whole corpus (200 photos, about 5 000
+  8 000) — one call may carry the whole corpus (200 photos, about 5 600
   estimated tokens of ids alone), so the reserve is sized for the largest
   answer, not for a chunk of thirty; the number is an estimate the live gate
   did not measure (two calls, no answer); PR-32 calibrates it.
@@ -385,7 +386,7 @@ python -X utf8 -I tools/check_engineering_kit.py .   "engineering kit: PASS"  ex
 Ruling M2 of the merge-gate round: the bound STAYS 16 000
 (`L2_OUTPUT_TOKENS` 16 000, `OUTPUT_TOKENS["l2"]` 8 000); what R2 changed for
 L2 is the reason it is 16 000 — one call may carry the whole corpus (200
-photos, about 5 000 estimated tokens of ids alone), so the reserve is sized
+photos, about 5 600 estimated tokens of ids alone), so the reserve is sized
 for the largest answer, not for a chunk of thirty; the number is an estimate
 the live gate did not measure (two calls, no answer); PR-32 calibrates it.
 
@@ -415,6 +416,8 @@ before its change, then green.
   4 999 estimated tokens of those ids plus 8 000. RED against the untouched
   6 000 default: `assert 6000 >= (4999 + 8000)` failed (that run: 5 failed,
   59 passed). GREEN: in part A's four-file run below (259 passed, 1 skipped).
+  (The 4 999 was the ids space-joined; part D's LOW 2 made the test measure
+  them as the answer carries them — 5 600.)
 - **M1 `d37575da`** — `travelbook/gateway/runtime.py` (`call_ids_of`, the
   call rows of this process),
   `travelbook/knowledge/management/commands/l2_probe.py`,
@@ -498,6 +501,49 @@ before its change, then green.
   `AttributeError` (`assert Status.FAILED == Status.SUCCEEDED`); the file
   restored byte-for-byte (`git diff` empty). GREEN: the whole
   `tests/test_l2_job.py`, 25 passed.
+- **Part D — the re-check of the round's code (FIX FIRST: M1 open on two
+  points, one weakened assertion, five lows), closed in two worktrees and
+  joined in `12951dc7`.**
+  - N1, M1's first miss `569b056b` — an OLDER FAILED grouping whose
+    `model_call_ids` is empty was contained by any set and, when this run
+    kept no row of its own, was printed as this run's. The kept filter now
+    carries `created_at__gte=job.created_at`: only a row made by this job or
+    after it can be this run's. Test
+    `test_an_older_failed_grouping_is_not_this_runs_proof`. RED:
+    `assert document["grouping"]["status"] is None` — actual `'failed'`.
+  - N2, M1's second miss `843ce9cc` — the status read pinned:
+    `test_a_stale_job_is_said_and_proves_nothing` (the grouping is applied,
+    the job is moved on before `finish` runs, so `finish` writes STALE; the
+    document says so,
+    `accepted_in_this_run` false, exit 1). RED with the status clause
+    deleted (a scratch edit, restored): `assert True is False`.
+  - N3, a weakened assertion `47e6e944` — `tests/test_architecture.py`: the
+    import rule of L2 fails on the dotted-module form of the runner's names
+    too (`travelbook.jobs.services`, `travelbook.jobs.registry`; for `l2_job`
+    only outside `register()`). RED: a scratch mutation (never committed)
+    importing a real name of `travelbook.jobs.services` into
+    `travelbook/knowledge/l2.py` — `AssertionError: travelbook.knowledge.l2`;
+    restored byte-for-byte.
+  - LOW 1 `cb8e5af5` — the L8 test's row starts 130 s ago (past the
+    import-time window of 120, inside the raised 150) and pins
+    `budget_reconcile._classify` under the same override. RED with
+    `worker_window()` replaced by the import-time constant (scratch,
+    restored): "DID NOT RAISE LookupError".
+  - LOW 2 `e8f50d28` — the bound test measures the 200 ids as the answer
+    carries them (`json.dumps`): 5 600 estimated tokens; the comment in
+    `travelbook/gateway/config.py` says that figure; 5 600 + 8 000 = 13 600,
+    under the bound of 16 000.
+  - LOW 3 `890dad41` — `l2_probe.py`: the build catches
+    `(ValueError, ImproperlyConfigured)`, so a cap that cannot be read is
+    named; test `test_the_l2_probe_says_why_a_cap_cannot_be_read`. RED with
+    the old clause: the message was `'ConfigError'`. After the last re-check
+    the test also forbids the network (`no_network`) and asserts that no job
+    and no call row was written.
+  - LOW 4 `b4e0faeb` — `asked_in_this_run` is 0 unless the job was made AND
+    ran here; the L6 test asserts the 0 beside `ran_here: false`. RED:
+    `assert 1 == 0`.
+  - LOW 5 `9d50cc9d` — `travelbook/gateway/runtime.py`: `__all__` lists
+    `call_ids_of`.
 
 The proof of the round, as the two coding reports recorded it:
 
@@ -510,9 +556,27 @@ The proof of the round, as the two coding reports recorded it:
 - The two halves joined in `2a414ade` (a merge, no conflict); CI run
   48551578288 was green on it, all six jobs (the Lead read it).
 - Part C joined in `a88be440` (a merge, no conflict).
+- Part D: lane B — `tests/test_budget_commands.py` 67 passed; lane B9 —
+  `tests/test_architecture.py tests/test_budget_guard.py
+  tests/test_l2_job.py` 135 passed; joined in `12951dc7` (a merge, no
+  conflict).
 - The five static commands of each part green.
 - CI of the head that merges: named in the pull request by the Lead, who
   pushes it and reads the run; nothing later is claimed here.
 
-Open item (decided in this round): no photo cap per chunk and no per-call
-derivation of the bound — PR-32's calibration may build it.
+Open items (decided in this round):
+- No photo cap per chunk and no per-call derivation of the bound — PR-32's
+  calibration may build it.
+- Found by the review of part C, recorded in PR-10's open items too: a kept
+  entry whose `usage` is a list that is not empty or a string passes the
+  entry guard (L2 here, L3 in PR-10) and fails the job after the next call
+  is paid; and the outer `job.result` is read outside any guard (unreachable
+  through the runner's own writers). Both close together in a shared helper
+  for L2 and L3 — a follow-up from main.
+- Found by the last re-check (MERGE, no new blocker): a FAILED grouping with
+  no calls, written by a LATER job of the same trip while this run is still
+  going, would still be printed under `grouping` (the exit stays 1) —
+  `revision=job.revision` in the kept filter would remove it; and the import
+  rule of L2 refuses the dotted names of `travelbook.jobs` but not the
+  package itself (`import travelbook.jobs`). Both are older than this round
+  and wait for the same follow-up.

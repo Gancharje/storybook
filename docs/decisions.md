@@ -1923,7 +1923,7 @@ promised without one.
    their relations, and the montage and group requests, under the caps the
    contract sets. (The merge-gate round of 2026-12-10: the bound stays
    16 000 — `L2_OUTPUT_TOKENS` 16 000 and `OUTPUT_TOKENS["l2"]` 8 000 — one
-   call may carry the whole corpus (200 photos, about 5 000 estimated tokens
+   call may carry the whole corpus (200 photos, about 5 600 estimated tokens
    of the ids alone), so the reserve is sized for the largest answer, not
    for a chunk of thirty. The number is an estimate the live gate did not
    measure (two calls, no answer); PR-32 calibrates it, and an answer that
@@ -2338,8 +2338,12 @@ the module map.**
 
 - The gate of the grouping (`l2_probe`) exits 0 only when the job's row
   reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
-  the kept grouping's `model_call_ids` are this run's call rows; otherwise
-  it says which state the job ended in and exits 1 (M1).
+  the kept grouping's `model_call_ids` are this run's call rows — a row made
+  by this job or after it, never an older one; otherwise it says which state
+  the job ended in and exits 1 (M1).
+- A kept answer of L2 that cannot be read again is not kept and the call is
+  asked again (W4): a container that is not a mapping is empty, and the read
+  of an entry catches `AttributeError` too — the guard PR-10 built for L3.
 - A job queued again counts its waits anew: `waits = 0` where the job is
   queued for a new series (L1).
 - The guard's "still with its worker" window is

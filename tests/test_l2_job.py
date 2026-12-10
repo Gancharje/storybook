@@ -627,6 +627,8 @@ def test_the_bound_of_l2_holds_the_answer_of_a_whole_corpus():
     relations, and the montage and group requests. A default lowered to
     6000 would not hold the ids with that allowance, so this test fails
     again whenever the bound regresses."""
+    import json
+
     from django.conf import settings
 
     from travelbook.gateway import config
@@ -661,10 +663,12 @@ def test_the_bound_of_l2_holds_the_answer_of_a_whole_corpus():
     # The whole corpus of 200 photos fits one call by default, so the answer
     # of that one call must hold every photo of it.
     assert l2.plan(corpus, language="ru").chunked is False
-    ids = " ".join(canonical(number) for number in range(200))
-    # The ids alone: a canonical ``asset:<uuid>`` costs the estimator 24
-    # tokens, and the space between two ids a token of its own.
-    assert l2.estimate_tokens(ids) == 200 * 24 + 199
+    ids = json.dumps([canonical(number) for number in range(200)])
+    # The ids as the answer of a call would carry them: in the JSON of the
+    # answer each id keeps its quotes, and a comma (and a space) follows it,
+    # so the corpus of 200 ids measures 5600 estimated tokens -- the figure
+    # the configuration comments.
+    assert l2.estimate_tokens(ids) == 5600
     # The bound in force keeps the ids and the allowance over them.
     assert config.output_bound("l2") >= l2.estimate_tokens(ids) + 8_000
     # The planning value of the table, and the setting the start-up enforces.

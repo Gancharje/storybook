@@ -170,6 +170,7 @@ def stage_caps() -> Mapping[str, Decimal] | None:
 
 __all__ = [
     "MODES",
+    "call_ids_of",
     "call_rows_of",
     "default_completer",
     "documented_context",

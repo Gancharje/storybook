@@ -1913,6 +1913,61 @@ def test_an_older_grouping_is_not_this_runs_proof(caps, world, trip, private_med
 
 
 @pytest.mark.django_db(transaction=True)
+def test_an_older_failed_grouping_is_not_this_runs_proof(
+    caps, world, trip, private_media, monkeypatch
+):
+    """(N1 of the gate round) A trip that already holds an OLDER FAILED
+    grouping -- the row a failure leaves, with no calls, whose empty set is
+    contained by any set -- and whose revision then advances: the new job's
+    only call is refused, no grouping is written, and the older failed row
+    must not be printed as this run's. The document's grouping is none, an
+    older grouping of the trip stands, and the gate exits at 1."""
+    from tests.l2 import cover
+    from travelbook.knowledge.models import Grouping
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    # An older FAILED row of the trip: a failed attempt records no id of its
+    # own (the call that failed answered nothing), so its calls are empty --
+    # and an empty set is contained by any set.
+    Grouping.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        input_hash="3" * 64,
+        status=Grouping.Status.FAILED,
+        model_call_ids=[],
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        failure={"code": "no_fixture", "message": "no fixture answer"},
+    )
+    move_on(trip)  # the revision advances: the new job is of a later revision
+
+    script = Scripted(
+        answer(
+            json.dumps(cover([f"asset:a{number:03d}" for number in range(3)])),
+            usage=Usage(1000, 100),
+        )
+    )
+    monkeypatch.setattr(
+        runtime,
+        "fixture_completer",
+        lambda directory: make_completer(transport=script, guard=Guard(refuse={1})),
+    )
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    ):
+        out, code = the_l2_probe_printed("--offline", "--trip", str(trip.id))
+
+    document = json.loads(out)
+    assert document["job"]["status"] == "paused"
+    assert document["grouping"]["status"] is None  # no grouping of this run's calls
+    assert document["grouping"]["older"] is True
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_prints_the_reason_of_a_paused_job(
     caps, world, trip, private_media, monkeypatch
 ):
@@ -1988,6 +2043,30 @@ def test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1(trip):
     before = (Job.objects.count(), ModelCall.objects.count())
     with pytest.raises(CommandError, match="give their photos their analyses first"):
         _corpus_of(str(trip.id))
+    assert (Job.objects.count(), ModelCall.objects.count()) == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_l2_probe_says_why_a_cap_cannot_be_read(
+    caps, tmp_path, world, trip, private_media, monkeypatch
+):
+    """(LOW 3) A cap that cannot be read is refused at the completer's build
+    with the gateway's sentence: the live road never prints just the name of
+    the error, and nothing is asked or written."""
+    no_network(monkeypatch)  # a transport made here fails the test
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    caps.LLM_MODE = "live"
+    caps.RUNWARE_API_KEY = STAND_IN
+    caps.PROJECT_BUDGET_USD = D("5.00")
+    # The stage label is known (the gate's own check passes), but its cap is
+    # not an amount: only the guard's build of the live completer reads it.
+    caps.DEV_STAGE_BUDGETS_PATH = stage_file(
+        tmp_path / "caps.json", stages={"PR-08": "not-an-amount"}
+    )
+
+    before = (Job.objects.count(), ModelCall.objects.count())
+    with pytest.raises(CommandError, match="DEV_STAGE_BUDGETS_PATH"):
+        the_l2_probe_printed("--live", "--stage", "PR-08", "--trip", str(trip.id))
     assert (Job.objects.count(), ModelCall.objects.count()) == before
 
 
@@ -2156,8 +2235,53 @@ def test_a_job_another_worker_took_is_said_and_exits_at_one(
 
     document = json.loads(out)
     assert document["ran_here"] is False
+    assert document["asked_in_this_run"] == 0  # the other worker's calls are never this run's
     assert document["job"]["status"] == "succeeded"  # the stand-in worker's run
     assert document["grouping"]["status"] == "accepted"
+    assert document["grouping"]["accepted_in_this_run"] is False
+    assert code == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_stale_job_is_said_and_proves_nothing(
+    caps, world, trip, private_media, monkeypatch, tmp_path
+):
+    """(N2 of the gate round) The grouping is applied under this job's calls,
+    and the trip moves on before the end of the job is written: the job ends
+    STALE, the document says the job's own state, nothing is accepted in this
+    run, and the gate exits at 1. The status the job's own row reads is what
+    the gate stands on -- the M1 test's planted row passed with that clause
+    deleted, so the STALE road pins it."""
+    from tests.l2 import cover
+    from travelbook.jobs import runner
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    every = [f"asset:a{number:03d}" for number in range(3)]
+    directory = l2_probe_fixtures(tmp_path / "whole", {"corpus": cover(every)})
+
+    real_finish = runner.finish
+
+    def finish_later(record, outcome, *, now=None):
+        # The trip moved on after the grouping was applied, before the end
+        # of the job was written: the job is a stale writer.
+        move_on(record.trip)
+        return real_finish(record, outcome, now=now)
+
+    monkeypatch.setattr(runner, "finish", finish_later)
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT,
+        RUNWARE_MODEL_L1=GEMMA,
+        RUNWARE_MODEL_L2=GEMMA,
+    ):
+        out, code = the_l2_probe_printed(
+            "--offline", "--trip", str(trip.id), "--fixtures", str(directory)
+        )
+
+    document = json.loads(out)
+    assert document["ran_here"] is True
+    assert document["job"]["status"] == "stale"  # the job's own state
+    assert document["grouping"]["status"] == "accepted"  # applied under this job's calls
     assert document["grouping"]["accepted_in_this_run"] is False
     assert code == 1
 
