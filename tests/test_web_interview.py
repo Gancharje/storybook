@@ -1035,9 +1035,13 @@ def test_an_option_that_cannot_be_stored_is_the_sentence_of_invalid(
         refused(
             ApiError(
                 "invalid_contract",
-                "This option cannot be stored as the plan wrote it. Choose another answer, or skip.",
+                "This option cannot be stored as the plan wrote it. "
+                "Choose another answer, or skip.",
                 422,
-                {"option_id": "light", "problems": [{"member": "text", "problem": "void"}]},
+                {
+                    "option_id": "light",
+                    "problems": [{"member": "text", "problem": "void"}],
+                },
             )
         ),
     )
