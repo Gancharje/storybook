@@ -3457,6 +3457,28 @@ enforced in the service. The write road's text requests are taken into the
 lifecycle here (the rebase item of PR-17: the request is born a candidate and
 L5 takes its own selections in -- the lifecycle's own authority clause).
 
+The page side of a template is honoured (M7): a spread opens the fold between
+its pages, its first page a left-hand one -- an odd index -- and when the next
+index is even a padding page is added first, so a spread never starts on a
+right-hand page. The cap counts the service page: while the units are planned
+the cap is one page smaller, the colophon's, so a book whose units fill the
+cap is never blocked by the page that follows them; a unit whose every ranked
+choice crossed the reserve is blocked with `book_cap`, with the numbers.
+
+The layout is a fact of the manuscript it was built from (M5): `handle`
+checks the revision of the job first (`trips.services.revision_in_force`,
+`expected_revision=job.revision`), the revision of a direct ask is read from
+the database, and a layout is refused while the manuscript in force is not
+complete. The stored row carries the manuscripts in force, in the order of
+the plan (`manuscript_ids`), and answers exactly while they are in force: a
+repair of the manuscript plans again into a NEW row, the one it replaces
+superseded (`supersedes` self-FK -- the plan-unique is conditional on
+`supersedes IS NULL` and a row is superseded by at most one next row, so the
+chain of a plan is a line). A double delivery of the job is one row: the
+`IntegrityError` of the race is answered from the row in force, as
+`editorial.services.apply_plan` does, and the row is written in its own
+atomic block so the collision rolls back to the savepoint.
+
 Consequences. The layout of a revision is reproducible from its input hash;
 CI can assert it. A blocked plan is a fact the flow reads, not an exception.
 The bounds that moved with PR-21's final renderer (the callout budget is the

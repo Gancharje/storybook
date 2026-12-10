@@ -114,6 +114,84 @@ under the mutation, the whole `tests/test_publishing_planner.py` green
 ready/pixels neighbours. The final proof and the static checks are run
 after this section's commit.
 
+## Second round, second part — the rulings M5-M8 (2026-12-10)
+
+One commit per ruling on `tb/pr-27-page-planner`, from `2e938b7` (M8) to
+`a8570da9` (M5), built in review order M8, M7, M6, M5. Every ruling was
+seen RED before its fix (the fix and its tests run against the reverted
+tree, then restored byte-for-byte, `git diff` printing nothing for the
+stashed files).
+
+- M8 `2e938b7` — a unit's L5-authorized form travels to the matcher:
+  `service.planned_units` builds `matcher.Unit` with `preference` from
+  `_REPRESENTATION_TEMPLATES` (the golden pages of spec/04, `auto` none).
+  Test `test_the_units_preference_is_the_manuscripts_representation` — RED
+  at `tests/test_publishing_service.py:507` (the unit's preference was
+  `()`); GREEN: the service file 14 passed.
+- M7 `08e91f58` — the planner honours a template's `page_side`: a spread
+  starts on an odd (left-hand) index, a padding page is added when the
+  next index is even, and the cap counts the service page (one page
+  smaller while the units are planned; a unit whose every ranked choice
+  crossed the reserve blocks with `book_cap`). Tests
+  `test_a_spread_between_single_pages_starts_on_an_odd_index_with_a_padding_page`
+  — RED at `tests/test_publishing_planner.py:149` (`[2, 3] == [3, 4]`
+  under the pad rule removed); `test_a_book_that_fits_only_with_the_service_page_reserved`
+  — RED at `tests/test_publishing_planner.py:178` (`book_cap` blocked the
+  book, the reserve removed); GREEN: the planner file 19 passed.
+- M6 `e1c7403d` — the plan's hash covers every input and the layout is
+  capped by the revision: `input_hash` now hashes the availability profile
+  and every `plan_book` parameter; the cap is `trips.limits_of(trip).
+  max_book_pages` (the revision's limits snapshot, never today's setting);
+  the profile is the deterministic build fact `Profile(capabilities.LOCAL)`
+  — `capabilities.current()`'s segmentation cache read is gone. (The
+  revision snapshot has no profile field — `trips/limits.py` schema 1 — so
+  "the profile from the revision's snapshot" is built as that constant of
+  the build and recorded here per rule 11.) Tests
+  `test_input_hash_covers_the_profile_and_every_parameter`,
+  `test_the_cap_comes_from_the_revision_not_from_the_settings`,
+  `test_the_profile_of_the_layout_is_not_the_segmentation_cache` and
+  `test_the_manifest_repeats_in_other_processes` — the determinism test
+  runs the planner in TWO subprocesses with `PYTHONHASHSEED 0` and
+  `314159` through `tests.process.run_process("travelbook.settings.test",
+  env, "-c", code)` (the interpreter of the venv t2.sh runs, test settings
+  as manage.py does, `django.setup()` in the code, no database) and pins
+  the one literal manifest hash
+  `ccf91020e36eff9341a26a2f0f202b4a352e891c36596ffe6dd540cde6947ad2`;
+  RED: all four on the pre-fix tree (the old literal printed
+  `62d61ec2…`); GREEN: planner + service files 37 passed.
+- M5 `a8570da9` — the stale layout: `handle` checks
+  `trips.services.revision_in_force(job.trip, expected_revision=job.revision)`
+  FIRST; `prepare_layout` refreshes the trip (never a stale instance) and
+  refuses the layout while the manuscript in force is not complete; a
+  double delivery is one row — the race's `IntegrityError` is answered
+  from the row in force, as `editorial.services.apply_plan` does (the row
+  is written in its own atomic block so the collision rolls back to the
+  savepoint); the identity of a layout is the manuscript it was built
+  from: the row carries `manuscript_ids` (the writes in force in plan
+  order) and answers exactly while they are in force — a repair plans
+  again into a NEW row, the old one superseded (`supersedes` self-FK; the
+  plan-unique became conditional on `supersedes IS NULL` and a
+  one-successor chain unique was added, hand-edited into PR-27's own
+  unmerged `publishing/migrations/0001_initial.py`;
+  `makemigrations --check --dry-run` stays clean). Tests
+  `test_a_job_for_a_revision_that_is_no_longer_in_force_is_refused` — RED
+  "DID NOT RAISE ApiError"; `test_an_incomplete_manuscript_is_refused_the_layout`
+  — RED (the layout proceeded and collided with `publishing_book_plan_pages`,
+  page_count 0); `test_two_deliveries_of_the_layout_at_once_make_one_row`
+  — RED (unhandled `publishing_bookplan_job_id_key` IntegrityError, `assert
+  1 == 2`); `test_a_repair_of_the_manuscript_plans_the_layout_again_into_a_new_row`
+  — RED `AttributeError: 'BookPlan' object has no attribute
+  'manuscript_ids'`; GREEN: service + planner + migrations files 45 passed.
+
+Commands, one pytest process each (`bash lanes/t2.sh X27 <selection> -q`):
+M8 — RED 1 failed exit 1 (the preference was `()`), GREEN 14 passed exit 0
+(service file); M7 — RED under each of the two mutations 1 failed exit 1,
+GREEN 19 passed exit 0 (planner file); M6 — RED 4 failed exit 1 (all four
+on the pre-fix tree), GREEN 4 passed exit 0 then 37 passed exit 0 (planner
++ service files); M5 — RED 4 failed exit 1, GREEN 4 passed exit 0 then 45
+passed exit 0 (service + planner + migrations files). The final proof run
+and the five static checks are run after this section's commit.
+
 ## Not done / blocked
 
 - The nine editorial tests above are BLOCKED on PR-17/18's recorded
