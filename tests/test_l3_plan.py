@@ -1072,6 +1072,30 @@ def test_two_rows_of_one_moment_are_read_in_the_same_order_twice(world, trip, mo
     assert state["last"]["extraction_id"] == l4.extraction_state(trip)["last"]["extraction_id"]
 
 
+def test_a_failure_of_one_moment_with_the_plan_is_shown_by_the_id(book, monkeypatch):
+    """The failure the page is told of is newer than the plan applied last by
+    the same order the newest-row reads take (F7): the moment first, the id
+    breaking the tie of one moment. A failure written under the frozen moment
+    of the plan itself, with the greater id, is shown; by the moment alone it
+    would be swallowed."""
+    from django.utils import timezone as django_timezone
+
+    written = django_timezone.now()
+    monkeypatch.setattr(django_timezone, "now", lambda: written)
+    plan = a_plan(book.trip, id=uuid.UUID(int=1))
+    a_plan(
+        book.trip,
+        status=FAILED,
+        failure=REFUSED_OUTPUT,
+        input_hash="e" * 64,
+        id=uuid.UUID(int=2),
+    )
+    assert planning.latest(book.trip) == plan
+    said = planning.overview(book.trip, book.versions())["failure"]
+    assert said == {"code": REFUSED_OUTPUT["code"], "message": REFUSED_OUTPUT["message"]}
+    assert planning._why(book.trip, plan) == said
+
+
 # --- The input of a call ------------------------------------------------------
 
 

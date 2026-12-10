@@ -772,11 +772,14 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
 def _why(trip, newest: Plan | None) -> dict[str, Any] | None:
     """Why a failed attempt failed, in the shape that is safe to show: the
     last one -- the newest by its moment, the id breaking the tie of one
-    moment (F9) --, when it is newer than the plan applied last."""
+    moment (F9) --, when it is newer than the plan applied last, by the same
+    order (F7)."""
     failure = (
         Plan.objects.filter(trip_id=trip.id, status=FAILED).order_by("-created_at", "-pk").first()
     )
-    if failure is None or (newest is not None and failure.created_at <= newest.created_at):
+    if failure is None or (
+        newest is not None and (failure.created_at, failure.pk) <= (newest.created_at, newest.pk)
+    ):
         return None
     return {"code": failure.failure.get("code"), "message": failure.failure.get("message")}
 
