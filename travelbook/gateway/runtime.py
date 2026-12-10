@@ -121,16 +121,6 @@ def call_rows_of(job_id: Any) -> dict[str, Any]:
     return {"calls": rows, "cost_usd": budget.text(total)}
 
 
-def completer_of_mode(*, fixtures: Iterable[Fixture] | Path | str | None = None) -> Completer:
-    """``default_completer``, with a configuration that cannot be read said as
-    a ``ValueError``: a gate that cannot start says why and stops, and a
-    caller past this door need not reach for the gateway's own error."""
-    try:
-        return default_completer(fixtures=fixtures)
-    except config.ConfigError as error:
-        raise ValueError(str(error)) from None
-
-
 def stage(label: str) -> Any:
     """The development stage the calls of the block are made under (the
     budget's own frame): the stage cap of the guard, and the label on the
@@ -154,7 +144,6 @@ def stage_caps() -> Mapping[str, Decimal] | None:
 __all__ = [
     "MODES",
     "call_rows_of",
-    "completer_of_mode",
     "default_completer",
     "fixture_completer",
     "mode",
