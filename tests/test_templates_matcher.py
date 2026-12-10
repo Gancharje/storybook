@@ -893,6 +893,17 @@ def ranked_all_units(history=(), preference=()):
     return [result.template_id for result in order]
 
 
+def ranked_templates(template_ids, history=(), preference=()):
+    """The deduped template order ``ranked`` gives the matched results of
+    whole templates matched against their generic pools."""
+    results = []
+    for template_id in template_ids:
+        template = library.template(template_id)
+        results.extend(matcher.match_unit(the_unit(template), template, pool_for(template)))
+    order = matcher.ranked(tuple(results), history=history, preference=preference)
+    return list(dict.fromkeys(result.template_id for result in order))
+
+
 def test_the_ranking_is_stable_and_prefers_the_authorized_forms():
     assert ranked_all_units() == ["A01", "A02", "A03"]  # stable ids when all else ties
     assert ranked_all_units() == ranked_all_units()  # the same inputs, the same order
@@ -900,10 +911,15 @@ def test_the_ranking_is_stable_and_prefers_the_authorized_forms():
 
 
 def test_the_ranking_avoids_an_immediate_repeat_then_counts_recency():
-    after_itself = ranked_all_units(history=("A01",))
-    assert after_itself[0] != "A01"  # no immediate repeat
+    # No immediate repeat: with A02, A03 and A01 all recent, A01 rests behind
+    # A02 although its stable id sorts first (red without the repeat term).
+    assert ranked_all_units(history=("A02", "A03", "A01")) == ["A03", "A02", "A01"]
     twice_recently = ranked_all_units(history=("A03", "S07", "A01"))
     assert twice_recently == ["A02", "A03", "A01"]  # A01 repeats recently; A02 rests
+    # Family recency: after the story page S07 the story-family S04 rests
+    # behind the visual V00, against the stable ids (red without the family
+    # term; without history the stable id puts S04 first).
+    assert ranked_templates(("S04", "V00"), history=("S07",)) == ["V00", "S04"]
 
 
 def test_the_ranking_alternates_density():
@@ -911,6 +927,9 @@ def test_the_ranking_alternates_density():
     come first, with recency equal for all three."""
     order = ranked_all_units(history=("M01",))
     assert order == ["A01", "A02", "A03"]
+    # After the high A01 the medium D01P comes first, against the stable id
+    # (red without the density term; the pools give C02 high, D01P medium).
+    assert ranked_templates(("C02", "D01P"), history=("A01",)) == ["D01P", "C02"]
 
 
 def test_the_covering_panorama_ranks_before_the_disjoint_one():
