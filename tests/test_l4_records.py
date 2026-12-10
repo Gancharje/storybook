@@ -22,9 +22,8 @@ from django.test import override_settings
 from tests import handoff
 from tests import l4 as mine
 from tests.l1 import Gateway
-from tests.l2 import Model
+from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
-from tests.l2 import runs_the_handler
 from tests.test_interview_kit import Book, new_key
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.core.errors import UNPROCESSABLE, ApiError

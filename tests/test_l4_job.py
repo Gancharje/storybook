@@ -20,9 +20,8 @@ import pytest
 
 from tests import l4 as mine
 from tests.l1 import Gateway
-from tests.l2 import Model
+from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
-from tests.l2 import runs_the_handler
 from tests.l3 import move_on
 from tests.test_interview_kit import (
     Book,
