@@ -1995,6 +1995,26 @@ def test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1(trip):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_the_l2_probe_prints_the_kind_of_an_unexpected_error_alone(
+    caps, world, trip, private_media, monkeypatch
+):
+    """(L5 of the gate round) The catch-all of the gate prints the kind of
+    an unexpected error alone, never its message: a driver's sentence may
+    hold an address. The refused run's sentence is read by a person, so it
+    must not carry one."""
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+
+    def blows_up(directory):
+        raise RuntimeError("the driver refused the address 10.0.0.5 on the wire")
+
+    monkeypatch.setattr(runtime, "fixture_completer", blows_up)
+    with pytest.raises(CommandError) as caught:
+        the_l2_probe_printed("--offline", "--trip", str(trip.id))
+    assert str(caught.value) == "RuntimeError"
+    assert "10.0.0.5" not in str(caught.value)
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_splits_a_small_budget_into_chunks_and_reconciles(
     caps, world, trip, private_media, monkeypatch, tmp_path
 ):

@@ -339,7 +339,9 @@ class Command(BaseCommand):
         except CommandError:
             raise
         except Exception as error:  # a gate never ends in a traceback
-            raise CommandError(f"{type(error).__name__}: {error}") from None
+            # The kind alone, never the message: a driver's sentence may hold
+            # an address (L5, as the base's L1 keeps its own refusal).
+            raise CommandError(type(error).__name__) from None
         self.stdout.write(json.dumps(result, indent=2))
         # A gate that did not prove a grouping accepted by this run's calls
         # exits at 1, where a script alerts on it. The document is printed all
