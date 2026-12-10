@@ -477,7 +477,9 @@ def running_before(trip, operation, job_id) -> bool:
     stops running when its lease runs out. So the job that started first
     never waits, two jobs can never wait on each other, and of two jobs
     delivered at once the one claimed later waits: it asks nothing and lets
-    the runner ask it again (a wait of the runner's)."""
+    the runner ask it again (a wait of the runner's). The order is the one
+    the workers' clocks wrote into the claims: the workers are taken to
+    share one clock, and a job claimed again takes the last place."""
     started = Subquery(Job.objects.filter(pk=job_id).values("started_at"))
     return (
         Job.objects.filter(

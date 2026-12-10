@@ -20,8 +20,9 @@ it is reused and nothing is asked. Otherwise the answers are sent whole when
 they fit one call, in chunks by funnel when they do not, and each chunk is
 one logical call through the completer the handler was given
 (``gateway.complete`` in production, a stand-in in a test), outside any
-transaction, under the gateway's frame for a JSON output, with the lease and
-the revision asked before every paid attempt -- the repair included. The
+transaction, under the gateway's frame for a JSON output and with the
+revision asked before every paid attempt -- the repair included; the lease
+is the runner's, fenced at the checkpoint and at the finish. The
 answer of a paid call is kept with the job the moment it is paid
 (``jobs.services.checkpoint``), under the versions it was accepted in,
 before the write that uses it: a worker that dies between the call and the
@@ -39,12 +40,14 @@ a lease that has not run out raises the runner's own ``busy`` wait before
 any call. A job is ``running`` from its claim to its end, and its claim is
 its ``started_at``: so the job that started first never waits, two jobs can
 never wait on each other, and of two delivered at once the one claimed
-later waits. A job whose worker died stops holding the road when its lease
-runs out. The runner asks a job that waited again when the wait it named
-has passed, at the reconciler's own period -- sixty seconds --, so one wait
-costs ten to eighty seconds; after twenty waits it pauses the job with its
-own reason, for a person. And the job asked again reads its uncovered
-answers anew, so what the first applied it does not pay for.
+later waits. The order is the one the workers' clocks wrote into the
+claims: the workers are taken to share one clock, and a job claimed again
+takes the last place. A job whose worker died stops holding the road when
+its lease runs out. The runner asks a job that waited again when the wait
+it named has passed, at the reconciler's own period -- sixty seconds --, so
+one wait costs ten to eighty seconds; after twenty waits it pauses the job
+with its own reason, for a person. And the job asked again reads its
+uncovered answers anew, so what the first applied it does not pay for.
 
 What this module takes of the runner is exactly the fence the seam test
 allows, said at the imports: ``PAUSE_CODES`` and ``WAIT_CODES`` of
@@ -342,12 +345,14 @@ def _keep_failure(
 # How long a job that found an earlier extraction of its trip still running
 # asks to wait. The wait is not a timer of its own: the runner asks the job
 # again when the wait has passed, at the reconciler's own period -- sixty
-# seconds --, so one wait costs ten to twenty seconds when the reconciler
-# comes late and up to eighty when it comes at once; the runner counts the
-# wait, gives the attempt back, and after twenty waits (``MAX_WAITS``, a
-# bound of the runner this module does not read) pauses the job with its own
-# reason for a person. Fifteen seconds ask for one wait behind an extraction
-# that ends within the minute, and no more.
+# seconds --, so one wait costs ten to twenty seconds when a pass of the
+# reconciler follows the wait at once, and up to eighty when the next pass
+# is nearly a minute behind it; the runner counts the wait, gives the
+# attempt back, and after twenty waits (``MAX_WAITS``, a bound of the
+# runner this module does not read) pauses the job with its own reason for
+# a person. Fifteen seconds ask for one wait behind an extraction that ends
+# before the job is asked again; behind a worker that died the job waits
+# once more whenever it is asked again before the lease runs out.
 IN_FLIGHT_RETRY_AFTER_SECONDS = 15.0
 
 

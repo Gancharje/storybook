@@ -66,7 +66,8 @@ def private_media(settings, tmp_path):
 # The operations whose message is never handed to a worker by itself in a
 # test. A boundary of the interview queues the extraction of L4, and the test
 # profile delivers at once (``JOBS_EAGER``): the app's registered handler
-# would run at every answer that ends a stage, find no fixture for the walked
+# would run at every answer that ends a funnel, find no fixture for the
+# walked
 # interview, and leave a failed extraction and a failed job no test asked
 # for. The job row stands as the command left it -- ``queued`` -- and a test
 # that wants the road hands the message to a worker itself, as a worker

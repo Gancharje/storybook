@@ -1284,3 +1284,18 @@ def test_a_job_that_started_earlier_is_seen_running_until_its_lease_runs_out(tri
     later = runner.claim(queued(stranger, "l4", payload={"n": 2}).pk)
     assert later is not None
     assert services.running_before(stranger, "l4", later.pk) is True
+
+
+def test_two_jobs_that_started_at_one_moment_are_ordered_by_their_id(trip, broker):
+    """Two claims on one reading of the clock have one ``started_at``: the
+    smaller id is the one that started first, so the other waits for it and
+    never the other way -- the order is total, and two jobs claimed at one
+    moment never wait on each other."""
+    first = queued(trip, "l4", payload={"n": 1})
+    second = queued(trip, "l4", payload={"n": 2})
+    moment = timezone.now()
+    assert runner.claim(first.pk, now=moment) is not None
+    assert runner.claim(second.pk, now=moment) is not None
+    earlier, later = sorted((first, second), key=lambda job: job.pk)
+    assert services.running_before(trip, "l4", later.pk) is True
+    assert services.running_before(trip, "l4", earlier.pk) is False
