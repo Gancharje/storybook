@@ -830,10 +830,12 @@ def test_a_file_collector_is_registered_under_its_name_in_the_table():
     from travelbook.trips import cleanup
 
     for name in cleanup.collectors():
-        assert (
-            name in FILE_COLLECTORS
-        ), f"the collector {name!r} is registered under a name the table does not know"
+        assert name in FILE_COLLECTORS, (
+            f"the collector {name!r} is registered under a name the table does not know"
+        )
         module = getattr(cleanup._collectors[name], "__module__", "")
-        assert (
-            module == FILE_COLLECTORS[name]
-        ), f"the collector {name!r} is registered from {module or 'an unknown module'}, not {FILE_COLLECTORS[name]}"
+        expected_module = FILE_COLLECTORS[name]
+        assert module == expected_module, (
+            f"the collector {name!r} is registered from {module or 'an unknown module'}, "
+            f"not {expected_module}"
+        )

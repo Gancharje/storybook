@@ -190,7 +190,8 @@ def test_a_hold_from_one_address_does_not_refuse_the_right_passphrase_from_anoth
             sign_in(attacker, "maria", "a wrong passphrase", address="203.0.113.7").status_code
             == 200
         )
-    assert sign_in(attacker, "maria", "a wrong passphrase", address="203.0.113.7").status_code == 429
+    held_again = sign_in(attacker, "maria", "a wrong passphrase", address="203.0.113.7")
+    assert held_again.status_code == 429
     # The person, from another address: the right passphrase signs in.
     person = Client()
     assert sign_in(person, "maria", PHRASE, address="203.0.113.8").status_code == 302
@@ -279,9 +280,10 @@ def test_the_sign_in_page_refuses_after_the_failed_attempts():
         assert response.status_code == 200
     held = sign_in(client, "maria", "a wrong passphrase")
     assert held.status_code == 429
-    assert accounts.throttle_message(
-        timedelta(seconds=int(held["Retry-After"]))
-    ) in held.content.decode()
+    assert (
+        accounts.throttle_message(timedelta(seconds=int(held["Retry-After"])))
+        in held.content.decode()
+    )
     # Even the right passphrase waits for the window: the limit is what holds.
     assert sign_in(client, "maria", PHRASE).status_code == 429
     # And nobody is signed in: the session holds no account.
@@ -330,9 +332,10 @@ def test_the_sign_up_page_says_the_throttle_and_makes_no_account():
         assert attempt().status_code == 200
     refused = attempt()
     assert refused.status_code == 429
-    assert accounts.throttle_message(
-        timedelta(seconds=int(refused["Retry-After"]))
-    ) in refused.content.decode()
+    assert (
+        accounts.throttle_message(timedelta(seconds=int(refused["Retry-After"])))
+        in refused.content.decode()
+    )
     assert User.objects.count() == 1
 
 
@@ -400,7 +403,7 @@ def test_two_requests_of_one_account_at_once_cannot_pass_the_quota_together():
         barrier = threading.Barrier(2)
         outcomes: list = [None, None]
 
-        def create(index: int) -> None:
+        def create(index: int, maria=maria, barrier=barrier, outcomes=outcomes) -> None:
             from django.db import connection
 
             try:

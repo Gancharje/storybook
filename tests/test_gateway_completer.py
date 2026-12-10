@@ -20,8 +20,7 @@ from tests.test_gateway_transport import Scripted as BaseScripted
 from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError
-from travelbook.gateway import completer, config, transport
-from travelbook.gateway import budget
+from travelbook.gateway import budget, completer, config, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
 from travelbook.gateway.models import ErrorCategory, ModelCall, Status

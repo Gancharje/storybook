@@ -605,9 +605,7 @@ def forget(trip) -> None:
     (PR-30): a deletion leaves the job rows as the tombstone's history, and
     nothing in them. Runs inside the transaction of the deletion, after its
     jobs are stopped."""
-    Job.objects.filter(trip_id=trip.pk).update(
-        payload={}, result={}, updated_at=clock.now()
-    )
+    Job.objects.filter(trip_id=trip.pk).update(payload={}, result={}, updated_at=clock.now())
 
 
 def pause(trip, job_id, reason) -> Job:

@@ -216,9 +216,7 @@ def test_a_name_that_cannot_be_read_as_text_is_dropped_by_the_parser_and_answere
     body = (
         b"--TravelBookBoundary9f3c\r\n"
         b'Content-Disposition: form-data; name="files"; filename="ph\xffoto.jpg"\r\n'
-        b"Content-Type: image/jpeg\r\n\r\n"
-        + m.jpeg(77)
-        + b"\r\n--TravelBookBoundary9f3c--\r\n"
+        b"Content-Type: image/jpeg\r\n\r\n" + m.jpeg(77) + b"\r\n--TravelBookBoundary9f3c--\r\n"
     )
     response = _raw_upload(trip, body)
     assert response.status_code == 400
@@ -227,9 +225,7 @@ def test_a_name_that_cannot_be_read_as_text_is_dropped_by_the_parser_and_answere
     assert stored(private_media) == []
 
 
-def test_in_a_batch_the_dropped_part_gets_no_verdict_and_the_others_are_stored(
-    trip, private_media
-):
+def test_in_a_batch_the_dropped_part_gets_no_verdict_and_the_others_are_stored(trip, private_media):
     """The same name inside a batch: the parser drops its part silently, so
     the dropped file gets no verdict — it is in neither the accepted nor the
     rejected — while the other files of the batch are stored as usual. That
@@ -243,9 +239,7 @@ def test_in_a_batch_the_dropped_part_gets_no_verdict_and_the_others_are_stored(
         + m.fixture("landscape.jpg")
         + b"\r\n--TravelBookBoundary9f3c\r\n"
         b'Content-Disposition: form-data; name="files"; filename="ph\xffoto.jpg"\r\n'
-        b"Content-Type: image/jpeg\r\n\r\n"
-        + m.jpeg(77)
-        + b"\r\n--TravelBookBoundary9f3c--\r\n"
+        b"Content-Type: image/jpeg\r\n\r\n" + m.jpeg(77) + b"\r\n--TravelBookBoundary9f3c--\r\n"
     )
     response = _raw_upload(trip, body)
     assert response.status_code == 201

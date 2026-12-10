@@ -340,9 +340,7 @@ def test_a_file_a_handler_writes_after_the_collection_is_removed(
     assert stored(private_media) == []
 
 
-def test_an_upload_inside_its_transaction_makes_the_deletion_wait_and_is_swept(
-    trip, private_media
-):
+def test_an_upload_inside_its_transaction_makes_the_deletion_wait_and_is_swept(trip, private_media):
     """The other order of the race: the upload holds the trip's row inside its
     transaction, so the deletion waits on the lock and collects only after the
     upload committed. The late photo's rows and its files are swept with the
@@ -484,7 +482,7 @@ def test_the_deletion_blanks_the_jobs_takes_the_answers_and_the_photos_and_the_n
         reserved_at=moment,
         settled_at=moment,
     )
-    ledger = BudgetLedger.objects.create(
+    BudgetLedger.objects.create(
         pk=1, singleton=1, spent_usd=Decimal("0.00800000"), paid_attempts=1, logical_calls=1
     )
 
