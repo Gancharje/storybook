@@ -11,6 +11,7 @@ ledger recorded stays. The trips of the same person and of everybody else are
 untouched, and a second owner can delete and stop nothing of the first.
 """
 
+import logging
 import threading
 import uuid
 from datetime import timedelta
@@ -581,8 +582,6 @@ def test_a_collector_that_answers_badly_is_named_in_the_log_and_stops_nothing(
     names the collector, the deletion goes on, and whatever the failed
     collector kept under this trip's namespace is taken by the sweep. The
     file of another trip is not touched."""
-    import logging
-
     owner = trip.owner
     photo(owner, trip)
     stranger_trip = services.create_trip(
@@ -614,3 +613,47 @@ def test_one_name_has_one_collector(cleanup_registry):
         cleanup_registry.register_files_of("publication", lambda trip_id: [])
     cleanup_registry.register_files_of("publication", collector)  # the same again: fine
     assert cleanup.collectors() == ("publication",)
+
+
+# --- What a purge that cannot finish leaves behind ---------------------------------------
+
+
+def test_what_the_storage_refuses_to_remove_is_counted_in_one_line(trip, private_media, caplog):
+    """A storage that refuses a delete: the take-away goes on — the tombstone
+    makes what stays unreachable — and ONE summary line names how many files
+    are left. What is left is not lost: the keys of the trip's files are in
+    its rows, and the next pass takes them (the purge is idempotent, an
+    absent file is no error)."""
+
+    class OnceRefusing(LocalStorage):
+        """A backend that refuses the first removal it is asked for."""
+
+        def __init__(self, root):
+            super().__init__(root)
+            self.refused = 0
+
+        def delete(self, key):
+            if self.refused == 0:
+                self.refused = 1
+                raise OSError("the disk refused once")
+            super().delete(key)
+
+    owner = trip.owner
+    photo(owner, trip)
+    keys = cleanup.files_of(trip.id)
+    assert len(keys) == 3
+    storage = OnceRefusing(private_media)
+
+    with caplog.at_level(logging.WARNING, logger="travelbook.trips.cleanup"):
+        cleanup.take_down(storage, trip.id, keys)
+    first = caplog.records
+    summaries = [record.getMessage() for record in first if "left" in record.getMessage()]
+    assert len(summaries) == 1  # ONE summary line, whatever the per-file warnings
+    assert "1 file(s)" in summaries[0]
+    assert storage.exists(keys[0])  # the refused file is the one that stayed
+
+    caplog.records.clear()
+    with caplog.at_level(logging.WARNING, logger="travelbook.trips.cleanup"):
+        cleanup.take_down(storage, trip.id, keys)  # the next pass
+    assert caplog.records == []  # nothing refused, nothing left, nothing logged
+    assert stored(private_media) == []

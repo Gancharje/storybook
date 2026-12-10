@@ -187,17 +187,27 @@ def take_down(storage: PrivateStorage, trip_id, listed: Iterable[str]) -> None:
     the keys the rows and the collectors listed first, then whatever else lies
     under the namespace of the trip — a file a module keeps without listing it
     is unreachable from the moment of the tombstone, and is not left on the
-    disk to wait for part two. One line names how many files no collector
-    listed."""
+    disk to wait for part two. Two lines at most: how many files no collector
+    listed, and — when anything could not be removed — the one summary of how
+    many are left. What is left is not lost: the keys of a tombstone's files
+    are in its rows, and a later pass takes them — ``purge`` is idempotent,
+    an absent file is no error."""
     named = tuple(listed)
-    purge(storage, named)
+    _removed, left = purge(storage, named)
     forgotten = unlisted(storage, trip_id, named)
-    purge(storage, forgotten)
+    _extra, forgotten_left = purge(storage, forgotten)
     if forgotten:
         logger.warning(
             "The deletion of trip %s took %d file(s) of its namespace that no collector listed.",
             trip_id,
             len(forgotten),
+        )
+    remaining = left + forgotten_left
+    if remaining:
+        logger.warning(
+            "The deletion of trip %s left %d file(s) in the storage; the next pass takes them.",
+            trip_id,
+            remaining,
         )
 
 
