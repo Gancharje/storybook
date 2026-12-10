@@ -200,7 +200,11 @@ def run(
     except ApiError as error:
         raise CommandError(f"the job could not run: {error.message} ({error.code}).") from None
     except DatabaseError as error:
-        raise CommandError(f"the database did not answer for the job: {error}") from None
+        # The kind of failure alone, as the runner says it: a message of the
+        # driver may hold an address.
+        raise CommandError(
+            f"the database did not answer for the job ({type(error).__name__})."
+        ) from None
     kept = (
         PhotoAnalysis.objects.filter(trip_id=anchor, asset_ref=asset_ref)
         .order_by("created_at", "id")
