@@ -774,6 +774,56 @@ def test_an_answer_kept_under_another_model_is_not_kept(
     assert plan.model_call_ids == [str(second.answers[0].model_call_id)]
 
 
+def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
+    world, trip, photos, broker, frozen, handlers, monkeypatch
+):
+    """(M1 of review v7, the twin of L2's W4 test) An entry of the job's
+    checkpoints that cannot be read again is treated as not kept: the call is
+    asked again -- the damaged entry never blocked the job -- and the answer
+    then written takes its place on the checkpoint."""
+    from travelbook.jobs import registry as job_registry
+    from travelbook.jobs import services, tasks
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
+
+    Grouped(world, trip, photos)
+    real_apply = planning.apply
+    paid = {"apply": 0}
+
+    def dies_once(trip_, response, **given):
+        paid["apply"] += 1
+        if paid["apply"] == 1:
+            raise RuntimeError("the worker died after the call was paid")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", dies_once)
+    gateway = Model(about)
+    # The start registered l3; this test runs its own handler under the name.
+    job_registry._handlers.pop("l3", None)
+    handlers(l3_job.make_handler(gateway, model_id=MODEL, checkpoint=services.checkpoint), "l3")
+    job, made = services.enqueue(trip, operation="l3")
+    assert made
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    row = support.fresh(job)
+    kept = row.result.get(l3_job.ANSWERS_KEY) or {}
+    [first_key] = kept
+
+    # The stored answer of the call is damaged on the row: its model call id
+    # is a list, no uuid -- the shape the read of a kept entry raised on with
+    # an AttributeError the old guard did not catch.
+    JobRow.objects.filter(pk=job.pk).update(
+        result={l3_job.ANSWERS_KEY: {first_key: {"data": kept[first_key]["data"], "model_call_id": []}}}
+    )
+    services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
+    # The damaged entry was not kept: the call was asked again (once), and
+    # the accepted plan names the fresh answer alone -- never the damaged
+    # entry's.
+    assert len(gateway.asked) == 2
+    plan = kept_plan(trip)
+    assert plan.model_call_ids == [str(gateway.answers[1].model_call_id)]
+
+
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
     """A wide plan that is wrong in every funnel: the failure kept names
     twenty problems, as a failure of L2 does."""

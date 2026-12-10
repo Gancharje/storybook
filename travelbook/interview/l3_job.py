@@ -312,7 +312,10 @@ def make_handler(
         # then written takes its place on the checkpoint -- a prompt the job
         # paid for is never lost to a damaged entry (W4, as L2 keeps its own).
         asked: dict[str, Answer] = {}
-        for key, kept in ((job.result or {}).get(ANSWERS_KEY) or {}).items():
+        stored = (job.result or {}).get(ANSWERS_KEY) or {}
+        if not isinstance(stored, Mapping):
+            stored = {}
+        for key, kept in stored.items():
             try:
                 if not isinstance(kept, Mapping) or not isinstance(kept.get("data"), Mapping):
                     raise ValueError("the answer kept is not one object")
@@ -322,7 +325,7 @@ def make_handler(
                     usage=kept.get("usage") or {},
                     cost_usd=None,
                 )
-            except (KeyError, TypeError, ValueError):
+            except (AttributeError, KeyError, TypeError, ValueError):
                 pass
         try:
             with transaction.atomic():
