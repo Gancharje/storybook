@@ -1326,6 +1326,28 @@ def test_the_real_snapshot_of_a_trip_is_read_as_the_input_of_the_plan(trip):
     assert "photo_descriptions" in prompt.user
 
 
+def test_a_list_of_key_shaped_strings_in_the_real_snapshot_is_refused_at_the_item(trip):
+    """The list rule (U1) on the shape PR-15 really builds: the direct items
+    of a list are checked where they stand, under whatever key of the real
+    document, each with its index in its path, before anything is asked of
+    the model."""
+    shaped = f"{uuid.uuid4()}/photos/{uuid.uuid4()}.jpg"
+    built = snapshot.build(trip).document
+    built["photo_descriptions"].append({"asset_ref": "asset:alien", "thumbnails": [shaped]})
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: built)(claimed(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["path"] == (
+        "$.photo_descriptions[0].thumbnails[0]"
+    )
+    assert "shaped like a key of the private storage" in (
+        caught.value.details["problems"][0]["message"]
+    )
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
 def test_a_trip_context_that_is_no_list_is_refused(trip):
     """The trip context is a list of answer rows: any other shape cannot be
     read around, and is refused before the call, with nothing asked and
