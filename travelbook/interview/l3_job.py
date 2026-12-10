@@ -156,8 +156,12 @@ def _keep_failure(
     A conflict is not a failure of the plan: the revision moved on or the trip
     went, and nothing is kept for it. Nor is a refusal the gateway pauses the
     job on (``PAUSE_CODES`` -- the budget has no room, spending is frozen, an
-    answer was accepted): nothing was paid that the job could use, and the
-    runner pauses it with the reason. Nor is a wait of the gateway
+    answer was accepted): that attempt paid nothing the job could use, and
+    the runner pauses it with the reason. ``result_accepted`` means a call
+    of this job was paid for and accepted already: the gateway refuses the
+    second payment, the job pauses for a person and keeps no failure row,
+    and the answer is used only from the checkpoint, where the attempt that
+    paid it wrote it. Nor is a wait of the gateway
     (``WAIT_CODES`` -- no place among the calls in flight, another attempt of
     the same call still out): the call was never made, the runner counts a
     wait and asks the job again at the wait it names, so no plan failed for
@@ -239,7 +243,9 @@ def make_handler(
     versions in force. The paid call is made outside any transaction; the
     answer is committed with the revision in force, or discarded with 409
     when the revision moved on. When the attempt fails, the reason is kept
-    for the trip and the error goes on to the runner.
+    for the trip and the error goes on to the runner -- a conflict, a pause
+    or a wait keeps no failure: the error goes on all the same, and what it
+    means for the job is the runner's.
 
     The logical call is asked inside the gateway's ``response_format`` frame
     for bare JSON (``JSON_OUTPUT``; the live probe of 2026-12-09): the

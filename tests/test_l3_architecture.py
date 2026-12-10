@@ -90,9 +90,10 @@ def test_nothing_of_a_plan_is_written_as_evidence():
 
 
 def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
-    """PR-05 registers the handler from the app's ``ready``; until then
-    nothing of the app imports the registry or the gateway. The app config of
-    the interview imports ``django.apps`` alone at the module level -- the
+    """PR-05 registers the handler from the app's ``ready``; the registry of
+    the runner and the gateway are imported only inside it, never at the
+    module level. The app config of the interview imports ``django.apps``
+    alone at the module level -- the
     unfiltered ``ast.Import`` and ``ast.ImportFrom`` nodes of the source
     above ``def ready`` are exactly that -- and inside ``ready`` the four
     modules the one registration for the runner spans -- the gateway, the
