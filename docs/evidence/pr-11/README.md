@@ -348,8 +348,9 @@ engineering-kit checks: exit 0. Full suite: not run locally, for CI.
 
 ## 10. The move onto PR-10's head `f896a14` (2026-12-10)
 
-The lane now stands on PR-10's final head `f896a14` (PR-10's own integration
-round of 2026-12-10 onto PR-09's `6378945`, and its records commit). The base
+The lane then stood on PR-10's head `f896a14` (PR-10's own integration
+round of 2026-12-10 onto PR-09's `6378945`, and its records commit); the final
+move of section 11 took it on, to PR-10's head that merges and to main. The base
 has already paid for the same move on its own tests — commit `7a74c81` — and
 this round is that commit's pattern applied to the session's modules.
 
@@ -441,7 +442,11 @@ test file changed in this move. The code head of this round is `de98b42f`
 PR-10's head that merges, `2973fa19` (`557f91cd`), and then main `87b76d8c`
 — the squash of PR-10 (`3b46ab63`: five files that conflicted were kept as
 the lane had them, since the lane already carried PR-10; the tree equals the
-tree of `557f91cd`). The head that merges is named in the pull request.
+tree of `557f91cd`). The records that name this base are `55fb5cd0`. On that
+head the last review of 2026-12-10 ran (section 12): its low 4 tightened one
+test (`5f27a7a3`, the code head that merges) and its three lows of the records
+are trued in the records commit that follows it — the head that merges is
+named in the pull request.
 
 Step 0's check, ruling by ruling. Each ruling was already built by the lows
 round — the commit that built it is named — and verified on this head with its
@@ -488,7 +493,7 @@ for the two files):
   ['interview:0006_answer_status_keeps_its_option.py marks initial and depends
   on its own app'] == []`, `tests/test_migrations.py:210`. Green:
   `test_an_explicit_initial_is_true_only_where_no_dependency_names_its_own_app`,
-  1 passed.
+  1 passed. The last review's low 4 widened the read (`5f27a7a3`, section 12).
 - L6 and L7 (`9aa4333f`) — the pointers: the replan item is pointed at its
   record — ADR-0040 item 17, not 16 — in section 8 above, and named in the
   Integrate column of PR-14 in `docs/dependencies.md`, where the row said none
@@ -503,9 +508,11 @@ for the two files):
   file's seventeen tests re-ran with the file on the final heads — section 9's
   259 and the proof below.
 
-The commits of this round: one — the records of the final move. The rulings
-themselves were built by the lows round (`ea4151b` … `9aa4333`) and stand
-unchanged on the moved head: step 0's check produced nothing to commit.
+The commits of this round: `3a36943b` — the records of the final move;
+`55fb5cd0` — the records name the base the lane merges from; then, of the last
+review, `5f27a7a3` and the records commit that follows it (section 12). The
+rulings themselves were built by the lows round (`ea4151b` … `9aa4333`) and
+stand unchanged on the moved head: step 0's check produced nothing to commit.
 
 THE LIVE TRUTH: the interview session makes no model call — everything here is
 offline, against the plans the tests write; nothing of PR-11 needs a live
@@ -530,3 +537,40 @@ The five static commands of rule 10 ran once on the same head, each exit 0:
 `ruff check .` — all checks passed; `ruff format --check .` — 305 files already
 formatted; `makemigrations --check --dry-run` — no changes detected; the two
 engineering-kit checks — OK / PASS. Full suite: not run locally, for CI.
+
+## 12. The last review (2026-12-10)
+
+An independent review of the head `55fb5cd0` (read only, nothing executed; its
+verdict and the Lead's rulings are in `pr-11-review-v5.md` on the development
+machine): MERGE — nothing high, nothing medium. Every ruling of v4 was closed
+with the lines the reviewer read, the three hand-resolved files of the moves
+are what they must be, and the records were true to the head in every claim
+the reviewer could check.
+
+- Low 4, a test tightened (`5f27a7a3`): the guard of `initial` reads the mark
+  as the executor does — everything but `None` and `False` marks a migration.
+  Under a scratch mutation `initial = 1` in
+  `travelbook/interview/migrations/0006_answer_status_keeps_its_option.py`
+  (never committed, restored byte-for-byte: `git -C lanes/B3 status` named the
+  test file alone) the old read PASSED the test — the gap — and the new one is
+  red: `Left contains one more item:
+  'interview:0006_answer_status_keeps_its_option.py marks initial and depends
+  on its own app'`, `tests/test_migrations.py:212`. Green: the file, 6 passed.
+- Lows 1–3, records: the row of PR-11 in `PROGRESS.md` and section 11 above
+  name the heads of the move; "red first" stands for L1 and the L8 pin alone;
+  the stale pointers the move left (`f896a14`, evidence section 10, ADR-0040's
+  item 19) are trued. Found on the way: two PR-10 rows of the "Pending" table
+  that PR-10's own lane had dropped and the merges into this lane kept —
+  removed; the PR-10 rows of the lane are main's.
+- Low 5, ruled a known low (ADR-0040 item 19; no code): a stop and a resume
+  carry no order between them.
+
+The proof on the final code `5f27a7a3` — the command of section 11:
+
+```
+567 passed in 275.62s (0:04:35)                           exit 0
+```
+
+CI on `55fb5cd0`: run 48573511748, six checks green — 2 918 passed, 4 skipped
+in one process (the full suite; the branch's workflow is main's). The head that
+merges is run again before the squash.
