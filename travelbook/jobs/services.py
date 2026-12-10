@@ -516,11 +516,12 @@ def _locked(trip, job_id) -> tuple[tuple[int, bool], Job]:
 
 
 def _queued(job: Job, now: datetime) -> None:
-    """Queue the job again. Its message is sent at the commit when its time
-    has come — most jobs were scheduled for none — and otherwise when it
-    comes, by the reconciler (``reconcile``): a job that was scheduled for a
-    later moment keeps its time, and resumed before it does not run early.
-    ``job`` is the row as it is, locked by the caller."""
+    """Queue the job again: a new series of attempts and waits starts, so the
+    waits that ended it are not carried over (ruling L1). Its message is sent
+    at the commit when its time has come — most jobs were scheduled for none —
+    and otherwise when it comes, by the reconciler (``reconcile``): a job that
+    was scheduled for a later moment keeps its time, and resumed before it
+    does not run early. ``job`` is the row as it is, locked by the caller."""
     due = job.run_after is None or job.run_after <= now
     Job.objects.filter(pk=job.pk).update(
         status=Status.QUEUED,
@@ -530,6 +531,7 @@ def _queued(job: Job, now: datetime) -> None:
         error_code="",
         reason="",
         finished_at=None,
+        waits=0,
         # Written with the row: the message follows at the commit. A row that
         # says its message went and got none is the job the reconciler hands
         # over again.
