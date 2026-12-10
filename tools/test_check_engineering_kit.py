@@ -428,5 +428,41 @@ class KitCheckTestCase(unittest.TestCase):
         self.assertIn("credential-shaped assignment in Makefile", output)
 
 
+class StagePr09TestCase(unittest.TestCase):
+    """The stage of the live gate of L2 (PR-09), a block of its own at the
+    end of the file: lane B8 works on this file's earlier parts at the same
+    time, and the final rebase must meet only this."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "repo"
+        self.root.mkdir()
+        for relative in KIT_FILES:
+            source, target = REPO_ROOT / relative, self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if source.is_dir():
+                shutil.copytree(source, target)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_the_pr_09_stage_is_owner_authorized(self) -> None:
+        """The stage the Lead created on 2026-12-10 for the live gate of L2,
+        inside the authorized total of 5.00 USD the owner confirmed."""
+        self.assertEqual(kit.STAGE_CAPS["PR-09"], Decimal("0.10"))
+        self.assertEqual(kit.AUTHORIZED_TOTAL, Decimal("5.00"))
+
+    def test_a_ledger_without_the_pr_09_stage_is_refused(self) -> None:
+        """The ledger's stage caps are the table's own: a stage of the table
+        that the ledger does not carry is refused, as any other difference."""
+        ledger = ledger_with([])
+        del ledger["stage_caps_usd"]["PR-09"]
+        del ledger["stages"]["PR-09"]
+        dump_json(self.root / "docs" / "budget-ledger.json", ledger)
+        code, output = run(self.root)
+        self.assertEqual(code, 1)
+        self.assertIn("caps differ from the owner authorization", output)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main(verbosity=2))

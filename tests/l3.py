@@ -1,10 +1,12 @@
 """Helpers of the tests of L3 and of the interview session (PR-10, PR-11).
 
 The photos, their analyses, the groupings, the memories and the outputs are
-synthetic, made here or under ``fixtures/handoff/l3``. The planner of the
-interview lives in ``travelbook.interview``; the assets service and the
-gateway do not exist on this lane: ``tests.l1`` and ``tests.l2`` stand in
-for them, and no model is called.
+synthetic, made here or under ``fixtures/handoff/l3``. The gateway exists on
+this lane and is exercised through its real completer and limiter over a
+scripted or fixture transport (``gateway.completer.make_completer``): no
+model is called, ``tests.l1`` stands in for the assets service where a test
+does not build real rows, and ``Grouped`` makes the analysed and grouped trip
+L3 is given.
 
 * ``source`` -- the typed input of a call on the trip of the handoff's
   example, without a database: two topics (``topic:food`` with the photos
@@ -431,7 +433,9 @@ class Repairing(Gateway):
         super().__init__(*outputs)
         self.repairs: list[list[dict]] = []
 
-    def __call__(self, prompt, *, trip, job=None, schema=None, validate=None) -> Answer:
+    def __call__(
+        self, prompt, *, trip, job=None, schema=None, validate=None, still_held=None
+    ) -> Answer:
         self.schemas.append(schema)
         output = self._ask(prompt)
         found = self.read(output(prompt) if callable(output) else output)
@@ -444,6 +448,8 @@ class Repairing(Gateway):
             problems = list(validate(found)) if validate is not None else []
         if problems:
             raise refusal(problems)
+        if still_held is not None and job is not None:
+            still_held(job)
         answer = Answer(
             data=found,
             model_call_id=uuid.uuid4(),

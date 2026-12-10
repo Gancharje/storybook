@@ -289,6 +289,14 @@ RUNWARE_ART_COMPLEX_MODEL = env.str(
     "RUNWARE_ART_COMPLEX_MODEL", default="alibaba:qwen-image@2.1-turbo"
 )
 MODEL_CONFIG_PATH = _path("MODEL_CONFIG_PATH", BASE_DIR / "config" / "runware_models.json")
+# The seconds one call of the gateway may take (spec/00: 60 for a text call,
+# 90 for a vision call). Constants of the transport until PR-09's final move
+# (the live run of 2026-12-10 needed a diagnostic timeout an operator could
+# not set): read by the transport at its start, refused at start-up when the
+# value is not a positive number (travelbook/gateway/config.py). The defaults
+# are the measured numbers, PR-32's to calibrate.
+RUNWARE_TEXT_TIMEOUT_SECONDS = env.int("RUNWARE_TEXT_TIMEOUT_SECONDS", default=60)
+RUNWARE_VISION_TIMEOUT_SECONDS = env.int("RUNWARE_VISION_TIMEOUT_SECONDS", default=90)
 
 # Budget ledger: an unset PROJECT_BUDGET_USD blocks live calls. Amounts are
 # decimal and share one ledger that is never reset (spec/06, spec/07).
@@ -373,10 +381,15 @@ JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
 # The answer of one call is reserved this many estimated tokens before the
 # input is planned, so that a corpus planned to the last token of the budget
-# cannot crowd out its own answer. An estimate and not a provider limit, and
-# not derived from what an answer can hold: the operator chooses it, the
-# gateway binds its maximum output for a call of L2 to it at integration, and
-# the measured numbers come with the live gate of PR-32.
+# cannot crowd out its own answer. The reserve is sized for the largest
+# answer, not for a chunk of thirty: one call may carry the whole corpus of
+# 200 photos, and the answer of that call names every photo (the themes with
+# their member ids, the titles and summaries, the relations, the requests).
+# The number is an estimate the live gate did not measure (two calls, no
+# answer); PR-32 calibrates. The default is the bound the answer of one call
+# of L2 is sized to (``OUTPUT_TOKENS["l2"]`` of the gateway, and the reason
+# there); the operator may choose another, and the measured numbers come
+# with the live gate of PR-32.
 L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
 # A plan that needs more chunks than this is refused before the first call:
 # it is the cap on how many calls one grouping may cost. The fit of the

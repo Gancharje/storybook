@@ -488,13 +488,26 @@ class RunwareTransport:
         self,
         *,
         client: Any = None,
-        text_timeout: float = TEXT_TIMEOUT_SECONDS,
-        vision_timeout: float = VISION_TIMEOUT_SECONDS,
+        text_timeout: float | None = None,
+        vision_timeout: float | None = None,
     ):
         from django.conf import settings
 
-        self.text_timeout = text_timeout
-        self.vision_timeout = vision_timeout
+        # The seconds one call may take: the settings the deployment sets
+        # (``RUNWARE_TEXT_TIMEOUT_SECONDS``, ``RUNWARE_VISION_TIMEOUT_SECONDS``,
+        # refused at start-up when not a positive number), or the constants of
+        # the module -- the measured numbers, PR-32's to calibrate. What a
+        # caller passes counts over both.
+        self.text_timeout = float(
+            text_timeout
+            if text_timeout is not None
+            else getattr(settings, "RUNWARE_TEXT_TIMEOUT_SECONDS", None) or TEXT_TIMEOUT_SECONDS
+        )
+        self.vision_timeout = float(
+            vision_timeout
+            if vision_timeout is not None
+            else getattr(settings, "RUNWARE_VISION_TIMEOUT_SECONDS", None) or VISION_TIMEOUT_SECONDS
+        )
         if client is None:
             if not getattr(settings, "RUNWARE_API_KEY", ""):
                 # Refused before the SDK is asked for a client: a live
@@ -504,7 +517,7 @@ class RunwareTransport:
                 api_key=settings.RUNWARE_API_KEY,
                 base_url=settings.RUNWARE_BASE_URL,
                 max_retries=0,
-                timeout=max(text_timeout, vision_timeout),
+                timeout=max(self.text_timeout, self.vision_timeout),
                 # One client of one HTTP library, made here once for the
                 # transport -- never one a call -- and it follows no
                 # redirect: a 3xx is one answer to read, not a second

@@ -9,21 +9,46 @@ by the operator through ``trips.services.create_trip`` (ruling of the second
 review, V11, that PR-07's gate runs under) -- and this process runs it, once,
 as a worker would. ``--stage`` names the cap of development the call is made
 under, when the process carries stage caps. The command writes no user and no
-trip: the photo is on the trip already, named by ``--asset``.
+trip: the photo is on the trip already, named by ``--asset``. Only synthetic
+photographs may be named with ``--live``.
 
-It prints a document -- the job's status and code, the analysis row's status
-and its ``failure`` (the problems with their paths), every ModelCall row of
-the job with its status, error category, estimated and actual cost, and their
-sum -- and exits 0 when the analysis is ACCEPTED, 1 when it is refused or
-stopped. A gate that cannot start says why and exits 1, never a traceback.
-Nothing of the model's answer reaches the document or a log: a failure names
-the problems, the code and the sentence the handler kept.
+It prints a document -- the job's status, code and reason (what a paused job
+keeps for the person), whether THIS run asked the
+work (``asked_in_this_run``: false when ``enqueue`` answered a job an earlier
+run made -- the rows below are that run's, and the exit stays at 1, since no
+analysis was accepted in this run), the analysis row's status and its
+``failure`` (the problems with their paths), every ModelCall row of the job
+with its status, error category, estimated and actual cost, and their sum --
+and exits 0 only when this run asked the call, the job SUCCEEDED, and the
+analysis is ACCEPTED by THIS run's calls (the job's success is part of the
+proof: a call the budget refuses leaves a call row and no analysis row, so
+an older accepted row of other versions must not read as this run's -- a
+paused, failed or stale job exits at 1 whatever an older row says; a photo
+whose analysis was already in force -- the job succeeded and asked nothing
+-- exits at 1 too, and
+the document says so with ``reused``), 1
+in every other case. A gate that cannot start says why and exits 1, never a
+traceback: the mid-run roads end in a ``CommandError`` too. Nothing of the
+model's answer reaches the document or a log beyond what a failure must say:
+the problems of a refused answer quote the tokens of it that failed, with
+the code and the sentence the handler kept. To
+ask an ended job's work again, the operator retries that job through the jobs
+API (`jobs.services.retry(trip, job_id)`, the route of PR-05: a failed,
+canceled or stale job of the revision in force -- a succeeded one needs no
+retry, its analysis is in force); a paused job is ``resume``d
+(``jobs.services.resume(trip, job_id)``), not retried; and after a retry or
+a resume this gate still runs nothing on a worker -- the work waits for one.
+This gate adds no retry of its own.
 
 ``--offline`` runs the same one analysis over the fixture transport, as
 PR-07's gate rehearses: the same road, at no cost, over recorded synthetic
-answers. What the rehearsal wrote stays -- the handler commits for real, and
-an accepted analysis is never unwritten -- so a rehearsal runs against a trip
-that is made for rehearsals.
+answers. The rehearsal's completer is asked for by name
+(``gateway.runtime.fixture_completer``): the fixture one whatever the
+process's mode -- ``--offline`` never builds the paid client, not even in a
+live-mode process. PR-07's gate builds its rehearsal completer the same way,
+explicitly (``gateway_probe``). What the rehearsal wrote stays -- the handler
+commits for real, and an accepted analysis is never unwritten -- so a
+rehearsal runs against a trip that is made for rehearsals.
 
 Nothing calls this command on its own.
 """
@@ -39,8 +64,11 @@ from types import SimpleNamespace
 from typing import Any
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
 
+from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref
 from travelbook.gateway import runtime
 from travelbook.jobs import registry as job_registry
@@ -98,10 +126,22 @@ def _asset_ref(given: Any) -> str:
 def run(
     *, live: bool, trip_id: str, asset: str, stage: str | None, fixtures: str | None
 ) -> dict[str, Any]:
-    """The gate, as the document it prints. The completer is built before the
-    job is queued; the runner runs the one job in this process, under the
-    stage the operator named when the process carries stage caps; the rows
-    are read where their services keep them."""
+    """The gate, as the document it prints. ``--stage`` is checked at the
+    start: a label the process's stage caps do not know refuses the gate with
+    the known ones named. The completer is built before the job is queued;
+    the runner runs the one job in this process, under the stage the operator
+    named when the process carries stage caps; the rows are read where their
+    services keep them."""
+    if stage is not None:
+        # A typo must not pause a job mid-run as stage_unknown: the label is
+        # refused here, with the known ones named (PR-07's gate checks the
+        # same way).
+        known = runtime.stage_caps()
+        if known is not None and stage not in known:
+            raise CommandError(
+                f"the stage {stage!r} is not one the process's stage caps know: "
+                f"the known stages are {', '.join(sorted(known))}."
+            )
     if live:
         _require_live()
         if stage is None and getattr(settings, "DEV_STAGE_BUDGETS_PATH", None):
@@ -122,28 +162,49 @@ def run(
     anchor, revision = _anchor(trip_id)
     asset_ref = _asset_ref(asset)
     try:
-        done = runtime.completer_of_mode(fixtures=directory)
+        # The fixture completer is asked for by name: --offline never builds
+        # the paid client, not even in a live-mode process -- the road that
+        # chooses by mode would build it and drop the fixtures.
+        done = runtime.default_completer() if live else runtime.fixture_completer(directory)
         handler = l1_job.make_handler(done)
-    except ValueError as error:
+    except (ValueError, ImproperlyConfigured) as error:
+        # A configuration that cannot be read (a ``ConfigError`` of the
+        # gateway, an ``ImproperlyConfigured`` of Django) says why here.
         raise CommandError(str(error)) from None
     # The one job of this process runs under the handler the gate made, with
     # the completer it built: what the start registered is put back after.
     # The stage frame is entered before the job is queued: under the eager
-    # adapter the queue's own delivery runs the job here.
-    with (
-        job_registry.handed(l1_job.OPERATION, handler),
-        runtime.stage(stage) if stage is not None else nullcontext(),
-    ):
-        job, _made = jobs_services.enqueue(
-            # What ``enqueue`` needs of a trip: its id, and the revision it is
-            # in -- read above from the trip's own row.
-            SimpleNamespace(pk=anchor, current_revision=revision),
-            operation=l1_job.OPERATION,
-            payload={"asset_ref": asset_ref},
-        )
-        runner.execute(str(job.pk))
-
-    row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
+    # adapter the queue's own delivery runs the job here. The mid-run roads
+    # -- enqueue's 409, the read's 404, a database error -- end in a
+    # CommandError that says why, never in a traceback.
+    try:
+        with (
+            job_registry.handed(l1_job.OPERATION, handler),
+            runtime.stage(stage) if stage is not None else nullcontext(),
+        ):
+            job, made = jobs_services.enqueue(
+                # What ``enqueue`` needs of a trip: its id, and the revision
+                # it is in -- read above from the trip's own row.
+                SimpleNamespace(pk=anchor, current_revision=revision),
+                operation=l1_job.OPERATION,
+                payload={"asset_ref": asset_ref},
+            )
+            if made:
+                # This run asked the work. A job an earlier run made is left as it
+                # stands: the runner has ended it (or another worker holds it),
+                # and its rows below are that run's -- the document says so
+                # (ruling N3 of the live gate of 2026-12-10), and a person asks
+                # it again through the jobs API's retry, never through the gate.
+                runner.execute(str(job.pk))
+            row = jobs_services.job_payload(SimpleNamespace(pk=job.pk))
+    except ApiError as error:
+        raise CommandError(f"the job could not run: {error.message} ({error.code}).") from None
+    except DatabaseError as error:
+        # The kind of failure alone, as the runner says it: a message of the
+        # driver may hold an address.
+        raise CommandError(
+            f"the database did not answer for the job ({type(error).__name__})."
+        ) from None
     kept = (
         PhotoAnalysis.objects.filter(trip_id=anchor, asset_ref=asset_ref)
         .order_by("created_at", "id")
@@ -155,16 +216,24 @@ def run(
         "stage": stage,
         "trip": anchor,
         "asset": asset_ref,
+        "asked_in_this_run": made,
         "job": {
             "id": row["id"],
             "status": row["status"],
             "attempts": row["attempts"],
             "code": row["error_code"],
+            "reason": row["reason"],
         },
         "analysis": {
             "id": None if kept is None else str(kept.id),
             "status": None if kept is None else kept.status,
             "failure": None if kept is None else kept.failure,
+            # True when this run's job succeeded and asked nothing: the
+            # analysis was already in force, so nothing was accepted by THIS
+            # run's calls and the exit stays at 1. A job that did not succeed
+            # is not reuse, whatever an older accepted row of other versions
+            # says.
+            "reused": bool(row["status"] == "succeeded" and not calls["calls"]),
         },
         "calls": calls["calls"],
         "calls_cost_usd": calls["cost_usd"],
@@ -216,8 +285,20 @@ class Command(BaseCommand):
         except ValueError as error:
             raise CommandError(str(error)) from None
         self.stdout.write(json.dumps(result, indent=2))
-        # A gate that did not prove an accepted analysis exits at 1, where a
-        # script alerts on it. The document is printed all the same: read the
-        # analysis row, never the exit alone.
-        if result["analysis"]["status"] != "accepted":
+        # A gate that did not prove an accepted analysis in THIS run exits at
+        # 1, where a script alerts on it -- an earlier run's accepted row is
+        # its own proof, not this run's. The proof is this run's job
+        # succeeding with its paid calls: a call the budget refuses leaves a
+        # call row and no analysis row, so a job that ended paused, failed or
+        # stale proves nothing, whatever older accepted row of other versions
+        # stands for the photo. A photo whose analysis was already in force
+        # (the job succeeded and asked nothing) exits at 1 too, and the
+        # document says so (``reused``). The document is printed all the
+        # same: read the analysis row, never the exit alone.
+        if not (
+            result["asked_in_this_run"]
+            and result["job"]["status"] == "succeeded"
+            and result["analysis"]["status"] == "accepted"
+            and result["calls"]
+        ):
             sys.exit(1)

@@ -277,7 +277,12 @@ def test_a_call_that_cannot_be_estimated_is_refused_before_it_is_made(snapshot, 
 
 
 def test_the_output_bounds_are_the_planning_values():
-    assert config.output_bound("l1") == 500
+    # Ruling N1 of the live gate of 2026-12-10 (run 4): five objects took the
+    # whole 500, the answer was cut off and the photo ended FAILED; 2000 is
+    # the ruled bound (ADR-0037). Pinned by the constant: the reservation and
+    # the estimated cost derive from it, never from a literal.
+    assert config.OUTPUT_TOKENS["l1"] == 2000
+    assert config.output_bound("l1") == config.OUTPUT_TOKENS["l1"]
     assert config.TEXT_OPERATIONS == ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
     assert set(config.OUTPUT_TOKENS) >= set(config.TEXT_OPERATIONS)
     assert all(bound >= 100 for bound in config.OUTPUT_TOKENS.values())
@@ -486,6 +491,42 @@ def test_verify_names_every_problem_at_once():
     text = str(caught.value)
     assert text.startswith("Invalid model configuration:\n- ")
     assert "- RUNWARE_BASE_URL:" in text and "- RUNWARE_MODEL_L3:" in text
+
+
+def test_a_call_timeout_that_is_not_a_positive_number_is_refused_at_the_start():
+    """(the live run of 2026-12-10) The seconds one call of the gateway may
+    take are the deployment's (``RUNWARE_TEXT_TIMEOUT_SECONDS``,
+    ``RUNWARE_VISION_TIMEOUT_SECONDS``, read by the transport at its start):
+    a value that is not a positive number is refused when Django starts, as
+    the rest of what the gateway reads is. A setting that is absent stands at
+    the transport's own constant."""
+    assert config.problems(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=240.5)) == []
+    assert config.problems(namespace(RUNWARE_VISION_TIMEOUT_SECONDS=90)) == []
+
+    problems = config.problems(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=0))
+    assert problems == ["RUNWARE_TEXT_TIMEOUT_SECONDS: a positive number of seconds, got 0"]
+
+    problems = config.problems(
+        namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=-3, RUNWARE_VISION_TIMEOUT_SECONDS="long")
+    )
+    assert len(problems) == 2
+    assert problems[0].startswith("RUNWARE_TEXT_TIMEOUT_SECONDS")
+    assert problems[1] == "RUNWARE_VISION_TIMEOUT_SECONDS: a positive number of seconds, got 'long'"
+    with pytest.raises(ImproperlyConfigured, match="RUNWARE_TEXT_TIMEOUT_SECONDS"):
+        config.verify(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=0))
+
+
+def test_an_unreadable_snapshot_does_not_swallow_a_bad_timeout(tmp_path):
+    """(L9) The timeout check runs whatever the snapshot says: with a
+    snapshot that cannot be read AND a timeout that is not a positive number,
+    both problems are named (today the early return for the unreadable
+    snapshot ended the check before the timeout)."""
+    missing = tmp_path / "missing.json"
+    problems = config.problems(
+        namespace(MODEL_CONFIG_PATH=missing, **LIVE, RUNWARE_TEXT_TIMEOUT_SECONDS=0)
+    )
+    assert any(line.startswith("MODEL_CONFIG_PATH") for line in problems)
+    assert "RUNWARE_TEXT_TIMEOUT_SECONDS: a positive number of seconds, got 0" in problems
 
 
 # --- As real processes: the start-up ------------------------------------------------------

@@ -352,6 +352,21 @@ def test_an_output_cut_off_twice_is_refused_and_never_accepted(snapshot):
     assert len(script.requests) == 2
 
 
+def test_the_truncated_sentence_asks_for_the_complete_object_and_a_shorter_one():
+    """(ruling N2a of the live gate of 2026-12-10, run 4) A complete, correct
+    answer was cut off by the bound, the repair was asked with a sentence that
+    only said "Return the complete object" -- and the model, that could not
+    fit the answer in the bound once, answered ``{}``. The sentence asks for
+    the COMPLETE object and says to make it shorter -- fewer objects and
+    observations -- if it must be, to fit."""
+    _data, problems = completer.judge(answer(GOOD[:-1], finish_reason="length"), "l5_review")
+    [problem] = problems
+    assert problem.code == "truncated"
+    assert "Return the complete object" in problem.message
+    assert "make it shorter" in problem.message
+    assert "fewer objects and observations" in problem.message
+
+
 # --- 3. What the transport raises ----------------------------------------------------------
 
 
@@ -1949,6 +1964,18 @@ def test_the_repair_note_is_concise():
         lines[-1] == "- ... and 10 more problems"
         and len(lines) == completer.MAX_REPAIR_PROBLEMS + 2
     )
+
+
+def test_the_repair_note_lists_each_distinct_problem_once():
+    """(ruling N2b of the live gate of 2026-12-10, run 4) The refused ``{}``
+    was reported once per required field of the schema -- five identical
+    ``missing: …`` lines went into the note, five chances for the model to
+    read the problem as five. The note lists each DISTINCT problem once."""
+    problem = Problem("$", "missing_field", "missing: asset_id, description, observations")
+    note = completer.repair_note([problem] * 5)
+    lines = note.splitlines()
+    assert lines[0] == completer.REPAIR_HEAD
+    assert lines[1:] == [f"- {problem.path}: {problem.code}: {problem.message}"]
 
 
 def test_a_paid_transport_without_a_guard_is_not_wrapped():
