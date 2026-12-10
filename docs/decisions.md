@@ -2259,9 +2259,11 @@ that the trip context cost no steps, and that an empty plan was accepted.
     attempt, the repair included (`still_held`), so a trip edited while
     a refused attempt was on its way pays for no repair; and a refusal
     the gateway pauses or waits on keeps no failure row — a wait or a
-    refusal of the budget paid nothing the job could use, and an answer
-    the gateway accepted (`result_accepted`) is kept on the checkpoint
-    for the next delivery.
+    refusal of the budget paid nothing the job could use;
+    `result_accepted` means a call of this job was paid for and accepted
+    already: the gateway refuses the second payment, the job pauses for a
+    person and keeps no failure row; the answer is used only from the
+    checkpoint, where the attempt that paid it wrote it.
 
 **Consequences.** The interview starts only from a plan that fits the
 budget its revision keeps, and every later change of the photos, of the

@@ -288,10 +288,13 @@ moved-revision test is gone, and that test now asserts the 409 of the
 hook — `assert caught.value.details == {"revision": 2,
 "expected_revision": 1}` (the line that proves the 409 is the hook's);
 and `docs/decisions.md` item 13 says exactly what was paid for: a wait
-or a refusal of the budget paid nothing the job could use, while an
-answer the gateway accepted (`result_accepted`) is kept on the
-checkpoint for the next delivery. Green: the five tests of the kept
-answer and the moved revision — 5 passed, 47 deselected, exit 0.
+or a refusal of the budget paid nothing the job could use;
+`result_accepted` means a call of this job was paid for and accepted
+already: the gateway refuses the second payment, the job pauses for a
+person and keeps no failure row; the answer is used only from the
+checkpoint, where the attempt that paid it wrote it. Green: the five
+tests of the kept answer and the moved revision — 5 passed, 47
+deselected, exit 0.
 
 L1 — the records (this commit): the fourth round's claims corrected
 (lines 15-16 name the round's head and its start `6a71d0c`; M1's "45
