@@ -130,7 +130,11 @@ def broker(monkeypatch, settings) -> list[str]:
     Queuing a job hands the id of the job over to this list and nothing runs
     by itself — not eagerly, not in the process. A test hands a message to a
     worker itself, with ``tasks.run(job_id)``, as a worker process receives
-    it. The list is what was handed over: the messages of the test.
+    it. The list is what was handed over: the messages of the test. One
+    exception, of the whole suite: the message of a job of an operation in
+    ``HELD_BACK`` (``tests.conftest.py`` -- the extraction of L4) is held
+    back by the suite's rule before it is made, and never reaches this
+    list; the fixture ``handed_over`` holds its id.
     """
     settings.JOBS_EAGER = False
     handed: list[str] = []

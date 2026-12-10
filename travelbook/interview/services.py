@@ -23,7 +23,8 @@ funnel when the funnel starts and shows its first prompt, and a reload or a
 second tab gets the same interaction, with the same ``question_version``. An
 answer must name the interaction and the version that are current. The same
 command sent again under its idempotency key is answered with its first result,
-marked ``"replayed": True``, and stores nothing twice; the same key with
+marked ``"replayed": True``, and stores nothing twice -- only ``job_state``,
+when the result carries it, is read again as it stands now; the same key with
 another body is 409.
 
 What an option would make stays inside the option until a person chooses it.
@@ -988,7 +989,8 @@ def answer(
     extractions of the trip stand when the answer ended a boundary of the
     interview -- a funnel of it ended here, or the person gave words of their
     own --, and None when it did not (PR-13). A command sent again under its
-    key is answered with its first result, marked ``"replayed": True``.
+    key is answered with its first result -- ``job_state`` as it stands now,
+    a reading and not a stored result --, marked ``"replayed": True``.
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
     wrong type or a key that is not a key; 409 ``stopped`` after a stop, for a
@@ -1189,7 +1191,9 @@ def story(
     answer ``{"answer_id", "job_state"}``, where ``job_state`` is where the
     extractions of the trip stand now (PR-13): the story is extracted, and
     nothing of the interview is resumed for it. The command sent again under
-    its key is answered with its first result, marked ``"replayed": True``. It
+    its key is answered with its first result -- ``job_state`` as it stands
+    now, a reading and not a stored result --, marked ``"replayed": True``.
+    It
     counts as no question: nothing is reserved and nothing displayed. It may
     arrive while the interview is stopped -- before it began or after it ended
     as well -- and is kept then too, without resuming anything.

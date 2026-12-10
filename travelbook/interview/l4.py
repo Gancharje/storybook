@@ -1503,11 +1503,11 @@ def extraction_state(trip) -> dict[str, Any]:
     the operation -- ended or waiting, with what the person can do about it.
 
     What waits is what the newest boundary named, and no applied extraction
-    lists: an answer given after the last boundary is not counted until the
-    boundary that ends its stage names it. The name of a boundary is the
+    lists: an answer given after the last boundary is not counted until a
+    later boundary names it. The name of a boundary is the
     payload of the newest job of the operation, one row read once. A trip
-    whose boundary enqueued no job yet has no smallest boundary: the state
-    then reads the store alone, every uncovered answer, as it did before the
+    whose boundary asked for no job yet is read from the store alone: every
+    uncovered answer waits, as it did before the
     job of the operation existed. Answers wait behind a failure only while
     the failed run is the newest thing that happened and no attempt is
     scheduled: a retry the runner has put on the clock keeps them merely

@@ -8,10 +8,12 @@ stood in for by ``tests.l1.Gateway``, which runs the validators the layer gave
 it -- the extraction is validated exactly as ``gateway.complete`` would. No
 model is called.
 
-The runner of PR-05 is not in this base: a job is what ``jobs.interface`` hands
-over, and the tests build the payload a boundary names with the production
-function itself (``l4_job.payload_of``), the one the boundary hands the
-runner's enqueue.
+The runner of PR-05 is in this base, and no test delivers the job of L4 by
+itself (``tests.conftest``, ``HELD_BACK``): the tests build the payload a
+boundary names with the production function itself (``l4_job.payload_of``),
+the one the boundary hands the runner's enqueue, and a test that wants the
+road hands the messages that were held back to a worker itself
+(``deliver``).
 """
 
 from __future__ import annotations
