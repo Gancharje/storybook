@@ -273,10 +273,11 @@ def test_the_callout_budget_is_pinned_against_the_renderer_itself():
 
 def test_the_matcher_takes_the_renderer_budget_whole():
     """The budget is ``artwork.graphics.callout_budget`` taken whole, not a
-    mirror kept beside it: at a second size the old mirror's coarse
-    per-letter count answered one character more a line than the renderer's
-    measured prose unit (47 against 46 at 200 x 48), and the module defines
-    no private callout numbers of its own."""
+    mirror kept beside it. The renderer's own numbers are pinned: at
+    200 x 48 five lines, 230 characters -- 46 a line, where the old
+    mirror's coarse per-letter count answered one character more -- and the
+    matcher's take is that same quotient, so a change in the renderer's
+    measure shows here. The module defines no private callout numbers."""
     big = library.Slot(
         id="call",
         rect=Rect(0.0, 0.0, 200.0, 48.0),
@@ -285,8 +286,8 @@ def test_the_matcher_takes_the_renderer_budget_whole():
         z_index=0,
     )
     budget = callout_budget(big.rect.w, big.rect.h)
-    assert budget.lines >= 1 and budget.chars > budget.lines
-    assert matcher.callout_text_budget(big) == (budget.chars // budget.lines, budget.lines)
+    assert (budget.lines, budget.chars) == (5, 230)
+    assert matcher.callout_text_budget(big) == (46, 5)
     assert [name for name in vars(matcher) if name.startswith("_CALLOUT")] == []
 
 
@@ -395,7 +396,9 @@ def test_a_must_use_that_sorts_last_is_still_placed():
 
 def test_a01_and_a02_are_alternatives_for_one_unit():
     """The hero-based family keeps two genuinely different layouts; the same
-    unit matches both choices (AC18's compatible variation)."""
+    unit matches both choices (AC18's compatible variation) -- the same
+    eight slots filled, in each template's own order, at the same search
+    cost."""
     unit = matcher.Unit(id="unit", kind="topic")
     seen = []
     for template_id in ("A01", "A02"):
@@ -404,7 +407,28 @@ def test_a01_and_a02_are_alternatives_for_one_unit():
         result = matcher.match_unit(unit, template, candidates)[0]
         assert matched(result), (template_id, result.reason)
         seen.append(result)
-    assert len({result.template_id for result in seen}) == 2
+    assert [result.template_id for result in seen] == ["A01", "A02"]
+    assert [p.slot_id for p in seen[0].placements] == [
+        "title",
+        "header",
+        "hero",
+        "impression",
+        "d1",
+        "d2",
+        "d1_caption",
+        "d2_caption",
+    ]
+    assert [p.slot_id for p in seen[1].placements] == [
+        "title",
+        "header",
+        "hero",
+        "d1",
+        "d1_caption",
+        "d2",
+        "d2_caption",
+        "impression",
+    ]
+    assert [result.nodes for result in seen] == [8, 8]
 
 
 def test_a_must_use_that_fits_nowhere_is_named():
@@ -951,29 +975,34 @@ def test_the_fill_bound_refuses_exactly_the_defective_places_band():
     at 21.6% of their band (M01 `map_only.edition`); the defective pair the
     second review of PR-25 recorded -- one T09 line in the 150 mm places band
     of M01 `places_only` -- reaches 7.5% even at the contract's top. The
-    eighth sits between them; the sweep proves no other bounded pair of the
-    whole library falls below it."""
+    eighth sits between them; the sweep asks the matcher itself -- a
+    not-ready candidate of every bounded text pair against the text producer
+    of this build -- instead of re-implementing the formula, and the
+    matcher refuses exactly that one pair of the whole library and no
+    other."""
     import re
 
     range_of = re.compile(r"(\d+)\s*[–-]\s*(\d+)")
     below = []
     for template_id in ALL_IDS + NEW_IDS + BOOK_IDS:
         template = library.template(template_id)
+        unit = matcher.Unit(id="probe", kind=template.kinds[0] if template.kinds else "topic")
+        profile = Profile(("text",))
         for variant_id in template.variant_ids():
             for page in range(template.page_count):
                 for slot in template.variant_slots(variant_id, page=page):
                     if slot.owned or not slot.is_text:
                         continue
-                    spec = library.text_spec(slot, slot.style or "body")
-                    line_mm = spec.leading_pt * 25.4 / 72
-                    for component_type, _role in slot.pairs:
-                        entry = registry.get(component_type)
-                        found = range_of.search(entry.format_geometry or "")
-                        if not found:
+                    for component_type, role in slot.pairs:
+                        if library.slot_kind(component_type) != "text":
                             continue
-                        top = int(found.group(2))
-                        fill = top * line_mm / slot.rect.h
-                        if fill < matcher.MIN_CONTRACT_FILL - 1e-9:
+                        entry = registry.get(component_type)
+                        if not range_of.search(entry.format_geometry or ""):
+                            continue  # a budget type is never refused by the bound
+                        candidate = matcher.Candidate(
+                            id="probe", type=component_type, role=role, ready=False
+                        )
+                        if not matcher._feasible(slot, candidate, unit=unit, profile=profile):
                             below.append((template_id, variant_id, slot.id, component_type))
     assert below == [("M01", "places_only", "places", "T09")]
 
