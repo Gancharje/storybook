@@ -749,9 +749,9 @@ def test_no_secondary_choice_is_drawn_when_the_plan_offers_none(monkeypatch, en_
 
 def test_an_unknown_skip_status_is_not_drawn_and_not_sent(monkeypatch, session, en_trip):
     """A status the page does not know draws no button and is not the page's
-    word to send: the form refuses it, and the session is not asked. The real
-    session always shows ``skip`` on every question; an unknown status is a
-    defensive state, built here by hand."""
+    word to send: the form itself refuses the shape of the request, and the
+    session is not asked. The real session always shows ``skip`` on every
+    question; an unknown status is a defensive state, built here by hand."""
     standin.install(monkeypatch, UnknownSkip())
     client = page_client(en_trip.owner)
     page = screen(en_trip, client)
@@ -760,7 +760,7 @@ def test_an_unknown_skip_status_is_not_drawn_and_not_sent(monkeypatch, session, 
     fields = page.fields("answer")
     response = client.post(page_url(en_trip, "answer"), {**fields, "status": "finish"})
     assert response.status_code == 302
-    assert response.url == page_url(en_trip, "?after=invalid")
+    assert response.url == page_url(en_trip, "?after=refused")
     assert "answer" not in [name for name, _given in session.calls]
 
 
@@ -960,14 +960,17 @@ def test_a_text_the_eye_can_read_is_sent_as_typed(session, en_trip):
 
 
 def test_a_text_of_invisible_characters_alone_is_an_empty_answer(session, en_trip):
-    """Characters nobody can see are no answer and no story: the forms
-    refuse them as empty, and the session is not asked."""
+    """Characters nobody can see are no answer and no story. An answer of
+    nothing but them holds nothing after the page takes them out: what is left
+    is sent, and the session says it is empty; a story of them alone is
+    refused by the form itself, as the empty story it is."""
     client = page_client(en_trip.owner)
     fields = screen(en_trip, client).fields("answer")
     response = client.post(page_url(en_trip, "answer"), {**fields, "text": "\u00ad\u200b\u0007"})
     assert response.status_code == 302
     assert response.url == page_url(en_trip, "?after=invalid")
-    assert "answer" not in [name for name, _given in session.calls]
+    assert "answer" in [name for name, _given in session.calls]
+    assert not session.stored
 
     fields = screen(en_trip, client).fields("story")
     response = client.post(page_url(en_trip, "story"), {**fields, "text": "\u00ad\u200b"})
@@ -1374,13 +1377,17 @@ def test_an_unknown_choice_is_refused_and_the_screen_says_so(session, owner, lan
     assert page.fields("answer")["interaction_id"] == standin.FIRST  # the same question
 
 
-def test_a_screen_with_nothing_chosen_says_so_without_asking_the_session(session, en_trip):
+def test_a_screen_with_nothing_chosen_is_refused_by_the_session(session, en_trip):
+    """An answer with nothing in it is refused where the contract refuses it —
+    in the session, whose word the page says: nothing is asked of a screen it
+    cannot answer, nothing is stored, and the calm notice is all that comes
+    back."""
     client = page_client(en_trip.owner)
     response = send(client, en_trip, "answer")
     assert response.status_code == 302
     assert response.url == page_url(en_trip, "?after=invalid")
-    # The form said it; the session was not asked to store an empty answer.
-    assert "answer" not in [name for name, _given in session.calls]
+    assert "answer" in [name for name, _given in session.calls]
+    assert not session.stored
     assert landed(client, en_trip, response).notices() == [WORDS["en"]["invalid"]]
 
 
@@ -1403,28 +1410,31 @@ def test_a_screen_with_nothing_chosen_says_so_without_asking_the_session(session
     ],
     ids=["skip+text", "chip+skip", "chip+text", "photo+text", "chip+photo", "skip+photo"],
 )
-def test_an_answer_of_two_kinds_is_refused_and_nothing_reaches_the_session(
+def test_an_answer_of_two_kinds_is_refused_by_the_session(
     session, en_trip, walked, extra, where
 ):
-    """One kind per answer: what a form sends besides its one kind is refused
-    on the page, before the session is asked. Typed words are not thrown
-    away: they come back once — in their field where the question asks for
-    one, said to be copied where it does not."""
+    """One kind per answer (spec/01) is the session's own rule, not the
+    form's: a second kind sent beside the one that was chosen reaches the
+    session, which refuses it, naming what was sent besides — and the page
+    says the refusal in its own words. Typed words are not thrown away: they
+    come back once — in their field where the question asks for one, said to
+    be copied where it does not."""
     client = page_client(en_trip.owner)
     for _ in range(walked):
         answer_something(client, en_trip)
     fields = screen(en_trip, client).fields("answer")
     before = len(session.calls)
     response = client.post(page_url(en_trip, "answer"), {**fields, **extra})
-    assert "answer" not in [name for name, _given in session.calls[before:]]
+    # The refusal is the session's: it was asked, and stored nothing of it.
+    assert "answer" in [name for name, _given in session.calls[before:]]
     assert len(session.stored) == walked
     assert response.status_code == (422 if where != "redirect" else 302)
     if where == "redirect":
-        assert response.url == page_url(en_trip, "?after=mixed")
-        assert landed(client, en_trip, response).notices() == [WORDS["en"]["mixed"]]
+        assert response.url == page_url(en_trip, "?after=invalid")
+        assert landed(client, en_trip, response).notices() == [WORDS["en"]["invalid"]]
         return
     page = Screen(response.content.decode("utf-8"))
-    said = WORDS["en"]["mixed"]
+    said = WORDS["en"]["invalid"]
     if where == "unsent":
         said = f"{said} {WORDS['en']['unsent']} {extra['text']}"
     assert page.notices() == [said]
@@ -1737,13 +1747,15 @@ def test_every_notice_is_written_in_the_language_of_the_trip(monkeypatch, sessio
     client = page_client(trip.owner)
     words = WORDS["ru"]
 
-    # A choice the question does not offer; and an answer of two kinds.
+    # A choice the question does not offer; and a second kind sent beside a
+    # skip — the session's own refusals (422 ``invalid_input``), said in the
+    # page's words.
     response = send(client, trip, "answer", option_ids="made-up-by-the-browser")
     assert response.url == page_url(trip, "?after=invalid")
     assert landed(client, trip, response).notices() == [words["invalid"]]
     response = send(client, trip, "answer", option_ids="light", status="skip")
-    assert response.url == page_url(trip, "?after=mixed")
-    assert landed(client, trip, response).notices() == [words["mixed"]]
+    assert response.url == page_url(trip, "?after=invalid")
+    assert landed(client, trip, response).notices() == [words["invalid"]]
 
     # The words of the session itself are said in the page's own: a code the
     # page does not know, and the session's own 429.
