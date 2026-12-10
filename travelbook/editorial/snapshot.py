@@ -681,10 +681,13 @@ def supplied_in(node: object, skip: tuple[str, ...] = ()) -> frozenset[Ref]:
 
 def identity_of(item: object, collection: str) -> Ref | None:
     """The reference a record of a collection is known by: the first typed
-    reference of the collection's kind that it carries, or None."""
+    reference of the collection's kind that it carries, or None. The trip
+    context is no collection of its own; its rows are answers."""
     if not isinstance(item, dict):
         return None
-    wanted = COLLECTIONS[collection]
+    wanted = COLLECTIONS.get(collection) or _KIND_OF_LIST.get(collection)
+    if wanted is None:
+        return None
     for key, value in item.items():
         if reference_key(key):
             for member in value if isinstance(value, list) else [value]:
@@ -916,6 +919,22 @@ class Snapshot:
         for key in (*COLLECTIONS, PROTECTED, EXCLUDED):
             if self.data.get(key) is not None and not isinstance(self.data[key], list):
                 problems.add(f"$.{key}", "type", "must be a list")
+        # The trip context is a list of answer rows (PR-15 builds it so): a
+        # shape that is no list cannot be read around, and a row that names
+        # no record of its kind is not a row of the corpus. Both are refused
+        # here, before anything is asked of an owner or of the model.
+        frame = self.data.get("trip_context")
+        if frame is not None and not isinstance(frame, list):
+            problems.add("$.trip_context", "type", "must be a list of answer rows")
+        elif isinstance(frame, list):
+            for index, row in enumerate(frame):
+                if identity_of(row, "trip_context") is None:
+                    problems.add(
+                        f"$.trip_context[{index}]",
+                        "ref",
+                        "the answer row names no record of its kind: a row of the trip "
+                        "context is known by the typed reference of an answer",
+                    )
         for key, value, where, container, _draft in members(self.data):
             # A string member, and every string item of a list member: an
             # address is refused at the place it stands, index named.

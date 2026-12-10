@@ -37,6 +37,7 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Target, Verdict
 from travelbook.editorial import refs as editorial_refs
 from travelbook.editorial import services
+from travelbook.editorial import snapshot
 from travelbook.editorial.assembly import build_input, prompt_version
 from travelbook.editorial.handlers import plan_handler
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
@@ -59,14 +60,18 @@ FIXTURES = handoff.FIXTURES / "editorial"
 CALL = uuid.UUID("79f1e8d2-6f6a-4d0b-9d3e-0f4c1f2a5b01")
 PHRASE = "a passphrase chosen for a test account"
 SPARSE_PLAN = "Вкусы и маленькие встречи"
-# The kinds that have an owner on this branch: the records of knowledge and
-# the catalog (PR-02, PR-03) and the photos of trips (PR-04). PR-15 names no
-# record of the others in its snapshots either, and the owners it will add
-# (answer, topic, funnel) are its integration.
+# The kinds that have an owner on this head: the records of knowledge and
+# the catalog (PR-02, PR-03), the photos of trips (PR-04), and -- the
+# integration of the snapshot lane brought them -- the answers (PR-11) and
+# the topics (PR-09), whose owners answer at start-up on the base. The
+# records of a funnel are answered by no one: a funnel is named inside its
+# plan, and the trip context is the reserved scope, asked of no resolver.
 OWNED_KINDS = (
     "asset",
     "observation",
     "object",
+    "topic",
+    "answer",
     "claim",
     "memory",
     "request",
@@ -1296,6 +1301,57 @@ def test_a_dict_shaped_trip_context_with_a_refused_answer_sends_no_text(trip, re
         plan_handler(completer, lambda *_: shaped)(claimed(trip))
     assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
     assert caught.value.details["problems"][0]["path"] == "$.trip_context"
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_the_real_snapshot_of_a_trip_is_read_as_the_input_of_the_plan(trip):
+    """PR-15's builder produces the input the handler reads: the document of
+    a real trip -- its trip_context a list of answer rows -- is accepted to
+    the point of the call, and what is sent carries the real corpus. The
+    plan of the example names records of the synthetic fixtures; the real
+    trip supplies none of them, and the answer is refused after the call --
+    what the test reads is what was sent."""
+    completer = Completer(handoff.example("l5_plan"), CALL)
+
+    def build(trip_asked, revision):
+        return snapshot.build(trip_asked, revision=revision).document
+
+    with pytest.raises(ApiError):
+        plan_handler(completer, build)(claimed(trip))
+    (prompt, _asked_trip, _job, _schema, _validate) = completer.asked[0]
+    sent = json.loads(prompt.user)
+    assert sent["trip_context"] == []
+    assert sent["raw_answers"] == []
+    assert "photo_descriptions" in prompt.user
+
+
+def test_a_trip_context_that_is_no_list_is_refused(trip):
+    """The trip context is a list of answer rows: any other shape cannot be
+    read around, and is refused before the call, with nothing asked and
+    nothing stored."""
+    shaped = rich() | {"trip_context": {"answer_ref": "answer:t01", "text": "Ехали на четыре дня."}}
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: shaped)(claimed(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["path"] == "$.trip_context"
+    assert completer.asked == []
+    assert EditorialPlan.objects.count() == 0
+
+
+def test_a_trip_context_row_without_its_identity_is_refused(trip):
+    """A row of the trip context is known by the typed reference of its own
+    kind: one that carries no reference of an answer is refused, whatever
+    its other fields, before anything is asked."""
+    anonymous = rich() | {
+        "trip_context": [{"text": "Ехали на четыре дня.", "status": "answered"}]
+    }
+    completer = Completer(rich_plan(), CALL)
+    with pytest.raises(ApiError) as caught:
+        plan_handler(completer, lambda *_: anonymous)(claimed(trip))
+    assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
+    assert caught.value.details["problems"][0]["path"] == "$.trip_context[0]"
     assert completer.asked == []
     assert EditorialPlan.objects.count() == 0
 
