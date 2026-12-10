@@ -1325,6 +1325,20 @@ def test_the_ranking_is_stable_and_prefers_the_authorized_forms():
     assert ranked_all_units() == ["A01", "A02", "A03"]  # stable ids when all else ties
     assert ranked_all_units() == ranked_all_units()  # the same inputs, the same order
     assert ranked_all_units(preference=("A03",))[0] == "A03"  # L5-authorized forms first
+    # The first assertion alone would not pin the stable-id TERM: a stable
+    # sort keeps the handed order, which is this test's own A01-A02-A03, so
+    # the term could vanish and the line stay green. Handed in another order
+    # the same three results still come out ordered by the id -- red with
+    # the id term deleted from the key.
+    scrambled = []
+    for template_id in ("A02", "A03", "A01"):
+        template = library.template(template_id)
+        scrambled.extend(matcher.match_unit(the_unit(template), template, an_a_pool(template_id)))
+    assert [result.template_id for result in matcher.ranked(tuple(scrambled))] == [
+        "A01",
+        "A02",
+        "A03",
+    ]
 
 
 def test_the_ranking_avoids_an_immediate_repeat_then_counts_recency():
