@@ -36,8 +36,7 @@ from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Target, Verdict
 from travelbook.editorial import refs as editorial_refs
-from travelbook.editorial import services
-from travelbook.editorial import snapshot
+from travelbook.editorial import services, snapshot
 from travelbook.editorial.assembly import build_input, prompt_version
 from travelbook.editorial.handlers import plan_handler
 from travelbook.editorial.models import EditorialPlan, NarrativeText, NarrativeUnit
@@ -761,9 +760,9 @@ def test_one_model_call_makes_one_plan(trip, owners):
         refs.register(kind, in_force_anywhere)
     # A call belongs to one trip and one input; the refusal names the path.
     strangers = [(another_trip(), handoff.example("l5_plan"), None), (trip, rich_plan(), rich())]
-    for stranger_trip, plan, snapshot in strangers:
+    for stranger_trip, plan, snapshot_data in strangers:
         with pytest.raises(ApiError) as caught:
-            apply(stranger_trip, plan, snapshot)
+            apply(stranger_trip, plan, snapshot_data)
         error = caught.value
         assert (error.code, error.status) == ("invalid_contract", 422)
         assert error.details["problems"][0]["path"] == "$.model_call_id"
@@ -1113,7 +1112,9 @@ def test_the_database_refuses_a_unit_or_a_text_that_breaks_its_rules(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_handler_asks_the_model_with_the_input_of_the_snapshot_and_stores_the_plan(trip, broker):
+def test_the_handler_asks_the_model_with_the_input_of_the_snapshot_and_stores_the_plan(
+    trip, broker
+):
     completer = Completer(handoff.example("l5_plan"), CALL)
     asked_for = []
 
@@ -1347,11 +1348,10 @@ def test_a_list_of_key_shaped_strings_in_the_real_snapshot_is_refused_at_the_ite
     with pytest.raises(ApiError) as caught:
         plan_handler(completer, lambda *_: built)(claimed(trip))
     assert (caught.value.code, caught.value.status) == ("invalid_input", 422)
-    assert caught.value.details["problems"][0]["path"] == (
-        "$.photo_descriptions[0].thumbnails[0]"
-    )
-    assert "shaped like a key of the private storage" in (
-        caught.value.details["problems"][0]["message"]
+    assert caught.value.details["problems"][0]["path"] == ("$.photo_descriptions[0].thumbnails[0]")
+    assert (
+        "shaped like a key of the private storage"
+        in (caught.value.details["problems"][0]["message"])
     )
     assert completer.asked == []
     assert EditorialPlan.objects.count() == 0
@@ -1377,9 +1377,7 @@ def test_a_trip_context_row_without_its_identity_is_refused(trip, broker):
     """A row of the trip context is known by the typed reference of its own
     kind: one that carries no reference of an answer is refused, whatever
     its other fields, before anything is asked."""
-    anonymous = rich() | {
-        "trip_context": [{"text": "Ехали на четыре дня.", "status": "answered"}]
-    }
+    anonymous = rich() | {"trip_context": [{"text": "Ехали на четыре дня.", "status": "answered"}]}
     completer = Completer(rich_plan(), CALL)
     with pytest.raises(ApiError) as caught:
         plan_handler(completer, lambda *_: anonymous)(claimed(trip))

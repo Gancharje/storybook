@@ -79,7 +79,7 @@ from travelbook.contracts.loader import component_types, roles
 from travelbook.contracts.problems import Problem, Problems
 from travelbook.core import refs, storage
 from travelbook.core.errors import conflict, unprocessable
-from travelbook.core.refs import KINDS, Ref, TRIP_CONTEXT, valid_id
+from travelbook.core.refs import KINDS, TRIP_CONTEXT, Ref, valid_id
 from travelbook.core.storage import shaped_like_key
 from travelbook.interview import reading as interview_reading
 from travelbook.interview import refs as interview_refs
@@ -870,9 +870,7 @@ def _words_of_the_person(key: str, where: str, container: str) -> bool:
     """Whether the member is the person's own words, kept as they were typed:
     the text of an answer row, and the text of a correction -- the fields
     PR-15's builder leaves unscanned, whatever they carry."""
-    return key == "text" and (
-        container in _ANSWER_ROWS or where.endswith(".correction.text")
-    )
+    return key == "text" and (container in _ANSWER_ROWS or where.endswith(".correction.text"))
 
 
 def _an_address(text: str) -> bool:
@@ -1101,12 +1099,12 @@ class Snapshot:
 
 __all__ = [
     "BANDS",
-    "Built",
     "COLLECTIONS",
     "EXCLUDED",
     "KEYS",
     "MESSAGE",
     "PROTECTED",
+    "Built",
     "Snapshot",
     "build",
     "capabilities",

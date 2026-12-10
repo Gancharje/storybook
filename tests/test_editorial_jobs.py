@@ -89,12 +89,13 @@ def test_a_budget_refusal_pauses_the_job_and_keeps_no_failure_of_the_plan(trip, 
 def test_a_config_error_first_seen_in_the_job_is_a_failure_that_is_asked_again(
     trip, broker, handlers
 ):
-    """A configuration that only a call can discover -- the model setting of
-    the operation is blank, and start-up skips a blank one -- surfaces inside
-    the job. The runner keeps it as a plain failure and asks again, up to the
+    """A configuration that only a call can discover surfaces inside the
+    job. The runner keeps it as a plain failure and asks again, up to the
     attempts; the refusal came before any row and any reserve, so nothing is
     paid for the asking. (K6, read on PR-07's final wiring: ``gateway.apps``
-    verifies the readable configuration at the start; the case that remains
+    verifies the readable configuration at the start, and the maker of the
+    plan handler reads the model of the operation -- a blank setting is a
+    start-up mistake; the case that remains
     is this one, and it is retried, as PR-07's sync recorded.)"""
 
     def misconfigured(prompt, *, trip, job=None, schema=None, validate=None, still_held=None):

@@ -2154,3 +2154,56 @@ contract test on its real output and the owners of `answer`, `topic` and
 `funnel` are PR-15's integration; the reader's move to
 `editorial/reading.py` goes with it. Not in this round, and said so: the
 snapshot conventions of PR-15, PR-17 and PR-24.
+
+**Amended (the move onto PR-15's head `f640d72`, 2026-12-10; the
+integration list of the third review, and PR-17's seventh review F4, F5,
+F6, F9, F1 -- one item, one sentence).** The lane stands on PR-15's base
+now (backup `tb/backup-pr-16-pre-b15` at `d5e0acb`), and the items are
+held here. I1: PR-15 keeps no key set -- her builder scans every text it
+places and empties an address by her own grammar, the person's words
+exempt -- and the reader keeps that rule (one copy, hers), the guessed
+`STRUCTURAL_KEYS` gone. I2: `trip_context` as PR-15 really builds it -- a
+list of answer rows -- is accepted to the point of the call, and a shape
+that is no list, or a row that names no record of its kind, is refused
+before anything is asked. I3: the owners the integration brought
+(`asset`, `answer`, `topic`) are named in the table of the owners of
+`core.refs`, the funnel of the trip context is the reserved scope asked
+of no resolver, and the read of the input is one query per kind, held to
+fourteen queries for two hundred photos by the base's own test on this
+head. I4: `protected_refs` are of in-force records only by PR-15's own
+functions (`_person_refs` -- an exclusion over a protection, a protection
+of what no longer stands named among the diagnostics), no second
+definition of hers here; proven by her test, no code changed. I5: the
+contract test of the plan's input on PR-15's real output -- the real
+document accepted to the call -- and the list rule of U1 on that shape,
+lists of file keys included, refused at the item. I6a: the checkpoint of
+the plan keeps `prompt_version`, and a kept answer of another version is
+not kept -- the model is asked again, and the answer is stored under the
+version it answered under. I6b: the fence of a paid call (`_held`) holds
+only when the lease is ours AND the trip stands in the revision the job
+was made for -- the base's `lease_is_ours` answers and the handler
+raises on it -- and a revision that moved before the call is not paid.
+I6c: a kept answer whose input has moved is not kept -- asked again from
+the input the job has now, instead of a 422 that every retry repeats and
+dead-ends the job with. I6d: the handler refuses to run inside a
+transaction (`RuntimeError` before the first paid call), with a test of
+the guard itself, and every test of this lane that enters the handler
+runs it the way the runner does -- outside the test's transaction -- no
+assertion dropped, none weakened. I6e: the deleted-trip test enters the
+handler -- the job is claimed while the trip stands, the trip is removed
+after, and the 409 the test reads is the handler's own, red under the
+ruled mutation. I7: the maker of the plan handler reads the model of the
+operation at the start -- a blank `RUNWARE_MODEL_L5` ends the
+registration with the makers' `ValueError`, nothing registered, never a
+per-job retry of a start-up mistake (the residual call-time
+configuration problems -- a model the snapshot does not list, or one
+without prices -- remain failures asked again, as item 12 has it).
+What is still open here: the `ready` of the app registers the handler
+with the unbuilt-snapshot stand-in -- binding
+`editorial.snapshot.build` into `l5_job.register` is the Lead's wiring
+call, and the reader stays a section of `editorial/snapshot.py` beside
+the builder (the ADR's earlier move to `editorial/reading.py` is not
+taken; the brief's items named no module move); and the base's gateway
+carries no `still_held` parameter, so the between-attempts lease check
+of the old base is not run -- the handler checks before the call and
+before the write, and the lazy completer forwards no such argument.

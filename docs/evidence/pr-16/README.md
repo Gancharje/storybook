@@ -352,3 +352,101 @@ engineering kit: PASS (275 files hygiene-scanned)     exit 0
 ```
 
 Full suite: not run locally, for CI.
+
+## 7. The move onto PR-15's head (`f640d72`) — this round
+
+The lane moved from `main` at `df872d1` onto `tb/pr-15-knowledge-snapshot` at
+`f640d72` (PR-08 … PR-15 on the rewritten base; backup branch
+`tb/backup-pr-16-pre-b15` at `d5e0acb`). The count of own commits: 26 before
+(`df872d1..HEAD`), 25 after (`f640d72..HEAD`) — the pure-formatting commit
+"formatting of the purge helper" replayed to nothing (its one line is in the
+merged `editorial/snapshot.py`), the rebase dropped it empty; every commit's
+content is in the tree, and every subject above `f640d72` is `PR-16`.
+
+Conflicts, and what each side wanted:
+
+- `travelbook/editorial/snapshot.py` (add/add, four commits): PR-15's base
+  keeps her snapshot BUILDER at this path; this lane's first commit added the
+  READER. Kept: the builder whole, the reader appended below in the same
+  module (the lane's own ADR left a move to `editorial/reading.py` open; the
+  brief's items name no module move, and one module keeps the readers' import
+  paths). The replayed commits' reader edits were already in the merged final
+  state — resolved to the final state each time.
+- `tests/test_core_refs.py`: the base's owner table names `topic` and
+  `answer` (PR-09, PR-11 own them at start-up); the lane's `unit` added.
+- `travelbook/contracts/checks.py`, `catalog/services.py`,
+  `knowledge/services.py`, `tests/test_knowledge.py`,
+  `tests/test_contracts.py` (the S1 commit): the rule of what the records
+  keep already lives on the base, its messages unified as "cannot be
+  stored"; the lane's copies and its table-test duplicate gave way, per the
+  third review's integration list.
+- `travelbook/jobs/services.py`: the base keeps her own `lease_is_ours`
+  (answers bool, `l4_job`'s read); the lane's raising duplicate gave way.
+- `docs/dependencies.md`: PR-15's row hers; PR-16's row this lane's,
+  compacted (the catch-up parenthesis is history now).
+
+The rename trap: every `from travelbook.*` name of the 26 own commits'
+files was checked against the new head (`manage.py check` 0 issues; the
+`ready` of the app registers `l5_plan`; all own modules import). One name
+was wrong in MEANING, not in spelling: the base's `lease_is_ours` answers,
+the lane's raised — repair commit `1cdc2b8` keeps the base's one read and
+the handler raises on it (`_held`); the lazy completer forwards no
+`still_held`, which the base's gateway does not take (the between-attempts
+check is the old base's gateway feature — open with the Lead).
+
+Migrations: `editorial` holds `0001_initial` alone (knowledge `0001`–`0009`
+on the base); its dependency names `trips 0001`; `makemigrations --check
+--dry-run` — no changes.
+
+The items (one commit each; red lines through `lanes/t2.sh`):
+
+- I1 (`2548300`): PR-15 keeps no key set — her builder scans every text and
+  empties an address by her own grammar (`_ADDRESS`, `_bare_host`), the
+  person's words (`text` of an answer row, `text` of a correction) exempt.
+  The reader keeps her rule; the guessed `STRUCTURAL_KEYS` is gone. Red:
+  3 failed (an address under `description`/`summary` was not refused);
+  green: 110 passed.
+- I2 (`a3477f3`): the real document accepted to the call; a `trip_context`
+  that is no list and a row that names no answer refused before the call.
+  Red: 2 failed (the malformed shapes were accepted; the plan then died at
+  validation); green: 75 passed (the file). The autouse owners stand-in
+  grew `topic` and `answer` — the base's owners answer at start-up and
+  refused the synthetic fixtures' records.
+- I3 (`56f2200`): the table of the owners names what the integration
+  brought (asset, answer, topic; funnel is answered by no resolver — a
+  funnel is named inside its plan, the trip context is the reserved scope),
+  and the read of the input is one query per kind: the base's own test
+  holds the builder to fourteen queries for two hundred photos, green on
+  this head.
+- I4: already true on the base — `editorial.snapshot._person_refs` keeps
+  `protected_refs` of in-force records only, an exclusion over a
+  protection; proven by her test (`test_a_hero_is_protected_until_
+  the_person_withdraws_it`), green, no code changed.
+- I5 (`112eb25`): the list rule (U1) on the real shape — a list of keys of
+  the private storage under any key of the real document is refused at the
+  item, its index in the path; green first (already held), no code changed.
+- I6a (`d4d38f7`): the checkpoint keeps `prompt_version`; a kept answer of
+  another version is not kept. Red: `KeyError: 'prompt_version'`; green:
+  2 passed (the neighbor replay test kept).
+- I6b (`5a3cd46`): the fence holds the revision too. Red: the prompt was
+  asked after the revision moved (the lease alone held); green: 3 passed.
+- I6c (`20b082e`): a kept answer of another input is asked again. Red:
+  the retry dead-ended `FAILED` (the 422 repeated); green: 4 passed.
+- I6d (`a9f8a76`): the handler refuses to run inside a transaction
+  (`RuntimeError` before the first paid call). Red: DID NOT RAISE with the
+  guard absent; green: the file's 80 passed — every test that enters the
+  handler now runs it the way the runner does
+  (`django_db(transaction=True)`), no assertion dropped, none weakened.
+- I6e (`9c69432`): the deleted-trip test enters the handler — the job is
+  claimed while the trip stands, the trip is removed after. Red under the
+  ruled mutation (the handler's checks removed: the prompt was asked);
+  green: 2 passed.
+- I7 (`ac8d46d`): the maker reads the model of the operation — a blank
+  `RUNWARE_MODEL_L5` ends the registration with the makers' `ValueError`,
+  nothing registered. Red: DID NOT RAISE; green: the file's 4 passed.
+
+Final proof, once, on the final state: the four test files the round
+changed — 230 passed, exit 0; `ruff check .` all clear; `ruff format
+--check .` 320 files already formatted; `makemigrations --check --dry-run`
+no changes; the two engineering-kit commands exit 0. Full suite: not run
+locally, for CI.

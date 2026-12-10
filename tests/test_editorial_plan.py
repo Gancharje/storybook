@@ -320,9 +320,7 @@ def test_an_address_under_any_field_the_builder_scans_is_refused(collection, fie
     problems = refused_snapshot(
         mutated(
             sparse(),
-            lambda s: s[collection][0].update(
-                {field: "смотрите https://example.test/дорога"}
-            ),
+            lambda s: s[collection][0].update({field: "смотрите https://example.test/дорога"}),
         )
     )
     assert problems == [
@@ -341,7 +339,11 @@ def test_the_text_of_a_correction_holding_an_address_is_left_alone():
     talking = mutated(
         sparse(),
         lambda s: s["claims"][0].update(
-            correction={"id": "cor:9", "action": "correct", "text": "вернее https://example.test/правда"}
+            correction={
+                "id": "cor:9",
+                "action": "correct",
+                "text": "вернее https://example.test/правда",
+            }
         ),
     )
     view = Snapshot(talking)
@@ -382,7 +384,9 @@ def test_a_list_of_key_shaped_strings_is_refused_at_the_item():
 
     addresses = mutated(
         sparse(),
-        lambda s: s["photo_descriptions"][0].update(paths=["https://example.test/x.jpg", "улица вечером"]),
+        lambda s: s["photo_descriptions"][0].update(
+            paths=["https://example.test/x.jpg", "улица вечером"]
+        ),
     )
     problems = refused_snapshot(addresses)
     assert [(problem["path"], problem["code"]) for problem in problems] == [
