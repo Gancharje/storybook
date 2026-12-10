@@ -446,24 +446,128 @@ def _fonts():
 
 
 @pytest.mark.parametrize(
-    "document",
+    ("document", "code"),
     [
-        '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "x">]>'
-        '<svg xmlns="http://www.w3.org/2000/svg"/>',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
-        '<script/><rect x="1" y="1" width="58" height="28"/></svg>',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
-        '<image x="1" y="1" width="10" height="10" xlink:href="https://example.com/x.png" '
-        'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="30mm" viewBox="0 0 90 30">'
-        '<rect x="1" y="1" width="88" height="28"/></svg>',
+        (
+            '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "x">]>'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" '
+            'viewBox="0 0 60 30"><text x="30" y="15" '
+            'font-family="Lato, Noto Serif, sans-serif" font-size="6">&a;</text></svg>',
+            "svg_dtd",
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+            '<script/><rect x="1" y="1" width="58" height="28"/></svg>',
+            "svg_element",
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+            '<image x="1" y="1" width="10" height="10" xlink:href="https://example.com/x.png" '
+            'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>',
+            "svg_image",
+        ),
+        (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="30mm" viewBox="0 0 90 30">'
+            '<rect x="1" y="1" width="88" height="28"/></svg>',
+            "svg_size",
+        ),
     ],
-    ids=["doctype", "script_element", "remote_image", "wrong_size"],
+    ids=["doctype_with_entity_used", "script_element", "remote_image", "wrong_size"],
 )
-def test_a_document_that_is_not_the_writer_s_subset_is_refused_by_name(document):
+def test_a_document_that_is_not_the_writer_s_subset_is_refused_with_its_exact_code(
+    document, code
+):
     with pytest.raises(svgdraw.SvgRefused) as caught:
         _draw(document=document)
-    assert caught.value.code
+    assert caught.value.code == code
+
+
+# -- the refusal of every attack the whitelist exists for (F2) ----------------
+
+
+def test_an_external_entity_is_refused_as_a_document_type_and_draws_nothing():
+    document = (
+        '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a SYSTEM "file:///etc/passwd">]>'
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<text x="30" y="15" font-family="Lato, Noto Serif, sans-serif" font-size="6">&a;</text>'
+        "</svg>"
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_dtd"
+
+
+def test_a_file_href_is_refused_as_an_image_not_of_this_project():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<image x="1" y="1" width="10" height="10" xlink:href="file:///etc/passwd" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>'
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_image"
+
+
+def test_a_dot_dot_href_is_refused_as_an_image_not_of_this_project():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<image x="1" y="1" width="10" height="10" xlink:href="../../escape.png" '
+        'xmlns:xlink="http://www.w3.org/1999/xlink"/></svg>'
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_image"
+
+
+def test_an_on_attribute_is_refused_as_an_attribute_the_writer_never_emits():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<rect x="1" y="1" width="58" height="28" fill="#f7f4ee" onload="alert(1)"/></svg>'
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_attribute"
+
+
+def test_a_style_attribute_is_refused_as_an_attribute_the_writer_never_emits():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<rect x="1" y="1" width="58" height="28" style="fill:#000000"/></svg>'
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_attribute"
+
+
+def test_a_family_the_vocabulary_does_not_carry_is_svg_font():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<text x="30" y="15" font-family="Comic Sans MS" font-size="6">proben</text></svg>'
+    )
+    with pytest.raises(render.RenderRefusal) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_font"
+
+
+def test_path_data_off_the_writer_s_vocabulary_is_svg_path():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<path d="X5 5 L8 8" fill="none"/></svg>'
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_path"
+
+
+def test_a_clip_to_what_the_document_never_defines_is_svg_reference():
+    document = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<g clip-path="url(#nowhere)"><rect x="1" y="1" width="58" height="28" fill="#f7f4ee"/>'
+        "</g></svg>"
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=document)
+    assert caught.value.code == "svg_reference"
 
 
 # -- safe SVG delivered (F1) -------------------------------------------------

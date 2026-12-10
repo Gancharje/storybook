@@ -142,6 +142,19 @@ truthing of ADR-0059 and PROGRESS is the lane's final move.
   a fixed 6 mm inside an 11 mm slot -- the fixture now sizes its label to
   the slot, the way the writers measure; no project writer clipped or
   refused).
+- F2: the interpreter's refusal tests now pin EXACT codes: the parametrized
+  subset test asserts `svg_dtd` (the doctype case now also USES its entity,
+  `&a;`, as the ruling wrote it), `svg_element`, `svg_image`, `svg_size` --
+  and one test each with its exact code for an external entity (`svg_dtd`),
+  a `file:` href and a `..` href (`svg_image`), an `on*` attribute and a
+  `style` attribute (`svg_attribute`), a family the vocabulary does not
+  carry (`svg_font`, the renderer's own refusal, raised before anything is
+  drawn by F9's pre-pass), path data off the writer's vocabulary
+  (`svg_path`), and a clip to what the document never defines
+  (`svg_reference`). Red (the proof the tests can fail): the doctype
+  handler at `svgdraw.py` replaced by `pass` -- the two doctype tests go
+  red (the old truthy assertion could not fail; that was the finding);
+  restored, green. Green: renderer file 42.
 
 ## Golden geometry: what the golden set is here
 
