@@ -21,6 +21,8 @@ import pytest
 from tests import l4 as mine
 from tests.l1 import Gateway
 from tests.l2 import Model
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import move_on
 from tests.test_interview_kit import (
     Book,
@@ -38,7 +40,10 @@ from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Claim, ObjectCandidate, PhotoAnalysis
 from travelbook.trips import services as trips
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 CUE = mine.CUE_TEXT
 STORY = mine.STORY_TEXT
