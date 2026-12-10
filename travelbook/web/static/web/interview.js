@@ -15,6 +15,8 @@
       screen says so, in the words of the page, until the button is pressed
       again. What the other forms still hold is put back on the screen of the
       same question, and stays kept until it has that field to come back to.
+      The story's words belong to the trip, not to the question: they come
+      back on any screen, with the story opened so the person sees them.
    3. Focus lands where the screen begins — a notice, or its heading — and
       the guard's own text is focused when it appears, not a button of it.
 
@@ -105,9 +107,13 @@
         held[area.form.action] = {
           text: area.value,
           at: now,
-          // The words belong to the question they were typed for: they are
-          // placed on that one alone, never on the next theme's cue.
-          interaction: root.dataset.ivInteraction || "",
+          // The words belong to the question they were typed for — except
+          // the story's, which belong to the trip — and are placed on that
+          // one alone, never on the next theme's cue.
+          interaction:
+            area.form.hasAttribute("data-iv-story")
+              ? ""
+              : root.dataset.ivInteraction || "",
         };
       });
       window.sessionStorage.setItem(KEPT, JSON.stringify(held));
@@ -123,7 +129,13 @@
     try {
       window.sessionStorage.setItem(
         DROPPED,
-        JSON.stringify({ label: label(pressed), at: Date.now() })
+        JSON.stringify({
+          label: label(pressed),
+          // The action of the form that was not sent: its note is said only
+          // on a screen that has that form, never on another trip's.
+          action: form.action,
+          at: Date.now(),
+        })
       );
     } catch (error) {
       /* nothing kept */
@@ -153,12 +165,20 @@
       }
       if (
         area.value === "" &&
-        words.interaction === interaction &&
-        interaction !== "" &&
+        (words.interaction === "" ||
+          (words.interaction === interaction && interaction !== "")) &&
         now - words.at < KEPT_FOR
       ) {
         delete held[form.action];
         area.value = words.text;
+        if (form.hasAttribute("data-iv-story")) {
+          // The words put back into the story's field open the story, so
+          // the person sees them.
+          const story = form.closest("details");
+          if (story) {
+            story.open = true;
+          }
+        }
       }
     });
     Object.keys(held).forEach((action) => {
@@ -187,15 +207,26 @@
     } catch (error) {
       return;
     }
-    if (!held || !held.label || Date.now() - held.at >= KEPT_FOR) {
+    if (
+      !held ||
+      !held.label ||
+      // A note belongs to its screen: it is said only where the form that
+      // was not sent stands, never on another trip's interview.
+      !forms.some((form) => form.action === held.action) ||
+      Date.now() - held.at >= KEPT_FOR
+    ) {
       return;
     }
     guardText.textContent = droppedText.replace("{label}", held.label);
     guard.hidden = false;
+    droppedNote = true;
   }
 
   function ask(form, area, submitter) {
     const owner = area.form;
+    // The guard changes its errand: it asks about text now, not about a
+    // dropped button, so a restoration from the back/forward cache hides it.
+    droppedNote = false;
     const name = label(area.labels && area.labels[0] ? area.labels[0] : null);
     guardText.textContent = unsavedText.replace("{label}", name);
     save.onclick = () => {
@@ -222,6 +253,11 @@
   // Whether this document came back from the back/forward cache: only such a
   // restoration has its forms released and its guard hidden again.
   let restored = false;
+  // Whether the guard now shows the note of a button that was not sent: such
+  // a note survives a restoration from the back/forward cache — the person
+  // must still learn the button was not sent — where a raise about text that
+  // was not saved is hidden again. Set by sayDropped, cleared by ask.
+  let droppedNote = false;
 
   forms.forEach((form) => {
     form.addEventListener("submit", (event) => {
@@ -230,12 +266,14 @@
         event.preventDefault();
         return;
       }
-      if (!restored && performance.now() < 400) {
+      if (!restored && performance.now() < 500) {
         // The second click of a real double click can land on the screen
         // that follows, when the server answered inside the double-click
-        // interval. On a document that was just loaded — never on one
-        // restored from the back/forward cache — a submission this early
-        // is nobody's considered answer: it sends nothing.
+        // interval; in these same first moments a click on a chip or a
+        // photo tile takes no choice either — the click guard swallows it.
+        // On a document that was just loaded — never on one restored from
+        // the back/forward cache — a submission this early is nobody's
+        // considered answer: it sends nothing.
         event.preventDefault();
         return;
       }
@@ -261,6 +299,25 @@
     });
   });
 
+  // The second click of a real double click must take no choice on a chip or
+  // a photo tile either: in the same first moments of a freshly loaded screen
+  // a click on an .iv-input is ignored. The listener is on the root, in the
+  // capture phase, so it sees the click before the label's activation does.
+  root.addEventListener(
+    "click",
+    (event) => {
+      if (
+        !restored &&
+        performance.now() < 500 &&
+        event.target.closest(".iv-input")
+      ) {
+        event.preventDefault();
+        return;
+      }
+    },
+    true
+  );
+
   takeBack();
   sayDropped();
 
@@ -272,7 +329,12 @@
       return;
     }
     restored = true;
-    guard.hidden = true;
+    // The guard is hidden again when it asks about text that was not saved,
+    // never when it shows the note of a button that was not sent: the person
+    // must still learn it.
+    if (!droppedNote) {
+      guard.hidden = true;
+    }
     forms.forEach(release);
   });
 

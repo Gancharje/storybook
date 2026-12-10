@@ -24,7 +24,7 @@ and a refusal is said on the field it named, ADR-0030).
       {% if story_stripped %}<p>{% include "web/interview/_t.html" with ru="Из вашего текста убраны невидимые символы." en="Invisible characters were removed from your text." %}</p>{% endif %}
     </div>
     {% endif %}
-    <form method="post" action="{% url 'interview_story' trip_id=trip.id %}" class="iv-form" data-iv-once>
+    <form method="post" action="{% url 'interview_story' trip_id=trip.id %}" class="iv-form" data-iv-once data-iv-story>
       <div class="iv-hidden">{% csrf_token %}{{ story.revision }}{{ story.nonce }}<input type="hidden" data-iv-action></div>
       <div class="iv-field">
         <label class="iv-label" for="{{ story.text.id_for_label }}">{% include "web/interview/_t.html" with ru="Ваша история" en="Your story" %}</label>
