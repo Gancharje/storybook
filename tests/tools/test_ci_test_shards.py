@@ -1,6 +1,6 @@
 """Tests of ``tools/ci_test_shards.py``: what pytest collects is in one shard
-alone, the shards are of about the same weight, the same tree always gives
-the same shards, and ``--holds`` is proven by pytest itself."""
+alone, the shards are balanced by the tests pytest collects, and ``--all``
+counts what it printed."""
 
 import contextlib
 import io
@@ -15,8 +15,8 @@ sys.path.insert(0, str(REPO_ROOT))
 from tools import ci_test_shards as tool  # noqa: E402
 
 CONFIGURATION = '[tool.pytest.ini_options]\ntestpaths = ["tests"]\npython_files = [{patterns}]\n'
-# A test, as a real file holds one; the rest of a file is a comment.
-TEST = "def test_one():\n    pass\n"
+ONE = "def test_one():\n    pass\n"
+TWO = "import pytest\n\n\n@pytest.mark.parametrize('n', [1, 2])\ndef test_one(n):\n    pass\n"
 # Files that are no test module whatever they hold: fixtures, helpers, and a
 # test of the tools outside ``tests``.
 NOT_COLLECTED = (
@@ -27,13 +27,13 @@ NOT_COLLECTED = (
 )
 
 
-def repository(root: Path, sizes: dict[str, int], patterns: str = '"test_*.py"') -> None:
-    """A repository whose test files have the given sizes in bytes."""
+def repository(root: Path, tests: dict[str, str], patterns: str = '"test_*.py"') -> None:
+    """A repository whose test files hold the given source."""
     (root / "pyproject.toml").write_text(CONFIGURATION.format(patterns=patterns), encoding="utf-8")
-    for name, size in {**dict.fromkeys(NOT_COLLECTED, 50), **sizes}.items():
+    for name, source in {**dict.fromkeys(NOT_COLLECTED, ONE), **tests}.items():
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes((TEST + "#" * (size - len(TEST))).encode("utf-8"))
+        path.write_bytes(source.encode("utf-8"))
 
 
 class TheFiles(unittest.TestCase):
@@ -44,110 +44,42 @@ class TheFiles(unittest.TestCase):
         self.assertEqual(split, files)
         self.assertEqual(len(files), len(set(files)))
         self.assertEqual(len(batches), tool.SHARDS)
-        # An empty shard would run the whole suite in its process.
-        self.assertTrue(all(batches), batches)
         # The same tree gives the same shards.
         self.assertEqual(tool.shards(REPO_ROOT), batches)
 
     def test_the_files_are_the_ones_the_configuration_names(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository(root, {"tests/test_a.py": 90, "tests/tools/check_b.py": 80}, '"check_*.py"')
+            repository(
+                root, {"tests/test_a.py": ONE, "tests/tools/check_b.py": ONE}, '"check_*.py"'
+            )
             self.assertEqual(
                 [path.as_posix() for path in tool.test_files(root)], ["tests/tools/check_b.py"]
             )
 
-
-class TheShards(unittest.TestCase):
-    def test_the_heaviest_file_goes_to_the_lightest_shard_in_turn(self):
+    def test_a_file_pytest_collects_and_the_configuration_does_not_name_is_in_a_shard(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository(
-                root,
-                {
-                    "tests/test_a.py": 90,
-                    "tests/test_b.py": 80,
-                    "tests/tools/test_c.py": 70,
-                    "tests/test_d.py": 60,
-                    "tests/test_e.py": 50,
-                },
-            )
-            self.assertEqual(
-                [[path.as_posix() for path in batch] for batch in tool.shards(root)],
-                [
-                    ["tests/test_a.py"],
-                    ["tests/test_b.py", "tests/test_e.py"],
-                    ["tests/test_d.py", "tests/tools/test_c.py"],
-                ],
-            )
-
-    def test_no_shard_outweighs_another_by_more_than_the_heaviest_file(self):
-        batches = tool.shards(REPO_ROOT)
-        sizes = [[(REPO_ROOT / path).stat().st_size for path in batch] for batch in batches]
-        totals = [sum(sizes_of_shard) for sizes_of_shard in sizes]
-        heaviest = max(size for sizes_of_shard in sizes for size in sizes_of_shard)
-        self.assertLessEqual(max(totals) - min(totals), heaviest)
+            repository(root, {"tests/test_a.py": ONE})
+            split = [
+                path.as_posix()
+                for batch in tool.shards(root, 2, {"tests/odd.py": 3})
+                for path in batch
+            ]
+            self.assertEqual(sorted(split), ["tests/odd.py", "tests/test_a.py"])
 
 
-class TheProof(unittest.TestCase):
-    """``--holds``: pytest itself says what it collects, and every file it
-    names is in a list — or the step stops before a shard starts."""
-
-    def test_pytest_collects_no_file_outside_the_shards_of_the_repository(self):
-        names = [path.as_posix() for batch in tool.shards(REPO_ROOT) for path in batch]
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            code = tool.main(["--holds", *names])
-        self.assertEqual(code, 0)
-        # A file that holds no test is in a shard and in no collection: what
-        # is proven is the other way round, every collected file in a list.
-        self.assertRegex(
-            printed.getvalue(), r"^pytest collects [1-9]\d* files; each is in a shard\n$"
-        )
-
-    def test_pytest_is_asked_what_it_collects_not_the_configuration_alone(self):
+class TheCollection(unittest.TestCase):
+    def test_pytest_is_asked_what_it_collects_and_each_test_is_counted(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository(root, {"tests/test_a.py": 90, "tests/test_b.py": 80})
-            self.assertEqual(tool.collected(root), {"tests/test_a.py", "tests/test_b.py"})
-
-    def test_a_file_pytest_collects_that_is_in_no_list_fails_the_proof(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository(root, {"tests/test_a.py": 90, "tests/test_b.py": 80})
-            printed, errors = io.StringIO(), io.StringIO()
-            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(errors):
-                code = tool.holds(["tests/test_a.py", "tests/test_a.py"], root)
-            self.assertEqual(code, 1)
-            self.assertEqual(printed.getvalue(), "")
-            self.assertIn("tests/test_b.py", errors.getvalue())
-
-    def test_the_whole_suite_in_the_lists_passes_the_proof(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository(root, {"tests/test_a.py": 90, "tests/test_b.py": 80})
-            printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                code = tool.holds(["tests/test_b.py", "tests/test_a.py"], root)
-            self.assertEqual(code, 0)
-            self.assertEqual(printed.getvalue(), "pytest collects 2 files; each is in a shard\n")
-
-    def test_a_file_in_no_list_is_named(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            repository(root, {"tests/test_a.py": 90, "tests/test_b.py": 80})
-            errors = io.StringIO()
-            with contextlib.redirect_stderr(errors):
-                tool.holds(["tests/test_a.py"], root)
-            self.assertEqual(
-                errors.getvalue().splitlines(),
-                ["pytest collects files that are in no shard:", "tests/test_b.py"],
-            )
+            repository(root, {"tests/test_a.py": TWO, "tests/test_b.py": ONE})
+            self.assertEqual(tool.collected(root), {"tests/test_a.py": 2, "tests/test_b.py": 1})
 
     def test_a_suite_pytest_does_not_collect_stops_before_the_shards_start(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository(root, {"tests/test_a.py": 90})
+            repository(root, {"tests/test_a.py": ONE})
             (root / "tests" / "test_b.py").write_bytes(b"import no_such_module\n")
             with (
                 contextlib.redirect_stdout(io.StringIO()),
@@ -158,12 +90,93 @@ class TheProof(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
 
 
+class TheShards(unittest.TestCase):
+    def test_the_heaviest_file_goes_to_the_lightest_shard_in_turn(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = [
+                "tests/test_a.py",
+                "tests/test_b.py",
+                "tests/tools/test_c.py",
+                "tests/test_d.py",
+                "tests/test_e.py",
+            ]
+            repository(root, dict.fromkeys(names, ONE))
+            weights = {
+                "tests/test_a.py": 5,
+                "tests/test_b.py": 4,
+                "tests/tools/test_c.py": 3,
+                "tests/test_d.py": 2,
+                "tests/test_e.py": 1,
+            }
+            self.assertEqual(
+                [[path.as_posix() for path in batch] for batch in tool.shards(root, 3, weights)],
+                [
+                    ["tests/test_a.py"],
+                    ["tests/test_b.py", "tests/test_e.py"],
+                    ["tests/test_d.py", "tests/tools/test_c.py"],
+                ],
+            )
+
+    def test_the_tests_pytest_collects_are_the_weight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository(
+                root,
+                {
+                    "tests/test_a.py": TWO,
+                    "tests/test_b.py": ONE,
+                    "tests/test_c.py": ONE,
+                    "tests/test_d.py": ONE,
+                    "tests/test_e.py": ONE,
+                },
+            )
+            self.assertEqual(
+                [
+                    [path.as_posix() for path in batch]
+                    for batch in tool.shards(root, 3, tool.collected(root))
+                ],
+                [
+                    ["tests/test_a.py"],
+                    ["tests/test_b.py", "tests/test_d.py"],
+                    ["tests/test_c.py", "tests/test_e.py"],
+                ],
+            )
+
+    def test_no_shard_outweighs_another_by_more_than_the_heaviest_file(self):
+        weights = tool.collected()
+        batches = tool.shards(REPO_ROOT, tool.SHARDS, weights)
+        tests = [[weights.get(path.as_posix(), 0) for path in batch] for batch in batches]
+        totals = [sum(tests_of_shard) for tests_of_shard in tests]
+        self.assertLessEqual(
+            max(totals) - min(totals), max(max(tests_of_shard) for tests_of_shard in tests)
+        )
+        # And every file pytest collects is in a shard.
+        split = {path.as_posix() for batch in batches for path in batch}
+        self.assertTrue(set(weights) <= split, sorted(set(weights) - split))
+
+
 class TheCommandLine(unittest.TestCase):
+    def test_all_prints_each_file_with_its_shard_and_the_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repository(
+                root, {"tests/test_a.py": TWO, "tests/test_b.py": ONE, "tests/test_c.py": ONE}
+            )
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                code = tool.main(["--all", "--root", str(root)])
+            self.assertEqual(code, 0)
+            self.assertEqual(
+                printed.getvalue().splitlines(),
+                ["1\ttests/test_a.py", "2\ttests/test_b.py", "3\ttests/test_c.py", "files\t3"],
+            )
+
     def test_it_prints_the_files_of_the_shard_one_per_line(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             repository(
-                root, {"tests/test_a.py": 90, "tests/test_b.py": 80, "tests/tools/test_c.py": 70}
+                root, {"tests/test_a.py": TWO, "tests/test_b.py": ONE, "tests/test_c.py": ONE}
             )
             printed = io.StringIO()
             with contextlib.redirect_stdout(printed):
@@ -187,11 +200,12 @@ class TheCommandLine(unittest.TestCase):
     def test_a_shard_without_a_file_is_refused_and_prints_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repository(root, {"tests/test_a.py": 90})
+            repository(root, {"tests/test_a.py": ONE})
             printed, errors = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(errors):
                 code = tool.main(["2", "--count", "2", "--root", str(root)])
-            self.assertEqual(code, 2)
+                whole = tool.main(["--all", "--count", "2", "--root", str(root)])
+            self.assertEqual((code, whole), (2, 2))
             self.assertEqual(printed.getvalue(), "")
 
     def test_no_shard_at_all_is_refused(self):
@@ -199,16 +213,27 @@ class TheCommandLine(unittest.TestCase):
             tool.main(["1", "--count", "0", "--root", str(REPO_ROOT)])
         self.assertEqual(stopped.exception.code, 2)
 
-    def test_the_command_of_ci_names_files_that_exist(self):
-        for shard in ("1", "2", "3"):
-            result = subprocess.run(
-                [sys.executable, str(REPO_ROOT / "tools" / "ci_test_shards.py"), shard],
-                cwd=REPO_ROOT,
-                capture_output=True,
-                encoding="utf-8",
-                check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue(result.stdout.splitlines())
-            for name in result.stdout.splitlines():
-                self.assertTrue((REPO_ROOT / name).is_file(), name)
+    def test_a_shard_and_all_together_are_refused_and_so_is_neither(self):
+        for arguments in (["--all", "1"], []):
+            with (
+                self.subTest(arguments=arguments),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                tool.main([*arguments, "--root", str(REPO_ROOT)])
+            self.assertEqual(stopped.exception.code, 2)
+
+    def test_the_command_of_ci_names_files_that_exist_and_counts_them(self):
+        result = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "tools" / "ci_test_shards.py"), "--all"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        *lines, counted = result.stdout.splitlines()
+        self.assertEqual(counted, f"files\t{len(lines)}")
+        self.assertEqual(len({line.split("\t", 1)[0] for line in lines}), tool.SHARDS)
+        for line in lines:
+            self.assertTrue((REPO_ROOT / line.split("\t", 1)[1]).is_file(), line)

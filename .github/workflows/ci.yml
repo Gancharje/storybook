@@ -184,27 +184,44 @@ jobs:
       - name: Migrations apply to PostgreSQL
         run: .venv/bin/python manage.py migrate --noinput
       - name: Tests with coverage, three processes at once
-        # The files of the suite are in three shards of about the same size
-        # (tools/ci_test_shards.py). A shard runs in a process of its own,
-        # with a database of its own — pytest-django makes ``test_`` plus the
-        # name in its URL — and a coverage file of its own. The broker of a
-        # test run is in memory (travelbook/settings/test.py): the processes
-        # share nothing. The three end before the files are combined: the
-        # report is that of one run.
+        # The files of the suite are in three shards of about the same number
+        # of tests (tools/ci_test_shards.py asks pytest what it collects). A
+        # shard runs in a process of its own, with a database of its own —
+        # pytest-django makes ``test_`` plus the name in its URL — and a
+        # coverage file of its own. The broker of a test run is in memory
+        # (travelbook/settings/test.py): the processes share nothing. The
+        # three end before the files are combined: the report is that of one
+        # run.
         run: |
-          # The lists are read before any process starts. A shard without a
-          # file stops the step here: pytest given no file runs the whole
-          # suite, in every process. The names come one per line; they are
-          # read as the words of one line, or ``read`` keeps the first alone.
-          for shard in 1 2 3; do
-            list="$(.venv/bin/python tools/ci_test_shards.py "$shard")"
-            read -r -a "FILES_$shard" <<< "${list//$'\n'/ }"
-            eval "echo \"shard $shard: \${#FILES_$shard[@]} files\""
+          # One line per file with its shard, the count of files last. The
+          # lists as read here must hold them all — one cut on its way to the
+          # shell would run less than the suite and stay green — and a shard
+          # without a file would run the whole suite in its process.
+          .venv/bin/python tools/ci_test_shards.py --all > "$RUNNER_TEMP/shards.txt"
+          mapfile -t LINES < "$RUNNER_TEMP/shards.txt"
+          FILES_1=() FILES_2=() FILES_3=()
+          held=0
+          total=""
+          for line in "${LINES[@]}"; do
+            IFS=$'\t' read -r shard file <<< "$line"
+            case "$shard" in
+              files) total="$file" ;;
+              1 | 2 | 3)
+                declare -n files="FILES_$shard"
+                files+=("$file")
+                unset -n files
+                held=$((held + 1))
+                ;;
+              *) echo "a shard this step does not run: $line"; exit 1 ;;
+            esac
           done
-          # The lists as read here hold what pytest collects: pytest is asked
-          # for the files of the whole suite, and a file in no list stops the
-          # step now, before a process starts.
-          .venv/bin/python tools/ci_test_shards.py --holds "${FILES_1[@]}" "${FILES_2[@]}" "${FILES_3[@]}"
+          if [ -z "$total" ] || [ "$held" != "$total" ]; then
+            echo "the shards hold $held files; the tool printed '${total:-nothing}'"; exit 1
+          fi
+          echo "the shards hold $held files, as the tool printed them"
+          for shard in 1 2 3; do
+            eval "echo \"shard $shard: \${#FILES_$shard[@]} files\"; test \${#FILES_$shard[@]} -gt 0"
+          done
           run_shard() {
             # What a shard printed is written when the shard ends, whole: the
             # three runs do not interleave.
