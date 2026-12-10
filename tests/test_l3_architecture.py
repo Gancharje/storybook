@@ -61,9 +61,12 @@ THE_BASES_OF_THE_WORLD_OUTSIDE = {("travelbook", "jobs"), ("travelbook", "gatewa
 # pause or a wait, so ``l3_job`` and ``l4_job`` take the two code sets of
 # the runner; the handler of an L4 job is handed the runner's own checkpoint
 # of a paid call as well (``jobs.services.checkpoint``), so the charge of an
-# answer is booked where the call is made. Everything else of the runner or
-# the gateway is forbidden as before; the empty lines of ``l3``, ``planning``
-# and ``l4`` say that these take no service of the runner at all.
+# answer is booked where the call is made. ``l4`` reads the one row of the
+# job store its state of the extractions pages with (the payload of the
+# newest job of the operation, and what the person can do about it), and
+# nothing else. Everything else of the runner or the gateway is forbidden as
+# before; the empty lines of ``l3`` and ``planning`` say that these take no
+# service of the runner and no row of its store at all.
 TAKES_OF_THE_RUNNER = {
     "travelbook.interview.l3": frozenset(),
     "travelbook.interview.planning": frozenset(),
@@ -73,7 +76,7 @@ TAKES_OF_THE_RUNNER = {
             ("travelbook.jobs.runner", "WAIT_CODES"),
         }
     ),
-    "travelbook.interview.l4": frozenset(),
+    "travelbook.interview.l4": frozenset({("travelbook.jobs.models", "Job")}),
     "travelbook.interview.l4_job": frozenset(
         {
             ("travelbook.jobs.runner", "PAUSE_CODES"),
@@ -135,9 +138,10 @@ def test_the_modules_of_l4_keep_the_same_seam():
     import jobs`` and ``from travelbook.jobs import services`` are read for
     what they are, and ``celery`` and ``kombu`` are seen with them. What the
     modules take of the runner beyond the interfaces is exactly
-    ``TAKES_OF_THE_RUNNER``: the codes of a pause and a wait for the handler
-    of a job, and the runner's own checkpoint for the answer of a paid call
-    -- nothing else passes."""
+    ``TAKES_OF_THE_RUNNER``: ``l4`` reads the one row of the job store its
+    state pages with; ``l4_job`` the codes of a pause and a wait for the
+    handler of a job, and the runner's own checkpoint for the answer of a
+    paid call -- nothing else passes."""
     for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
         assert_the_seam(module)
 

@@ -93,10 +93,12 @@ from travelbook.contracts.loader import digest, prompt, roles, schema
 from travelbook.contracts.parsing import parse_output
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.quotes import excerpt_problem
+from travelbook.core.clock import iso
 from travelbook.core.refs import LocalIds, Ref, resolve
 from travelbook.gateway.interface import Prompt
 from travelbook.interview import planning
 from travelbook.interview.models import Answer, Extraction
+from travelbook.jobs.models import Job
 from travelbook.knowledge import analysis, grouping, l1, l2, refs, services
 from travelbook.trips import services as trips
 
@@ -1494,28 +1496,53 @@ def record_failure(
 
 
 def extraction_state(trip) -> dict[str, Any]:
-    """Where the extractions of the trip stand, read from the store alone:
-    how many answers wait for an extraction, how many wait behind a failed
-    one, and the state of the last run.
+    """Where the extractions of the trip stand, read from the stores: how
+    many answers of the last boundary wait for an extraction, how many wait
+    behind a failed one, the state of the last run, and the newest job of
+    the operation -- ended or waiting, with what the person can do about it.
 
-    What waits is what no applied extraction lists of the answers the trip
-    holds. The naming of a boundary travels on the job of the runner (PR-05),
-    which is not in this base yet: there the newest job's payload narrows the
-    count to what the last boundary named -- an answer given after it is not
-    counted until the boundary that ends its stage names it --, and the job's
-    own state is answered with it, a retry on the clock keeping the answers
-    merely waiting. The job stands ``None`` here."""
+    What waits is what the newest boundary named, and no applied extraction
+    lists: an answer given after the last boundary is not counted until the
+    boundary that ends its stage names it. The name of a boundary is the
+    payload of the newest job of the operation, one row read once. A trip
+    whose boundary enqueued no job yet has no smallest boundary: the state
+    then reads the store alone, every uncovered answer, as it did before the
+    job of the operation existed. Answers wait behind a failure only while
+    the failed run is the newest thing that happened and no attempt is
+    scheduled: a retry the runner has put on the clock keeps them merely
+    waiting, and a run that applied after the failure leaves nothing waiting
+    behind it."""
     applied = list(
         Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at", "pk")
     )
     covered = {ref for row in applied for ref in row.answer_refs}
-    named = [
-        f"answer:{answer_id}"
-        for answer_id in Answer.objects.filter(trip_id=trip.id)
-        .order_by("created_at", "id")
-        .values_list("id", flat=True)
-    ]
-    waiting = [ref for ref in named if ref not in covered]
+    # The newest job of the operation: one row read once, for what the page
+    # shows of it and for the answers its boundary named.
+    newest = (
+        Job.objects.filter(trip_id=trip.id, operation=OPERATION)
+        .order_by("-created_at", "-pk")
+        .values("id", "status", "retryable", "retry_after", "reason", "payload")
+        .first()
+    )
+    if newest is not None and isinstance(newest["payload"], Mapping):
+        # The payload of the boundary's job narrows the state to what the
+        # boundary named: a boundary that names nothing waits nothing.
+        named = newest["payload"].get("answers")
+        named_refs = [
+            item["ref"]
+            for item in (named if isinstance(named, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("ref"), str)
+        ]
+    else:
+        # No job of the operation for the trip: nothing of a boundary was
+        # asked for, and every uncovered answer waits.
+        named_refs = [
+            f"answer:{answer_id}"
+            for answer_id in Answer.objects.filter(trip_id=trip.id)
+            .order_by("created_at", "id")
+            .values_list("id", flat=True)
+        ]
+    waiting = [ref for ref in named_refs if ref not in covered]
     last = (
         Extraction.objects.select_related("revision")
         .filter(trip_id=trip.id)
@@ -1523,10 +1550,12 @@ def extraction_state(trip) -> dict[str, Any]:
         .first()
     )
     newest_applied = applied[-1] if applied else None
+    scheduled = newest is not None and newest["retry_after"] is not None
     failed = (
         len(waiting)
         if last is not None
         and last.status == FAILED
+        and not scheduled
         and (newest_applied is None or last.created_at > newest_applied.created_at)
         else 0
     )
@@ -1544,7 +1573,15 @@ def extraction_state(trip) -> dict[str, Any]:
             if last.failure is None
             else {"code": last.failure.get("code"), "message": last.failure.get("message")},
         },
-        "job": None,
+        "job": None
+        if newest is None
+        else {
+            "id": str(newest["id"]),
+            "status": newest["status"],
+            "retryable": newest["retryable"],
+            "retry_after": iso(newest["retry_after"]) if newest["retry_after"] is not None else None,
+            "reason": newest["reason"],
+        },
     }
 
 

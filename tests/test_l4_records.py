@@ -1340,3 +1340,77 @@ def test_the_setting_must_hold_the_system_message_and_the_output(world, settings
     with pytest.raises(ValueError) as caught:
         l4.context_budget()
     assert str(caught.value).startswith("L4_INPUT_TOKENS")
+
+
+# --- The state: the newest job of the boundary --------------------------------------
+
+
+def _the_job_of_the_boundary(book) -> None:
+    """The row the boundary of the interview will ask the runner for (the
+    jobs sync, PR-13): one job of the operation ``l4`` on the trip, with the
+    payload a boundary names built by the production function itself. The
+    row is written here -- the boundary of this base does not enqueue it yet
+    -- so the read of the state is proved against the store as it will
+    stand, and the runner's eager redelivery is not asked for."""
+    from django.conf import settings
+
+    from travelbook.jobs import services as job_services
+    from travelbook.jobs.models import Job
+
+    payload = mine.payload_of(book)
+    Job.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation=l4.OPERATION,
+        input_hash=job_services.input_hash(payload),
+        payload=payload,
+        max_attempts=settings.JOBS_MAX_ATTEMPTS,
+        status="queued",
+    )
+
+
+def test_the_newest_job_of_the_state_is_read_once(book):
+    """The newest job that ``extraction_state`` reads is one row read once
+    (N12): what the page shows of it and the answers its boundary named, in
+    one query."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    mine.walked(book)
+    _the_job_of_the_boundary(book)
+    with CaptureQueriesContext(connection) as found:
+        l4.extraction_state(book.trip)
+    reads = [row["sql"] for row in found.captured_queries if "jobs_job" in row["sql"]]
+    assert len(reads) == 1, reads
+
+
+def test_the_state_when_the_newest_job_went_stale(book):
+    """A job of a revision the trip left never runs again (A13, N12): the
+    answers it named wait behind the failure that stands, and no retry is on
+    the clock for it."""
+    from django.utils import timezone
+
+    from tests.l1 import move_on
+    from travelbook.jobs.models import Job, Status
+
+    mine.walked(book)
+    _the_job_of_the_boundary(book)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    move_on(book.trip)
+    # The runner ends a running job of a revision the trip left when it
+    # finishes; its row is written so here.
+    Job.objects.filter(trip=book.trip, operation="l4").update(
+        status=Status.STALE,
+        lease_owner="",
+        lease_expires_at=None,
+        retry_after=None,
+        retryable=False,
+        error="",
+        error_code="",
+        finished_at=timezone.now(),
+    )
+    state = l4.extraction_state(book.trip)
+    assert (state["job"]["status"], state["job"]["retry_after"]) == ("stale", None)
+    assert (state["pending"], state["failed"]) == (5, 5)
