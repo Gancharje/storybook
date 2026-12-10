@@ -161,11 +161,91 @@ jobs:
           echo "TRAVELBOOK_FONT_ROOT=$PWD/.fonts" >> "$GITHUB_ENV"
       - name: Models and migrations agree
         run: .venv/bin/python manage.py makemigrations --check --dry-run
+      - name: PostgreSQL without durability, for a database that lives one run
+        # The settings come from the image, and a ``-c`` of its own is not
+        # among the options the runner passes to a service: they are changed
+        # in the server itself and read back. A setting the server keeps is
+        # reported, and costs time only: it protects nothing here.
+        env:
+          POSTGRES: ${{ job.services.postgres.id }}
+        run: |
+          server() { docker exec "$POSTGRES" psql --username travelbook --dbname postgres "$@"; }
+          for setting in "fsync = off" "synchronous_commit = off" "full_page_writes = off"; do
+            server --command "ALTER SYSTEM SET $setting"
+          done
+          server --command "SELECT pg_reload_conf()"
+          for setting in fsync synchronous_commit full_page_writes; do
+            value="$(server --tuples-only --command "SHOW $setting")"
+            echo "$setting: $value"
+            if [ "$value" != off ]; then
+              echo "::warning::$setting stayed $value: the tests run on a server with durability"
+            fi
+          done
       - name: Migrations apply to PostgreSQL
         run: .venv/bin/python manage.py migrate --noinput
-      - name: Tests with coverage
+      - name: Tests with coverage, three processes at once
+        # The files of the suite are in three shards of about the same number
+        # of tests (tools/ci_test_shards.py asks pytest what it collects). A
+        # shard runs in a process of its own, with a database of its own —
+        # pytest-django makes ``test_`` plus the name in its URL — and a
+        # coverage file of its own. The broker of a test run is in memory
+        # (travelbook/settings/test.py): the processes share nothing. The
+        # three end before the files are combined: the report is that of one
+        # run.
         run: |
-          .venv/bin/coverage run -m pytest
+          # One line per file with its shard, the count of files last. The
+          # lists as read here must hold them all — one cut on its way to the
+          # shell would run less than the suite and stay green — and a shard
+          # without a file would run the whole suite in its process.
+          .venv/bin/python tools/ci_test_shards.py --all > "$RUNNER_TEMP/shards.txt"
+          mapfile -t LINES < "$RUNNER_TEMP/shards.txt"
+          FILES_1=() FILES_2=() FILES_3=()
+          held=0
+          total=""
+          for line in "${LINES[@]}"; do
+            IFS=$'\t' read -r shard file <<< "$line"
+            case "$shard" in
+              files) total="$file" ;;
+              1 | 2 | 3)
+                declare -n files="FILES_$shard"
+                files+=("$file")
+                unset -n files
+                held=$((held + 1))
+                ;;
+              *) echo "a shard this step does not run: $line"; exit 1 ;;
+            esac
+          done
+          if [ -z "$total" ] || [ "$held" != "$total" ]; then
+            echo "the shards hold $held files; the tool printed '${total:-nothing}'"; exit 1
+          fi
+          echo "the shards hold $held files, as the tool printed them"
+          for shard in 1 2 3; do
+            eval "echo \"shard $shard: \${#FILES_$shard[@]} files\"; test \${#FILES_$shard[@]} -gt 0"
+          done
+          run_shard() {
+            # What a shard printed is written when the shard ends, whole: the
+            # three runs do not interleave.
+            local -n files="FILES_$1"
+            local code=0
+            (
+              export DATABASE_URL="postgresql://travelbook@127.0.0.1:5432/travelbook_$1"
+              export COVERAGE_FILE=".coverage.shard$1"
+              .venv/bin/coverage run -m pytest "${files[@]}" > "$RUNNER_TEMP/shard-$1.log" 2>&1 || code=$?
+              cat "$RUNNER_TEMP/shard-$1.log"
+              exit "$code"
+            )
+          }
+          pids=()
+          for shard in 1 2 3; do
+            run_shard "$shard" &
+            pids+=("$!")
+          done
+          status=0
+          for pid in "${pids[@]}"; do
+            wait "$pid" || status=1
+          done
+          test "$status" = 0
+          .venv/bin/coverage combine
           .venv/bin/coverage report
       - name: The runtime dependency set alone starts a worker that answers
         # The image installs the project without the development group: a module

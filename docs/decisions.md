@@ -2923,3 +2923,66 @@ the module map.**
   and stand-ins for the gateway; two tests write their own asset rows,
   and the tests without stand-ins drive the real runner (PR-05) and the
   real completer over a scripted transport.
+
+## ADR-0042 — The suite of CI in three processes, a database for each
+
+*Status: accepted (2026-12-10; a change of the conveyor, no product code. Written after ADR-0041 of PR-12, which is on its lane and merges later.)*
+
+**Context.** The `test` job of CI ran the whole suite in one pytest process.
+On the suite of PR-11 that is 8 minutes 13 seconds of tests on the runner of
+that day — the job 9 minutes 12 — and the runners of GitHub differ two- to
+three-fold in speed (139, 202 and 311 seconds were measured for suites of
+2 053 to 2 717 tests). The suite grows with every pull request, and each one
+waits for CI. The repository is public: the runner minutes are free, the wall
+time is not.
+
+**Decision.**
+
+1. The files of the suite are split into three shards. The weight of a file
+   is the number of tests pytest collects in it, asked of pytest itself by
+   one collection of the whole suite: the time of a shard follows its tests
+   more than the bytes of its files — split by bytes the slowest shard took
+   267 seconds against 210 for the lightest, split by tests 238 against 193.
+   The heaviest file goes to the lightest shard, in turn
+   (`tools/ci_test_shards.py`). A file is whole in one shard: its tests keep
+   their order and their neighbours.
+2. The three shards run as three processes at once INSIDE the one `test` job,
+   not as a matrix: the six names the ruleset of `main` requires stay as they
+   are, and no action, no image and no dependency is added. Each process has
+   a database of its own (`travelbook_1` … `travelbook_3`; pytest-django
+   makes `test_` plus the name) and a coverage file of its own; the three end
+   before `coverage combine` and `coverage report`.
+3. The step proves that it runs the suite before it runs anything. The tool
+   prints one line per file with its shard and, last, the count of files; the
+   step counts what it read against it, refuses a shard it does not run and a
+   shard without a file (pytest given no file runs the whole suite). The
+   files are the ones pytest collects and the ones its configuration names.
+4. The PostgreSQL of the job runs without durability (`fsync`,
+   `synchronous_commit`, `full_page_writes` off, changed in the server by
+   `ALTER SYSTEM` and read back): its database lives one run and nothing is
+   recovered from it. A setting the server keeps is reported and costs time
+   only.
+5. The `docker` job is not touched. Its build takes 19 seconds; its 4 minutes
+   10 are the smoke test of the jobs runner (PR-05), which waits for real
+   time — a job of 75 seconds, a lease of 60. That smoke is the floor of a
+   run now, and it is not shortened for a greener or a faster run.
+
+**Consequences.** Measured on the suite of PR-11 (2 918 tests), one process
+and three run at the same time: the step of the tests 8:20 → 4:15, the `test`
+job 9:12 → 5:05, a run of CI 9:12 → 5:33, the `docker` job's time. Runs on the
+experiment branch, six checks green each: 48583346781 (the suite before
+PR-11: 775, 1 061 and 896 passed), 48588417396 (the shards by bytes: 784,
+1 069 and 1 080 passed in 210, 225 and 267 seconds), 48591245866 (the shards
+by tests: 979, 979 and 975 passed, 4 skipped, in 193, 215 and 238 seconds).
+The coverage report is that of the one-process run, file by file (168 files;
+10 126 statements, 351 missed). What it costs: one collection of the suite
+(about ten seconds) and a rule a test file already lives by — it shares
+nothing with another file: no fixed path, no fixed port, no row of another
+database (temporary directories, ephemeral ports, a broker in memory). What
+it does not give: the slowest shard still sets the step, and a weight by
+measured time is the next step when the suite outgrows the `docker` job
+again. Two defects were caught before the first run, by running the shell of
+the step on a fake suite from the text of the workflow as YAML reads it: a
+list read cut to its first line — the shards would have run one file each and
+stayed green — and a colon in the name of a step that made the file no YAML.
+The tests of the tool are `tests/tools/test_ci_test_shards.py`.
