@@ -273,7 +273,8 @@ def make_handler(
             # before anything is read, whoever entered the handler -- as L1
             # and L2 refuse their own.
             raise RuntimeError(
-                "a call of L3 is paid for outside any transaction; the handler was entered inside one"
+                "a call of L3 is paid for outside any transaction; the handler was "
+                "entered inside one"
             )
         versions = planning.versions_in_force(model_id)
         # The payload is validated before anything is written: a refused
@@ -391,6 +392,7 @@ def make_handler(
                 # answer is what was stored -- never a second paid call.
                 calls.append(answer.model_call_id)
             else:
+
                 def still_held(job: Job) -> None:
                     # Run by the completer before every attempt, the repair
                     # included: the same read the call is opened with, so that
@@ -499,9 +501,7 @@ def register(
     and hands it in, so a blank setting ends the start. At this head L3 runs
     on L2's model: the settings name ``deepseek:v4@flash`` for both.
     """
-    registry.register(
-        OPERATION, make_handler(completer, model_id=model_id, checkpoint=checkpoint)
-    )
+    registry.register(OPERATION, make_handler(completer, model_id=model_id, checkpoint=checkpoint))
 
 
 __all__ = [

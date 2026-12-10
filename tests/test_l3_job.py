@@ -628,9 +628,7 @@ def test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt(book):
 
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
-def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
-    world, trip, photos
-):
+def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(world, trip, photos):
     """(M1 of review v6, the twin of the base's tests of L1 and L2) The
     ``still_held`` the handler hands the real completer is the same read of
     the revision in force as the one the call is opened with, run before
@@ -683,9 +681,7 @@ def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
     assert counts(trip)[:2] == (0, 0)
 
 
-def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(
-    book, monkeypatch
-):
+def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(book, monkeypatch):
     """(M2 of review v6, the twin of L2's checkpoint tests) The answer of the
     call is kept with the job (``services.checkpoint``) the moment it is paid
     for -- before the plan is committed. A run that lost the commit after it
@@ -693,7 +689,8 @@ def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(
     and the completer is asked once, never twice (PR-07's note (c), as L2
     keeps a chunk it paid for)."""
     from travelbook.jobs import services as job_services
-    from travelbook.jobs.models import Job as JobRow, Status
+    from travelbook.jobs.models import Job as JobRow
+    from travelbook.jobs.models import Status
 
     trip = book.trip
     real_apply = planning.apply
@@ -707,9 +704,7 @@ def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(
 
     monkeypatch.setattr(planning, "apply", raises_once)
     gateway = Model(about)
-    handler = l3_job.make_handler(
-        gateway, model_id=MODEL, checkpoint=job_services.checkpoint
-    )
+    handler = l3_job.make_handler(gateway, model_id=MODEL, checkpoint=job_services.checkpoint)
     job = JobRow.objects.create(
         trip=trip,
         revision=1,
@@ -1174,9 +1169,7 @@ def test_a_wait_of_the_gateway_is_no_failure_of_the_plan_and_costs_no_attempt(
     with gate.place("text", seconds=30):  # the one place of the kind is taken
         # The start registered l3; this test runs its own handler under the name.
         job_registry._handlers.pop("l3", None)
-        handlers(
-            l3_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l3"
-        )
+        handlers(l3_job.make_handler(make_completer(transport=never_asked, limiter=gate)), "l3")
         Grouped(world, trip, photos)
         job, made = services.enqueue(trip, operation="l3")
         assert made
