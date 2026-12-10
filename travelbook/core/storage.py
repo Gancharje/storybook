@@ -133,6 +133,12 @@ class PrivateStorage(abc.ABC):
     def exists(self, key: str) -> bool:
         """Whether a stored file is there."""
 
+    @abc.abstractmethod
+    def keys_of(self, trip_id: uuid.UUID) -> list[str]:
+        """Every key stored under the namespace of the trip: what the cleanup
+        of a deleted trip asks after the rows and the collectors were read, so
+        that a file nobody listed is taken with the rest."""
+
 
 class LocalStorage(PrivateStorage):
     """Files below one directory of the local disk.
@@ -180,6 +186,31 @@ class LocalStorage(PrivateStorage):
 
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
+
+    def keys_of(self, trip_id: uuid.UUID) -> list[str]:
+        """The keys of the files that lie under the namespace of the trip, as
+        the trip's own directory holds them. Only files of the key's grammar
+        are named — a file of another shape is opened by no route, and is no
+        key to take; a file behind a symbolic link is refused as everywhere
+        else."""
+        try:
+            owner = str(uuid.UUID(str(trip_id)))
+        except ValueError:
+            raise InvalidKey("a trip id is a UUID") from None
+        base = self.root / owner
+        if not base.is_dir():
+            return []
+        keys: list[str] = []
+        for path in sorted(base.rglob("*")):
+            if path.is_symlink() or not path.is_file():
+                continue
+            key = path.relative_to(self.root).as_posix()
+            try:
+                parse_key(key)
+            except InvalidKey:
+                continue
+            keys.append(key)
+        return keys
 
     def _path(self, key: str) -> Path:
         """Where a key lies, after checking that it stays inside the root."""

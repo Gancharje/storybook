@@ -10,7 +10,10 @@ collector here when the application starts, under a name of its own, and the
 purge asks every collector of the trip. One extension point, one rule: a
 collector answers with keys of the storage and nothing else, and the storage
 refuses a key of another shape — so a collector cannot point outside the
-namespace of the trip, or outside the root.
+namespace of the trip, or outside the root. The lists are not trusted alone:
+after the listed keys are taken, the sweep (``take_down``) takes whatever
+else the namespace of the trip holds, so a file a module forgot is not left
+behind for part two to find.
 
 The rows of a trip that carry content are the same promise (PR-30, part one):
 the registry of row collectors holds what each application takes away or
@@ -142,20 +145,60 @@ def files_of(trip_id) -> tuple[str, ...]:
     """Every key of the trip's private files: of the photos in its rows, and
     of whatever every registered collector lists. A key a collector names that
     is not of the grammar, or that lies in the namespace of another trip, is
-    refused here — the purge takes only what the storage would open for this
-    trip, and a collector cannot point anywhere else. The refusal leaves the
-    deletion's transaction: a collector that answers wrongly stops the
-    deletion loudly, instead of taking away a file nobody listed."""
+    not taken: the purge takes only what the storage would open for this trip.
+    A collector that raises, or answers badly, no longer stops the deletion —
+    that left the person a 500 marked retryable for a mistake of another
+    module: one ERROR line names the collector, and whatever it kept under the
+    namespace of the trip is taken by the sweep (``take_down``) whether it
+    was listed or not."""
     trip_id = uuid.UUID(str(trip_id))
     keys: set[str] = set()
     for asset in Asset.objects.filter(trip_id=trip_id):
         keys.update((asset.original_key, asset.proxy_key, asset.thumbnail_key))
     for name in collectors():
-        for key in _collectors[name](trip_id):
-            if parse_key(key)[0] != str(trip_id):
-                raise InvalidKey(f"{name} listed a key of another trip")
-            keys.add(key)
+        try:
+            listed = tuple(_collectors[name](trip_id))
+            mine = []
+            for key in listed:
+                if parse_key(key)[0] != str(trip_id):
+                    raise InvalidKey(f"{name} listed a key of another trip")
+                mine.append(key)
+        except Exception as error:
+            logger.error(
+                "The collector %s did not answer (%s); what it keeps under the "
+                "namespace of the trip is taken by the sweep.",
+                name,
+                type(error).__name__,
+            )
+            continue
+        keys.update(mine)
     return tuple(sorted(keys))
+
+
+def unlisted(storage: PrivateStorage, trip_id, listed: Iterable[str]) -> tuple[str, ...]:
+    """The keys under the namespace of the trip that ``listed`` does not name:
+    what no row and no collector said it keeps."""
+    named = set(listed)
+    return tuple(sorted(key for key in storage.keys_of(trip_id) if key not in named))
+
+
+def take_down(storage: PrivateStorage, trip_id, listed: Iterable[str]) -> None:
+    """Take the files of a deleted trip away, once the deletion is committed:
+    the keys the rows and the collectors listed first, then whatever else lies
+    under the namespace of the trip — a file a module keeps without listing it
+    is unreachable from the moment of the tombstone, and is not left on the
+    disk to wait for part two. One line names how many files no collector
+    listed."""
+    named = tuple(listed)
+    purge(storage, named)
+    forgotten = unlisted(storage, trip_id, named)
+    purge(storage, forgotten)
+    if forgotten:
+        logger.warning(
+            "The deletion of trip %s took %d file(s) of its namespace that no collector listed.",
+            trip_id,
+            len(forgotten),
+        )
 
 
 def purge(storage: PrivateStorage, keys: Iterable[str]) -> tuple[int, int]:
@@ -183,5 +226,7 @@ __all__ = [
     "register_files_of",
     "register_rows_of",
     "row_collectors",
+    "take_down",
     "trips_rows",
+    "unlisted",
 ]

@@ -23,7 +23,7 @@ from django.test import Client
 
 from tests import test_jobs_support as support
 from tests.tools import make_photos as m
-from travelbook.core.storage import InvalidKey, LocalStorage, new_key
+from travelbook.core.storage import LocalStorage
 from travelbook.gateway.models import BudgetLedger, ModelCall, Status
 from travelbook.jobs import reconcile, runner, tasks
 from travelbook.jobs import services as jobs
@@ -471,21 +471,55 @@ def test_a_collector_of_a_later_pull_request_lists_its_files_too(
     assert stored(private_media) == []  # the photos' three files and the proof
 
 
-def test_a_collector_that_answers_badly_stops_the_deletion(trip, private_media, cleanup_registry):
+def test_a_file_no_collector_listed_is_taken_from_the_namespace(trip, private_media):
+    """(PR-30, second round) The collectors of the later pull requests can
+    forget a file, and a module can keep one without registering at all. The
+    deletion therefore does not trust the lists alone: after the listed keys
+    are taken, whatever else lies under the trip's namespace — the structure
+    every key has — goes with them. Nothing of the trip is left to wait for
+    part two."""
+    owner = trip.owner
+    photo(owner, trip)
+    storage = LocalStorage(private_media)
+    stray = storage.save(trip.id, "derivative", b"a file no row and no collector names", "jpg")
+    assert stray in stored(private_media) and len(stored(private_media)) == 4
+
+    answer = services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+    assert answer.status == 200
+    assert stored(private_media) == []
+
+
+def test_a_collector_that_answers_badly_is_named_in_the_log_and_stops_nothing(
+    trip, private_media, cleanup_registry, caplog
+):
+    """A collector that raises, or answers with a key of another trip, no
+    longer aborts the deletion — that left the person a 500 marked retryable
+    and the trip undeleted for a mistake of another module. One ERROR line
+    names the collector, the deletion goes on, and whatever the failed
+    collector kept under this trip's namespace is taken by the sweep. The
+    file of another trip is not touched."""
+    import logging
+
     owner = trip.owner
     photo(owner, trip)
     stranger_trip = services.create_trip(
         User.objects.create_user("stranger", password=PHRASE), language="en", consent=True
     )
-    # A key of another trip: of the grammar, and not the collector's to name.
-    foreign = new_key(stranger_trip.id, "pdf", "pdf")
-    cleanup_registry.register_files_of("publication", lambda trip_id: [foreign])
-    with pytest.raises(InvalidKey):
-        services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
-    # The deletion that was refused took nothing away: the trip stands, its
-    # jobs are as they were, its files are all there.
-    assert Trip.objects.get(pk=trip.pk).active is True
-    assert len(stored(private_media)) == 3
+    stranger_storage = LocalStorage(private_media)
+    foreign = stranger_storage.save(stranger_trip.id, "pdf", b"%PDF-1.7 proof", "pdf")
+
+    def broken(trip_id):
+        raise RuntimeError("the collector of the proof blew up")
+
+    cleanup_registry.register_files_of("publication", broken)
+    with caplog.at_level(logging.ERROR, logger="travelbook.trips.cleanup"):
+        answer = services.delete_trip(owner, trip.id, idempotency_key=str(uuid.uuid4()))
+
+    assert answer.status == 200
+    assert Trip.objects.get(pk=trip.pk).active is False
+    assert "publication" in caplog.text and "RuntimeError" in caplog.text
+    assert stored(private_media) == [foreign]  # the stranger's proof: not this trip's namespace
+    assert stranger_storage.exists(foreign)
 
 
 def test_one_name_has_one_collector(cleanup_registry):

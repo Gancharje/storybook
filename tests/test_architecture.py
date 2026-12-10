@@ -812,3 +812,28 @@ def test_a_row_collector_of_one_name_is_registered_once():
     finally:
         cleanup._row_collectors.clear()
         cleanup._row_collectors.update(before)
+
+
+# The table of who keeps files of a trip (PR-30): the name a module registers
+# its file collector under. PR-21, PR-22, PR-28 and PR-29 extend it with their
+# own names when they arrive; a collector registered under a name this table
+# does not know, or from a module it does not name, fails the test of the
+# registry -- the deletion takes the files either way (the namespace sweep),
+# and the table says who was to list them.
+FILE_COLLECTORS = {
+    "art": "travelbook.artwork.services",  # PR-20: the art of the trip
+    "publication": "travelbook.publishing.services",  # PR-29: the proof PDF and the page thumbnails
+}
+
+
+def test_a_file_collector_is_registered_under_its_name_in_the_table():
+    from travelbook.trips import cleanup
+
+    for name in cleanup.collectors():
+        assert (
+            name in FILE_COLLECTORS
+        ), f"the collector {name!r} is registered under a name the table does not know"
+        module = getattr(cleanup._collectors[name], "__module__", "")
+        assert (
+            module == FILE_COLLECTORS[name]
+        ), f"the collector {name!r} is registered from {module or 'an unknown module'}, not {FILE_COLLECTORS[name]}"

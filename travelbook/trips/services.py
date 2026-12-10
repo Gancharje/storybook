@@ -887,7 +887,9 @@ def _deleted(trip: Trip) -> Answer:
     trip.name = ""
     trip.save(update_fields=["active", "deleted_at", "name", "updated_at"])
     cleanup.purge_rows_of(trip.pk)
-    transaction.on_commit(lambda: cleanup.purge(LocalStorage(settings.MEDIA_ROOT_PRIVATE), keys))
+    transaction.on_commit(
+        lambda: cleanup.take_down(LocalStorage(settings.MEDIA_ROOT_PRIVATE), trip.pk, keys)
+    )
     return Answer(200, {"trip_id": str(trip.id), "deleted": True, "jobs_canceled": stopped})
 
 
