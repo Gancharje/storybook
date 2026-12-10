@@ -362,3 +362,115 @@ python -I tools/check_engineering_kit.py .    → PASS (285 files hygiene-scanne
 Full suite: not run locally, for CI. `docs/dependencies.md`: nothing was
 added. Nothing was spent and no live call was made; section 1 above still
 holds. The live gate (cap 0.50) remains the Lead's, after this round.
+
+## 9. The fourth review (M1, M2, L1–L6), 2026-12-10
+
+The fourth review (`pr-22-round-v4.md`, the additions and the rulings M1,
+M2, L1–L6) was built one commit per ruling on head `2ac8f48`. The runtime
+change this round is one line of behaviour in each of two fences and one
+in the key check; the rest is records. Every ruled test was seen red on
+the code before its change, then green; the mutations of the pins were
+restored byte-for-byte (proven by `git -C lanes/V diff` printing nothing on
+the mutated files). The exact failing lines:
+
+- M1 `test_the_fence_fails_closed_when_the_snapshot_names_no_api_base` —
+  `Failed: DID NOT RAISE ImproperlyConfigured`, both parametrizations
+  (the empty answer and the ConfigError; the fence answered None and the
+  silent 200 opener let the post through) — 2 red, then 2 green. The pin
+  `test_a_forbidden_snapshot_base_is_still_refused_by_the_address_fence`
+  (c) — the snapshot's own `api_base` named `https://127.0.0.1/v1`, equal
+  to `RUNWARE_BASE_URL`, still refused behind it by the address fence —
+  red under the mutation `_endpoint_fault` answers None
+  (`Failed: DID NOT RAISE ImproperlyConfigured`), green restored; the
+  existing foreign-host pin (d,
+  `test_a_foreign_host_is_refused_before_any_request`) stayed green. One
+  change in `_base_host_fault`: the empty answer and the ConfigError of a
+  snapshot that names no `api_base` now both answer the fault ("the image
+  road posts to the host of the model snapshot's api_base, and the
+  snapshot names none") through both uses, the check the configuration
+  serves and the step that posts. `config.py` was not edited; the tests
+  monkeypatch `transport.config.api_base`.
+- M2 `test_check_refuses_a_blank_key_by_name` —
+  `Failed: DID NOT RAISE ImproperlyConfigured` (the blank key raised the
+  transport's `TransportError(REFUSED)`, not the named refusal `check()`
+  promises) — 1 red, then 1 green. `check()` maps that category to
+  `ConfigError("RUNWARE_API_KEY is not set: the image road has no
+  credential")`. The key is read once, in `_bearer`; inside an attempt the
+  blank key stays `TransportError(REFUSED)`, pinned by the unchanged
+  `test_without_a_key_the_attempt_is_refused_before_any_request`.
+- L1 the record at section 8 above, the two L7 tests: the second's red is
+  now recorded as it was actually run and seen — its call passes no hook,
+  so the recorded `TypeError: ... unexpected keyword argument 'still_held'`
+  could not apply to it; re-run under the trip check disabled, the call of
+  another trip was not refused: a row was written and the delivery
+  proceeded to a transport with no script, ending `ApiError` (internal),
+  the `ValueError` never raised.
+- L2 the docstring of `test_the_deadline_ends_the_polling_even_when_the_polls_keep_failing`
+  now says what the test does (the deadline given has already passed when
+  the first poll would be built, so the polling makes no request of its own
+  and the attempt ends with the deadline's unknown). The ruling's
+  parenthetical "(no redirect is followed)" matches no test in this file,
+  in this or any earlier round (`git log -S` finds no redirect test here);
+  the docstring says what the test does, and the redirect rule itself stays
+  pinned where it lives, in `test_gateway_transport.py`.
+- L3 `test_still_held_runs_without_a_job_and_a_refusal_pays_nothing` —
+  `Failed: DID NOT RAISE ValueError` (the caller's `still_held` check was
+  skipped for a call without a job and the refusal never came) — 1 red,
+  then 1 green. `art.py` now runs `still_held` whenever one is given,
+  with a job or without one, as the completer runs it.
+- L4 `test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen`
+  gained the assertion that no handler of the module's own opener is a
+  redirect handler that follows — `Failed: no handler of the module's own
+  opener may follow a redirect` when the `_CheckedRedirect` handler is
+  removed from the real opener — 1 red, then 1 green.
+- L5 (a) the "no … private … host" records: `docs/decisions.md` item 1
+  (the address rule) is trued — it now names the M1 refusal too
+  ("whatever `RUNWARE_BASE_URL` says: the host is the snapshot's alone to
+  name, and no other fence answers for a snapshot that names none"). The
+  other three locations were verified true as history and left alone:
+  decisions.md item 8's tail (the guard is told nothing of an attempt it
+  refused; the HTTP step is the module's own opener), README section 7
+  (the S1 round's record, with the F2 correction note beside it), and
+  `PROGRESS.md:130-131` (S1's record, superseded by the F2 record that
+  follows it). (b) the tRNS colour-key test
+  `test_a_colour_key_is_kept_as_the_alpha_it_names` (and the palette one)
+  on this Pillow 13:
+  `bash lanes/t2.sh V tests/test_gateway_art.py -q -k "colour_key or
+  palette_picture"` → 3 passed; the road keeps the key through its small
+  mode guard (`art.py:324-327`) — a finding needs no new guard, and the
+  test pins the kept key.
+- L6 `docs/decisions.md` ADR-0051, item 9 names the `invalid_output`
+  stop of the gate among its stops ("at a picture this build refused after
+  it was paid for").
+
+The commits of this round (newest first): `5d482bc` (L5 — the address
+record and the colour-key verification), `0223b24` (L6), `2cf02e7` (L1),
+`1488ea7` (L2), `a891f7c` (L4), `0c00216` (L3), `8664706` (M2),
+`be43159` (M1); `7ca8f4a` is `PR-22: ruff`, the formatter's two signature
+wraps in the two test files it named, re-run green. L6's commit precedes
+L5's: the L6 edit was already in the tree when L5(a) audited the records
+and trued item 1 — the theme of L5's commit is the L5 records themselves.
+Ruff's rewrap changed no assertion, only layout; the round's RED lines
+above were seen on the pre-rewrap text of the same assertions.
+
+The final green run, once, on the round's final tree:
+
+```
+bash lanes/t2.sh V tests/test_gateway_art_transport.py tests/test_gateway_transport.py
+     tests/test_gateway_art.py -q          → 211 passed            exit 0
+python -m ruff check .                     → All checks passed!    exit 0
+python -m ruff format --check .            → 250 files already formatted
+                                                                   exit 0
+python manage.py makemigrations --check --dry-run
+                                            → No changes detected  exit 0
+python -I tools/test_check_engineering_kit.py → OK (35 tests)      exit 0
+python -I tools/check_engineering_kit.py .  → PASS (285 files hygiene-scanned,
+                                               budget ledger within 5.00 USD)
+                                                                   exit 0
+```
+
+(The formatter's first pass named the two signatures; `7ca8f4a` reformats
+them, and the checks above ran after it, on the final tree.) Full suite:
+not run locally, for CI. Nothing was spent and no live call was made;
+section 1 above still holds. The live gate (cap 0.50) remains the Lead's,
+after this round.
