@@ -40,19 +40,10 @@ class InterviewConfig(AppConfig):
         # the start here as a blank ``RUNWARE_MODEL_L3`` does. The runner's
         # own checkpoint hands the answer of a paid call back to the job
         # before the extraction is committed, as the plan's registration
-        # does. The contract with the other part fixes the checkpoint
-        # parameter of ``l4_job.register``: until the two parts are merged
-        # that parameter is not in this copy's handler, and the start of
-        # the extraction fails there -- nothing is registered, and the
-        # tests of the start stay red, waiting for J1.
-        try:
-            l4_job.register(
-                registry,
-                completer,
-                model_id=l4.configured_model(),
-                checkpoint=job_services.checkpoint,
-            )
-        except TypeError as missing:
-            if "checkpoint" not in str(missing):
-                raise
-            return
+        # does.
+        l4_job.register(
+            registry,
+            completer,
+            model_id=l4.configured_model(),
+            checkpoint=job_services.checkpoint,
+        )
