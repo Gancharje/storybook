@@ -28,8 +28,7 @@ import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
 
-from tests import handoff
-from tests import jobs_standin
+from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
 from tests.test_editorial_review import write_the
 from travelbook.editorial import services as editorial
@@ -409,9 +408,8 @@ def test_a_protected_ref_no_candidate_carries_blocks_the_plan(world, trip):
     header request, and the catalog holds no row for it -- the request the
     plan names is dropped from the unit's pool, and the protection stands
     unmet."""
-    from travelbook.jobs.models import Job
-
     from travelbook.catalog import services as catalog_services
+    from travelbook.jobs.models import Job
 
     handoff.context(world, trip)
     hero = catalog_services.create_request(trip, a_hero_request(), producer="L3")

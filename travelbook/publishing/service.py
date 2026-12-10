@@ -164,7 +164,7 @@ def _unmet_protection(plan, units: tuple[planner.PlannedUnit, ...]) -> tuple[pla
     for is about. The book cannot be built past a protection unmet, and the
     block names the reference the replan has to answer for."""
     blocks: list[planner.Block] = []
-    for unit, planned in zip(editorial.ordered_units(plan), units):
+    for unit, planned in zip(editorial.ordered_units(plan), units, strict=False):
         carried = {candidate.id for candidate in planned.candidates} | {
             candidate.subject for candidate in planned.candidates if candidate.subject
         }
