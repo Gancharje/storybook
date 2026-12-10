@@ -11,8 +11,9 @@ the new base). The decision record is ADR-0057 in `docs/decisions.md`.
   narrative unit against one template choice, a result per choice,
   `matched` / `no_fit` / `search_limit` / `skipped`, no model call, no
   coordinate search, no semantic score (the card's out-of-scope respected).
-- `tests/test_templates_matcher.py`, the matcher's own 52 tests, run with
-  the twelve-file battery of PR-25.
+- `tests/test_templates_matcher.py`, the matcher's own tests (86 after the
+  fix round of 2026-12-10; 52 at the first round, 53 after the catch-up),
+  run with the twelve-file battery of PR-25.
 - No migration, no new runtime or dev dependency, no configuration change.
   Rollback: the two files above revert to the base state; nothing else on
   the tree is touched by this PR.
@@ -156,10 +157,17 @@ that; nothing was added or changed by this PR.
 ## Left open (ADR-0057)
 
 The callout mirror duplicates six constants of PR-21's `_callout`, guarded
-by its cross-check test; `M01 places_only` stays a choice a bare T09
-cannot fill (the plan carries the T02 fallback or replans); the mirrored
-verso margin stays inexpressible in schema v2; no wall-clock benchmark on
-this computer; `search_limit` recovery is the planner's (PR-27).
+by its cross-check test (taken back by the catch-up item above);
+`M01 places_only` stays a choice a bare T09 cannot fill (the plan carries
+the T02 fallback or replans); the mirrored verso margin stays
+inexpressible in schema v2; the stamp's word cannot be carried by schema v2
+either (`additionalProperties: false`) — the unplaced stamp is named by
+`DecorFill.reason`, and the decision to carry the word in the library is
+the Lead's, with PR-23's and PR-28's lanes in view; the cover crop's
+protected-subjects rule has no flag to honour on the matcher's input
+(`Candidate.subject_boxes` carry no protected mark on this head) — the
+input contract is the Lead's, with PR-27 in view; no wall-clock benchmark
+on this computer; `search_limit` recovery is the planner's (PR-27).
 
 ## The catch-up onto PR-25's head `d98b110` (2026-12-10)
 
@@ -223,3 +231,89 @@ Commits of the catch-up: `a288eb3` (the merge, the records dedup included),
 records commit last. `docs/dependencies.md` is unchanged: the matcher
 already imports PR-21's modules; the item swaps the lane's own mirror for
 one more public function of the same package.
+
+## The fix round of 2026-12-10 (the review's rulings, one commit per ruling)
+
+The reviewer deleted rules in reading and the suite stayed green; the round
+gives every ruled test its red line (each through
+`lanes/t2.sh W26 tests/test_templates_matcher.py -k <name> -q`, red once
+under the mutation the ruling names — or, where the ruling changes
+behaviour, before the fix — then green once) and the final green run of the
+whole file. Only `travelbook/publishing/matcher.py` and
+`tests/test_templates_matcher.py` carry code; the records close it.
+
+- F1 (protected hero, last-sorting must-use): red under the ruled
+  mutations — the `protected` term deleted from `order()`,
+  `AssertionError: assert 'a-hero' == 'z-hero'`; the leaf must-use check
+  deleted, `AssertionError: assert 'p2' == 'zz'`. Green: 2 passed.
+- F2 (the ranking's terms): red — repeat term deleted,
+  `['A03', 'A01', 'A02'] != ['A03', 'A02', 'A01']`; family term deleted,
+  `['S04', 'V00'] != ['V00', 'S04']`; density term deleted,
+  `['C02', 'D01P'] != ['D01P', 'C02']`. Green: 2 passed.
+- F3 (the callout gate fails open): red before the fix — `DID NOT RAISE
+  MatcherError` on a ready I05 without text; `assert True is False` on
+  `callout_fits(slot, "a" * 44)`. Green: 4 passed.
+- F4 (the stamp's word): red before the fix — `StopIteration` over the
+  skipped result's empty `decorations`. Green: 4 passed.
+- F5 (the benchmark): red under the leaf-check mutation —
+  `assert 'dB' == 'zz'`. Green: 1 passed. Re-pinned after L3 (below): the
+  must-use now leads the order, so the pinned descent is a first descent,
+  8 nodes — the test docstring says what it measures.
+- F6 (`Unit.preference` dead): red before the removal —
+  `'preference' not in Unit.__dataclass_fields__` fails. Green: 4 passed.
+- L3 (must-use out of `order()`): red before the fix —
+  `assert 17592 <= 50`; after the one-line change: 9 nodes. Green: 4 passed
+  (the F1/F5 scenarios re-pinned to the new order — a ruling-mandated
+  behaviour change, their placements re-pinned, not weakened).
+- L1 (isolated bindings): red — `_SUBJECT_FIELDS` cut to `("subject",)`:
+  both isolation tests `assert 'matched' == 'no_fit'`; `_SCOPE_FIELDS` set
+  to `("subject", "scope")`: the `same_scope_as` test fails `matched`.
+  Green: 3 passed.
+- L2 (guards, warning, refusal, record, box): red under one mutation per
+  area — the candidate and unit gates early-returned (8 + 4 cases
+  `DID NOT RAISE`), the duplicate-id guard disabled, the `low_dpi` warning
+  not appended (`assert 0 == 1`), the decor refusal swallowed
+  (`DID NOT RAISE`), `seen` emptied (`Right contains 8 more items`), the
+  empty box called placed (`assert True is False`). Green: 17 passed.
+- L4 (the sweep asks the matcher; failable pins): red — the bound disabled,
+  the sweep finds nothing (`Right contains one more item`); the budget +1,
+  `At index 0 diff: 47 != 46`; the slot order key swapped,
+  `At index 1 diff: 'hero' != 'header'`. Green: 3 passed.
+- L5 (the ready-vector gate): red under the ruled mutation (the gate
+  deleted) — `assert not True`. Green: 1 passed.
+- L7 (`whole`'s crop shares): red under the mutation (the crop computes
+  nothing) — `Obtained: 0.0, Expected: 0.2963 ± 5.0e-04`. Green: 1 passed.
+- L9 (the named errors, one consumption): red before the fixes —
+  `KeyError: 'NOPE'` out of `ranked`; the generator test failed on
+  `matched`. Green: 2 passed.
+- L10 (an empty ready text): red before the fix — `DID NOT RAISE`. Green:
+  1 passed.
+- L11 (the repr): red before the fix — the repr carried the text. Green:
+  1 passed.
+
+Decisions taken. F4: `DecorFill.reason` carries PR-25's vocabulary
+(`missing_inscription` for the word-less stamp, no reason for an empty box)
+and the skipped result carries its page's own fills — a page the package
+cannot draw raises `MatcherError` out of `match_unit` there (it never fires
+on a packaged template); the word itself stays out of the schema (the
+Lead's decision, with PR-23's and PR-28's lanes in view; ADR-0057's
+left-open). L6: no flag for a protected subject box exists on the matcher's
+input on this head — `Candidate.subject_boxes` are bare fraction boxes and
+nothing produces them yet; `artwork.images.Region.protected` lives upstream
+with no producer into the matcher — so nothing changed and the open item is
+recorded in ADR-0057's left-open. L8: the three font measurers are named in
+the ADR with why there are three, and `FOLD_ZONE_MM` cannot fire on any
+packaged template (P05, the only spread, stops its slots on the zone's
+edge) — said there too.
+
+Commands and exit codes on the final head: the whole file once —
+`bash lanes/t2.sh W26 tests/test_templates_matcher.py -q`: 86 passed,
+exit 0; `python -m ruff check .`: "All checks passed!", exit 0;
+`python -m ruff format --check .`: 300 files already formatted, exit 0;
+`DATABASE_URL=…lane_w26 python manage.py makemigrations --check --dry-run`:
+"No changes detected", exit 0 (the same RuntimeWarning names the absent
+lane database; no migration exists on this PR); `python -I
+tools/test_check_engineering_kit.py`: OK, exit 0; `python -I
+tools/check_engineering_kit.py .`: PASS, exit 0. Full suite: not run
+locally, for CI. `PROGRESS.md` is untouched: its truthing is the lane's
+final move.
