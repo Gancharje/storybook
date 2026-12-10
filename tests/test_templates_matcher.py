@@ -369,9 +369,10 @@ def test_the_protected_hero_beats_an_earlier_stable_id():
 
 
 def test_a_must_use_that_sorts_last_is_still_placed():
-    """zz is a must-use and sorts last of the details, so the first descent
-    finishes without it: the leaf check sends the search back and zz is
-    placed -- p2 rests unused, never zz."""
+    """zz is a must-use whose stable id sorts last of the details: the
+    must-use joins the ordering key ahead of the id (the leaf check stands
+    behind it), so zz is tried and placed first at ``d1`` -- p1 takes
+    ``d2``, and p2 rests unused, never zz."""
     template = library.template("A01")
     candidates = (
         a_candidate("title", "T01", "title"),
@@ -388,7 +389,7 @@ def test_a_must_use_that_sorts_last_is_still_placed():
     result = matcher.match_unit(unit, template, candidates)[0]
     assert matched(result)
     placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
-    assert placed["d2"] == "zz"
+    assert placed["d1"] == "zz"
     assert result.unused == ("p2",)
 
 
@@ -414,6 +415,21 @@ def test_a_must_use_that_fits_nowhere_is_named():
     assert result.status == matcher.NO_FIT
     assert result.reason == "must_use_unplaceable"
     assert result.nodes == 0
+
+
+def test_the_must_use_joins_the_order_of_a_wide_pool():
+    """The must-use joins the candidates' ordering key, first of all: in a
+    wide pool -- six captions, one of them the must-use zz, ten collection
+    cells -- the leaf check no longer unwinds the whole caption band to
+    place zz, and the node count stays small."""
+    template = library.template("C02")
+    pool = pool_for(template)
+    unit = the_unit(template, must_use=("zz",))
+    result = matcher.match_unit(unit, template, (*pool, a_candidate("zz", "T03", "caption")))[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert "zz" in placed.values()
+    assert result.nodes <= 50
 
 
 def test_a_producible_fill_follows_the_availability_profile():
@@ -1039,13 +1055,13 @@ def test_every_choice_of_the_library_stays_under_the_node_cap():
 
 def test_the_bounded_scenario_pins_its_nodes():
     """The benchmark's bound scenario: candidates that carry subject, scope
-    and story (the caption bindings hold), and a must-use zz that sorts last
-    of the details. The first descent finishes without zz, the leaf check
-    sends the search back through the caption band, and zz is placed at
-    ``d2``. The node count of that search is pinned -- what the benchmark
-    measures is the bounded backtracking of a binding-constrained choice,
-    and a first descent is not the worst case; the cap stays headroom for
-    the planner's wider pools, which this scenario does not reach."""
+    and story (the caption bindings hold), and a must-use zz. The pinned
+    count is what one bounded descent of a binding-constrained choice costs
+    when the must-use leads the order: zz takes ``d1``, the captions follow
+    their subjects, and the bindings drop the S1 caption from the zz side
+    and the S2 captions from the other. This measures a FIRST DESCENT --
+    a first descent is not the worst case; the cap is headroom for the
+    planner's wider pools, which this scenario does not reach."""
     template = library.template("A01")
     candidates = (
         a_candidate("t", "T01", "title"),
@@ -1063,5 +1079,7 @@ def test_the_bounded_scenario_pins_its_nodes():
     result = matcher.match_unit(unit, template, candidates)[0]
     assert matched(result)
     placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
-    assert placed["d2"] == "zz"
-    assert result.nodes == 11
+    assert placed["d1"] == "zz"
+    assert placed["d2_caption"] == "c1"  # the subject's own caption, not an S2 one
+    assert result.unused == ("c3", "dB")
+    assert result.nodes == 8

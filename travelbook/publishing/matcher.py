@@ -1003,10 +1003,17 @@ def _match_variant(
     groups = _window_groups(slots)
     by_slot = _binding_records(slots)
 
-    def order(candidate: Candidate) -> tuple[int, int, str]:
-        """The candidates of a slot, protected first, then the plan's
-        priority, then the stable id."""
-        return (0 if candidate.protected else 1, -candidate.priority, candidate.id)
+    def order(candidate: Candidate) -> tuple[int, int, int, str]:
+        """The candidates of a slot: the unit's must-use ids first (they are
+        obligatory -- trying them first keeps the leaf check from unwinding
+        a whole descent), then the protected, then the plan's priority, then
+        the stable id."""
+        return (
+            0 if candidate.id in unit.must_use else 1,
+            0 if candidate.protected else 1,
+            -candidate.priority,
+            candidate.id,
+        )
 
     feasible: dict[str, tuple[Candidate, ...]] = {}
     for group in units:
