@@ -617,10 +617,17 @@ class _ArtRoad:
                 # The figures are read inside the guarded block: a fault here
                 # is a fault of the attempt, settled like one (F5, as the
                 # completer settles its own answers).
-                actual = (
+                stated = (
                     None
                     if response.cost_usd is None
                     else completer._figure(response.cost_usd, "cost the provider returned")
+                )
+                # (L2) A reported cost of zero is no known cost until the
+                # snapshot has seen the model live, as the text road keeps one
+                # (``completer.reported``): the zero stands beside an actual
+                # that stays unknown, and the estimate stays held.
+                actual = (
+                    stated if stated is not None and (stated > 0 or price.verified_live) else None
                 )
                 try:
                     picture, facts = read_output(
@@ -640,7 +647,7 @@ class _ArtRoad:
                         actual,
                         response.provider_request_id,
                         duration=response.duration_ms,
-                        provider=actual,
+                        provider=stated,
                         source="provider" if actual is not None else "unknown",
                     )
                     raise _refuse(
@@ -659,7 +666,7 @@ class _ArtRoad:
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
-                    provider=actual,
+                    provider=stated,
                     source="provider" if actual is not None else "unknown",
                 )
                 used_seed = response.seed if response.seed is not None else seed
@@ -907,11 +914,16 @@ class _ArtRoad:
         try:
             # The figures are read inside the guarded block, as in __call__
             # (F5): the recovery settles like any attempt, never hung.
-            actual = (
+            stated = (
                 None
                 if response.cost_usd is None
                 else completer._figure(response.cost_usd, "cost the provider returned")
             )
+            # (L2) As in ``__call__``: a reported cost of zero is no known
+            # cost until the snapshot the row was reserved under has seen the
+            # model live; the estimate stays held beside the provider's zero.
+            verified = row.price_snapshot.get("verified_live", False)
+            actual = stated if stated is not None and (stated > 0 or verified) else None
             try:
                 picture, facts = read_output(response.content, width=width, height=height)
             except _Refused as refused:
@@ -928,7 +940,7 @@ class _ArtRoad:
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
-                    provider=actual,
+                    provider=stated,
                     source="provider" if actual is not None else "unknown",
                 )
                 raise _refuse(
@@ -944,7 +956,7 @@ class _ArtRoad:
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
-                provider=actual,
+                provider=stated,
                 source="provider" if actual is not None else "unknown",
             )
             used_seed = response.seed

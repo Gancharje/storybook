@@ -302,6 +302,24 @@ def test_no_reported_cost_keeps_the_estimate_held(settings, tmp_path, trip, guar
     assert [str(call.id) for call in held] == [str(artwork.model_call_id)]
 
 
+def test_a_reported_cost_of_zero_is_not_a_known_cost(settings, tmp_path, trip, guard):
+    """L2: a cost of 0 is the provider's word and nothing more while the
+    snapshot has not seen the model live -- as the text road keeps one
+    (``completer.reported``): the actual stays unknown, the estimate stays
+    held, and the call is never settled at $0.00."""
+    configure(settings, tmp_path)
+    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE), cost="0"))
+    artwork = ask(road(scripted, guard=guard), trip=trip)
+    row = BudgetLedger.objects.get(singleton=1)
+    # The zero the provider returned stands beside the unknown actual, and
+    # the ledger holds the estimate with its margin, until a person ends the
+    # call -- nothing was spent, nothing was released.
+    assert row.spent_usd == 0
+    assert row.unknown_usd == budget.reserved_amount(FLUX_CEILING)
+    assert [str(call.id) for call in budget.unended()] == [str(artwork.model_call_id)]
+    assert artwork.cost_usd is None
+
+
 def test_a_figure_no_column_keeps_ends_the_call_unknown(settings, tmp_path, trip, guard):
     """F5: the stretch between the transport's answer and the settlement is
     guarded, as the completer's attempt is. A cost the gateway cannot keep
