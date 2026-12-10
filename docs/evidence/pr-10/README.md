@@ -14,7 +14,7 @@ tables `interview_plan`, `interview_funnel`, `interview_stage`,
 
 Each commit of the branch once, in order; the records commit is the last,
 and the head it names is the one this round lands on. The fifth round
-(2026-12-10) starts from `6a71d0c`.
+(2026-12-10) starts from `6a71d0c` and lands on `1dc7f53d`.
 
 - `411530e` PR-10: The plan and its funnels
 - `627485c` PR-10: The L3 contract and what code proves
@@ -82,6 +82,19 @@ no HIGH; the rulings M1–M3 and L1–L4) adds:
 - `411e00f1` PR-10: no paid call of L3 inside a transaction (L3)
 - `0e9bd578` PR-10: the docstrings say what is true now (L4)
 - `6088ea26` PR-10: ruff (the four format hunks and the sorted import of this round's file)
+
+The fifth round on the fourth round's head (the review of v7 — FIX FIRST,
+no HIGH; the rulings H1, M1 (a)–(c), L1–L5, L4 carried and recorded)
+adds, the head it lands on being `1dc7f53d`:
+
+- `2938a373` PR-10: the gate's test says the design the start-up registers under (H1)
+- `72e86e2e` PR-10: the checkpoint of a plan is proved on the road the runner runs (M1 (a))
+- `3e5a5355` PR-10: an answer kept under another model is not kept (the twin of L2's binding test) (M1 (b))
+- `9744a6c6` PR-10: a kept answer that cannot be read is not kept and the call is asked again (M1 (c), L3)
+- `0f317a6d` PR-10: the answer that came too late keeps nothing for the trip (L2)
+- `cd259a56` PR-10: the nits of the fifth round (L5)
+- `3fd0c2ab` PR-10: ruff
+- `1dc7f53d` PR-10: the records of the fifth round (L1)
 
 ## The small round of 2026-12-10 (two rulings, lane moved onto PR-09's head)
 
@@ -233,8 +246,8 @@ SUCCEEDED with ONE call in total (`assert len(gateway.asked) == 1`; one
 accepted plan and the failed row of the first attempt:
 `counts(trip)[:3] == (1, 1, 3)`). RED first under the mutation —
 `checkpoint=job_services.checkpoint` deleted from `interview/apps.py` —
-the test failed at `assert len(kept) == 1` (the working file's line
-1189): `assert 0 == 1`, nothing was kept without the wiring. The file
+the test failed at `assert len(kept) == 1` (`tests/test_l3_job.py:1339`):
+`assert 0 == 1`, nothing was kept without the wiring. The file
 was restored byte-for-byte (`git -C lanes/B2 diff --
 travelbook/interview/apps.py` prints nothing) and never committed;
 green: 1 passed, exit 0.
@@ -256,10 +269,12 @@ is asked again (`9744a6c6`; `tests/test_l3_job.py` +
 damages the stored entry's `model_call_id` into a `[]` (an `l3_answers`
 that is not a mapping too). RED first — `AttributeError: 'list' object
 has no attribute 'replace'` at `l3_job.py:321`: the read of a kept
-entry sat BEFORE the `try`, and a damaged entry escaped the `except
-(KeyError, TypeError, ValueError)` — no exception escapes, the job was
-FAILED (`assert Status.FAILED == Status.SUCCEEDED`, the test's line
-818; 1 failed, 51 deselected, exit 1). The read now guards the whole
+    entry sat inside the `try`, but the access that raised — `uuid.UUID(kept["model_call_id"])`
+    of a `model_call_id` that is a `[]` — was outside the caught set, the
+    old `except (KeyError, TypeError, ValueError)` catching no
+    `AttributeError`: the error escaped, the job was FAILED (`assert
+    Status.FAILED == Status.SUCCEEDED`, `tests/test_l3_job.py:821`; 1
+    failed, 51 deselected, exit 1). The read now guards the whole
 entry (an `l3_answers` that is not a mapping is treated as empty;
 `AttributeError` is in the caught set; a damaged entry is not kept —
 W4, the call is asked again, nothing escapes): green — SUCCEEDED, two
@@ -378,7 +393,8 @@ Through the lane wrapper, one pytest process at a time:
   → 1 failed, 4 passed, exit 1 (the old subset check at line 99), then 5
   passed, exit 0; M1 (a) under the `apps.py` mutation (the `checkpoint=`
   wiring deleted) → the checkpoint test failed at `assert 0 == 1` (its
-  line 1189 — nothing kept without the wiring), exit 1, the file restored
+  `tests/test_l3_job.py:1339` — nothing kept without the wiring), exit 1,
+  the file restored
   byte-for-byte, the test re-ran 1 passed, exit 0; M1 (b) the model-b
   test → 1 passed, 50 deselected, exit 0; M1 (c) before the fix → 1
   failed, 51 deselected, exit 1, after → 1 passed, 51 deselected, exit 0;
