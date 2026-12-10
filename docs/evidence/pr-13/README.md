@@ -7,10 +7,15 @@ server addresses or personal paths. No live model call was made: the gateway
 is stood in for by `tests.l1.Gateway` and `tests.l2.Model`, which run the
 validators the layer gave them, exactly as `gateway.complete` would.
 
-Sections 1–6 are the pre-integration lane: its base carried PR-05, PR-06 and
-PR-07 as their contracts only, so the runner, the gateway and the budget
-those sections speak of are not on this head. The passage at the end --
-section 7, the integration onto PR-11's head -- is what holds on this head.
+Sections 1–6 are the pre-integration lane, and the commit hashes they name
+(`9a36e45` … `9c77e32`, `d5b3cc7` … `68f945c`, and `68f945c` before them) are
+that lane's, preserved on `tb/backup-pr-13-pre-integration`. The sentence
+that the base carried PR-05, PR-06 and PR-07 as their contracts only is true
+of the base of THIS head (`40b84a9`, section 7) -- so the runner, the gateway
+and the budget those sections speak of are not on this head --, not of that
+lane: its base had the gateway and the budget merged in (the lane's entry in
+PROGRESS.md), and its section 4 runs the jobs files. The passage at the end
+-- section 7, the integration onto PR-11's head -- is what holds on this head.
 
 The code of the four fix rounds stands in the commits up to `68f945c` (the
 third round runs `9a36e45` … `9c77e32`: one commit per ruling N1–N14 of the
@@ -28,6 +33,13 @@ are what they were.
 
 ## 1. Environment
 
+(This section is the pre-integration lane's record. Its one migration,
+`travelbook/knowledge/migrations/0006_extraction.py`, is that lane's: on this
+head the extraction moved with the planner into `interview` as
+`0012_extraction`, after the session's `0011` -- section 7. The contracts'
+sentence holds on this head too: `tests/test_contracts.py` still compares the
+SHA-256 of the handoff's contract and prompt with the baseline, and passes.)
+
 No dependency changed. The handoff's contract of L4 (`l4.schema.json`) and
 its runtime prompt (`prompts/l4.md`) stand as they were copied in PR-03;
 their SHA-256 is compared with the baseline by `tests/test_contracts.py`,
@@ -36,76 +48,75 @@ which still passes. One database migration:
 `knowledge 0005_plan_funnels` — the unneeded `trips 0002_asset`
 dependency was removed in the second round).
 
-## 2. The tests of this pull request (final head)
+## 2. The tests of this pull request (this head)
 
 ```
-bash lanes/t.sh B13 tests/test_l4_job.py tests/test_l4_validate.py \
-     tests/test_l4_records.py -q -p no:cacheprovider
-85 passed in 135.68s                                  exit 0
+bash lanes/t2.sh B13 tests/test_l4_job.py tests/test_l4_validate.py \
+     tests/test_l4_records.py --collect-only -q
+77 tests collected in 0.64s                           exit 0
 ```
 
-(`test_l4_job.py` 30, `test_l4_validate.py` 21, `test_l4_records.py` 34.)
+The three files hold 21 + 21 + 35 = 77 at this head: the count read with the
+runner's collection at the truthing round's head (2026-12-10), the command
+and its output above -- this round's count, not the re-check's reading (18
+in `test_l4_job.py` with the maker's test), and not the move's 71. The run
+of the round:
 
-What they prove (the acceptance of the card, and the review's A1–A19 with
-the third review's N1–N14 and the fourth round's X1–X7): the input built
-from real records and the hash
-of what a run covers; the uncovered answers are exactly those no applied
-extraction lists; the exact excerpt (matching, one letter off, another
-whitespace, an answer the claim does not cite, and a sentence the person
-never said); local ids unresolved and declared twice; a memory of another
-trip, an excluded memory, a wordless answer among a memory's originals or a
-claim's sources, a merge that turns a held context photo into an event
-photo, a retracted claim — each refused on the paid answer, nothing stored;
-the retracted claim linked to a memory refused by the validator, where the
-one repair sees it, and not by the store after it (N2); overlapping event
-and context photos refused; the handoff's own `l4` example applied end to
-end (memories before claims, the claim scoped to the memory of the same
-response, requests citing what stands); a duplicate of a stored selection
-left out and counted; the same fact from another answer enriching the
-stored claim (a new evidence row, no second claim); a contradicting claim
-linked with `supersedes`, nothing erased; a correction back to an earlier
-value following `supersedes` to the claim in force, never enriching the
-claim it stands behind (N13); a memory created and one extended keeping
-everything it held; a memory without a photo preserved; a request stored as
-a candidate of producer `L4`, an invalid one refused with nothing kept, a
-type outside the allowed list named `type`; the action and fallbacks stored
-with their references made canonical and never executed; the counts of
-funnels, sessions and interactions unchanged; the answer of a chunk
-checkpointed before the write, a redelivery after a dead worker paying
-nothing again; two overlapping jobs — a funnel end and a story — paying for
-the shared answers once: the younger job defers while the older live one
-runs, the deferral is queued again with its attempts unchanged, and when it
-runs its pending set is recomputed, the story answer applying after the
-twin (N1); an answer the twin covered validated against the chunk as the
-call was shown it, applied for what is new alone, never refused (N1); the
-lease lost with a checkpoint present writing nothing, a lost lease
-recording no refused group and no row of a failure (N3); a failure row true
-— a refused checkpointed answer keeping its hash and its call, a refused
-group carrying no call and its own hash as its identity (N6); a twin that
-inserted between the check and the insert answered with what it wrote, and
-a foreign integrity error raised as the defect it is (N4); a group that
-fits no call refused `context_exceeded` before any call and recorded once
-while the others proceed; the setting that cannot hold the system message
-and the output named; a boundary without a configured model storing the
-answers and saying why; `extraction_state` truthful (a scheduled retry is
-pending, not failed; a stale newest job leaves what it named waiting behind
-the failure that stands (N12)); the newest job of the state read once and
-the claims of the memories in force read in one query (N12); the split of
-the answers into chunks computed once for a run (N10); a boundary at a
-stage enqueueing one job and a structured click none; a replay answering
-with the state where the first answer made a job, the two members only, no
-`next` among them (N11); the whole road once through the real runner. The
-fourth round adds: a refused call keeping the id the gateway answered — the
-failure row names it as it names a call that was answered (X1, N6c); a
-request that is right except for its type refused with the one code `type`
-(X2, A4); the road of an extraction held by the RUNNING attempt, whichever
-job was made first — the older job re-delivered while a younger one is
-mid-call defers, the road is free when the running lease has expired,
-another operation or another trip never holds it (X4); the deferred outcome
-pinned at the runner — the fence wins over the verdict, the checkpoint
-survives a deferral, a handler that defers always consumes no attempt (X5);
-the lease held on the run's first ask and lost on the ask before the write
-(X6).
+```
+bash lanes/t2.sh B13 tests/test_l4_job.py tests/test_l4_records.py \
+     tests/test_l4_validate.py -q -p no:cacheprovider
+77 passed in 100.07s                                  exit 0
+```
+
+What they prove (the acceptance of the card, on the moved modules, with the
+rounds' fixes that stand here): the input built from real records and the
+hash of what a run covers; the uncovered answers are exactly those no applied
+extraction lists; a photo's objects are what the accepted analyses in force
+located -- a candidate of an analysis out of force is no object of the
+input, and a photo whose analyses exist but none accepted in force brings
+none; the exact excerpt (matching, one letter off, another whitespace, an
+answer the claim does not cite, and a sentence the person never said);
+references outside what the call was shown, an observation among them;
+local ids unresolved and declared twice; a memory of another trip, an
+excluded memory, a wordless answer among a memory's originals or a claim's
+sources, a merge that turns a held context photo into an event photo, a
+retracted claim -- each refused on the paid answer, nothing stored; a claim
+of another person's trip -- the stranger a second owner -- never standing
+behind a memory of this one, the claims of the memories in force read in one
+query; overlapping event and context photos refused; the handoff's own `l4`
+example applied end to end (memories before claims, the claim scoped to the
+memory of the same response, requests citing what stands); a duplicate of a
+stored selection left out and counted; the same fact from another answer
+enriching the stored claim (a new evidence row, no second claim); a
+contradicting claim linked with `supersedes`, nothing erased; a correction
+back to an earlier value following `supersedes` to the claim in force,
+never enriching the claim it stands behind (N13); a memory created and one
+extended keeping everything it held; a memory without a photo preserved; a
+request stored as a candidate of producer `L4`, an invalid one refused with
+nothing kept, a type outside the allowed list named `type` (X2, A4); the
+action and fallbacks stored with their references made canonical and never
+executed; the counts of funnels, sessions and interactions unchanged; a
+twin that inserted between the check and the insert answered with what it
+wrote, and a foreign integrity error raised as the defect it is (N4); a
+group that fits no call refused `context_exceeded` before any call and
+recorded once while the others proceed, a refused group carrying no call
+and its own hash as its identity (N6); the setting that cannot hold the
+system message and the output named; a boundary without a configured model
+storing the answers and saying why; the split of the answers into chunks
+computed once for a run (N10); the boundary naming its answers -- the
+entries of the session, references only -- and a structured click naming
+none, a story a boundary while the interview stands stopped; a moved
+revision 409 and keeps nothing; the handler using the completer it was
+given and keeping the calls' ids, a refused call keeping the id the gateway
+answered (X1); `extraction_state` truthful -- pending, failed, the last
+row -- read in three queries, its newest-row reads ordering by created_at
+with the pk tie-break, so two rows of one moment are broken by the id; the
+maker building the completer once, lazily. What moved to the jobs sync is
+not claimed
+here: the job asking at boundaries, the checkpoint of a paid call, the
+lease, the deferral, the stale and newest-job reads, the runner-section
+ends -- their tests run there (section 7 carries the exact list). Full
+suite: not run locally, for CI.
 
 ## 3. The cases of the handoff's evals (A6)
 
@@ -122,6 +133,11 @@ stays with QA, recorded here and in the ADR). The tests are in
 `test_n05_…`).
 
 ## 4. Regression (the files the brief names)
+
+(This section is the pre-integration lane's record: the jobs files it ran --
+`tests/test_jobs_services.py`, `tests/test_jobs_worker.py` -- are not on this
+head, the runner being the jobs sync's, and the counts are that lane's. The
+shared files of this head ran with section 7's commands.)
 
 ```
 bash lanes/t.sh B13 tests/test_interview_contract.py tests/test_settings.py \
@@ -144,6 +160,11 @@ not run locally, for CI.
 
 ## 5. Checks
 
+(This section is the pre-integration lane's record: its counts -- the 291
+files, the `0006` migration -- are that lane's. The checks of this head stand
+in section 7, and the truthing round's test run is recorded in section
+2.)
+
 ```
 python -m ruff check .            -> All checks passed!                 exit 0
 python -m ruff format --check .   -> 291 files already formatted        exit 0
@@ -154,11 +175,14 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
 
 ## 6. Known limitations (stated, not hidden)
 
-- The pending count of `extraction_state` is what the newest boundary named:
-  an answer stored after the last boundary is counted at the boundary that
-  ends its stage. `knowledge` may not import the interview (the module map
-  of `tests/test_architecture.py`), so the count is read from the newest
-  job's payload through `jobs.latest_with_payload`, the row read once.
+Told of this head.
+
+- The pending count of `extraction_state` is read from the store alone:
+  every answer of the trip no applied extraction lists, whatever asked for
+  it. What the newest boundary named narrows the count, and the job's own
+  state is answered with it, when the runner is here -- the narrowing is
+  the jobs sync's (ADR-0042's integration passage). An answer stored after
+  the last boundary is counted at the boundary that ends its stage.
 - A response whose request cannot be stored refuses the whole output (the
   answers stay uncovered for the next boundary) -- the same rule PR-11
   applies to a chosen option, not a partial application.
@@ -166,18 +190,20 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
   built here: it stays with QA, recorded in the fixtures' README and in
   ADR-0042. The host refuses what it can prove (a photo that is not of the
   trip, an overlap with the held context photos).
-- The action is stored, never dispatched (PR-14). The handlers of L1, L2
-  and L3 are not registered on this lane. The rebase onto PR-10's and
-  PR-11's moved layout is the Lead's (A21): this branch imports
-  `knowledge.planning` (for the plan in force of the context) and
-  `knowledge.l3` (interview/services, the plan barrier) on the two lines
-  named in the report, and adds `knowledge/0006_extraction.py`.
+- The action is stored, never dispatched (PR-14). Nothing registers a
+  handler of this app yet: `l4`'s registration hands the registry a maker
+  at the jobs sync (the app config names it, and `register_maker` stands
+  ready), and the handlers of L1, L2 and L3 are not registered either.
+  No model is called on this head: the gateway is stood in for by the
+  tests' stand-ins, which run the validators the layer gave them.
 - What is still paid for twice, told plainly (N5, told in ADR-0042 as
   well): a death while the call runs, or between its return and the
   checkpoint, pays the chunk again on the redelivery; the checkpoint is
   kept with the job, so a chunk a cancelled or terminal job paid for is
   paid again by the next boundary. Only a provider-side key for the same
-  answers closes this.
+  answers closes this. The checkpoint and the lease that bound these
+  windows are the jobs sync's (section 7); on this head nothing is paid,
+  and the design is recorded, not running.
 
 ## 7. The integration onto PR-11's head (2026-12-09)
 
@@ -202,7 +228,11 @@ planner: `interview/l4.py`, `interview/l4_job.py`, the row
 `interview.Extraction`, the migration `interview/0012_extraction` after the
 session's `0011` (the table `interview_extraction`, its constraints and
 index `interview_extraction_*`, the written-once trigger this app's own
-function of `0002`). The trip's records are read through `knowledge.services`
+function of `0002`, which forbids every UPDATE of a row -- and its DELETE;
+the INSERT alone is free). The lanes of PR-14 and PR-15 still carry the old
+layout on their own branches -- the extraction in `knowledge`
+(`knowledge/0005…0008`, `knowledge/0006_extraction`) -- and wait for their
+moves. The trip's records are read through `knowledge.services`
 (`claims_standing`, `claims_of_subject`, `memories_standing`,
 `object_inputs`); what a resolved reference names is told by the reference's
 kind; the output bound of one call and its repair is `OUTPUT_RESERVE`
@@ -225,7 +255,10 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
   asked `jobs.enqueue` for the one job of the operation `l4` inside the
   transaction that stored the answer -- the spec and the project's own rules
   demand it, so it is "implemented, waiting for integration", not done. On
-  this head `boundary` answers the state alone, and its test was rewritten
+  this head `boundary` (`interview/l4_job.py:104`) answers the state alone,
+  asked today only at the boundary sites `interview/services.py:1093` and
+  `:1217`, and its test was rewritten from the enqueuing
+  `test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none`
   to the naming form
   (`test_a_boundary_names_its_answers_and_a_structured_click_names_none`);
 - the checkpoint of a paid call, with its 3 tests
@@ -239,7 +272,10 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
   `test_a_lost_lease_keeps_no_failure_row`);
 - the stale and newest-job reads of the state, with their 2 tests
   (`test_the_newest_job_of_the_state_is_read_once`,
-  `test_the_state_when_the_newest_job_went_stale`);
+  `test_the_state_when_the_newest_job_went_stale`) -- the state itself is
+  `extraction_state` at `interview/l4.py:1496`, read from the store alone
+  on this head; the narrowing by the newest job's payload is the jobs
+  sync's;
 - the runner-section tests: the budget refusing the call, the attempts
   ending, the deferral behind an older live one, the redelivery asking once,
   the whole road through the real runner
@@ -249,17 +285,24 @@ none of it may still be open when PR-14 and PR-15 are accepted. By subject:
   `test_a_redelivered_job_asks_once`, `test_the_whole_road_through_the_real_runner`);
 - the maker's lazy build, with its test
   (`test_the_maker_builds_the_completer_once_lazily`) -- `register_maker`
-  itself is restored on this head (the app config points at it again, and
-  the seam test of the round of 2026-12-10 covers the import), and the test
+  (`interview/l4_job.py:412`) is restored on this head (the app config
+  points at it again, `interview/apps.py:19`, and the seam test of the round
+  of 2026-12-10 covers the import), and the test
   of the behaviour stands beside it since the re-check round of 2026-12-10:
   it needs only what this head has -- a local `Registry` stand-in,
   `Gateway(mine.response())`, `mine.Job`, the `book` fixture;
 - the fence `l4_job` itself takes of the runner: when the jobs sync lands,
-  the handler asks `jobs.services` -- `lease_is_ours` before a call,
+  the handler (`interview/l4_job.py:283`, `make_handler`) asks
+  `jobs.services` -- `lease_is_ours` before a call,
   `checkpoint` before the write -- and the seam tests of
   `tests/test_l3_architecture.py`, which until then forbid every pair under
   `travelbook.jobs` but `jobs.interface`, are narrowed to exactly that take
   at the same move.
+
+Beside the jobs sync's items, one item is carried on another lane's record:
+a retracted claim stands among a memory's claims in what the input reads
+(`knowledge.services.memories_standing` takes the links as they stand) --
+PR-16's recorded item, not this deferral's.
 
 14 tests of `tests/test_l4_job.py` were dropped at the move -- not 12 and
 not 18: 13 subject tests + the maker's lazy-build test = 14 (the maker's is
@@ -269,10 +312,16 @@ the checkpoint and the lease share one test, which is why the subjects count
 it -- 16 survivors + the rewritten boundary test (the enqueuing boundary
 became the naming one, the first bullet above) in `test_l4_job.py`, the 21
 of `test_l4_validate.py`, and the 35 of `test_l4_records.py` (one records
-test added by review v4 over the 34 of the move); 74 with the maker's back.
-The 71 this section ran were the files of the move. What the fifth round --
-the code items of review v4, 2026-12-10 -- changed on top is told in
-`PROGRESS.md`.
+test added by review v4 over the 34 of the move); 74 with the maker's back
+-- the re-check's reading, one short of the files' own count: with the
+maker's back `test_l4_job.py` held 19, not 18, and the three files 75
+(counted at the re-check's own head, `47ac2af`). The 71 this section ran
+were the files of the move. What the fifth round -- the code items of
+review v4, 2026-12-10 -- changed on top is told in `PROGRESS.md`. The count
+at the truthing round's head is read with the runner's collection: 21 + 21
++ 35 = 77 -- this round's two tests (the tie of one moment, the photo with
+no analysis in force) over the 75 -- the command and its output in section
+2.
 
 The round's runs, one pytest process at a time, from the working copy:
 
@@ -299,7 +348,8 @@ Six of the seven files of PR-10 (`tests/test_l3_*.py`, all but
 `tests/test_l3_architecture.py`) and PR-11's own test files
 (`test_interview_kit`, `test_interview_records`, `test_interview_transitions`,
 `test_interview_effects`, `test_interview_budget`, `test_migrations`) are
-byte-identical to the base on this head (compared against `40b84a9`);
+byte-identical to the base on this head (compared against `40b84a9`) and
+green on it by CI: run 48437860566 on `47ac2af`, all six jobs;
 `tests/test_l3_architecture.py` is not -- the interview's L4 seam is said
 there, added by the fifth round (`bd64801`,
 `test_the_modules_of_l4_keep_the_same_seam`) and said on pairs by the
@@ -314,3 +364,52 @@ refused character in `details["text"]` (the unstorable character is told as
 `TEXT_UNSTORABLE ({named})`). PR-12's lane needs the same two edits of its
 stop test (`lanes/E/tests/test_interview_stop.py:430, 466`) when its base
 takes this head. Full suite: not run locally, for CI.
+
+## 8. The round of the rulings L7–L12 (2026-12-10)
+
+The round's five commits are the four rulings below and the reflow `5657b37`
+(`PR-13: ruff`) of the round's last edit in `tests/test_l4_job.py`.
+
+- L7, `66fff69`: the newest-row reads of the state order by `(created_at,
+  pk)` as the project's newest-row reads do (`interview/l4.py`: the
+  `applied` rows and the `last` row of `extraction_state`), so two rows of
+  one moment are broken by the id. The red on the line as it stood gave the
+  tie to the first-inserted row; now the greater id stands behind. The test
+  `test_two_rows_of_one_moment_the_id_breaks_the_tie`
+  (`tests/test_l4_job.py`) stages its two rows by INSERT with the moment
+  and the ids pinned -- the written-once trigger leaves the insert free.
+  The green count is not recorded.
+- L8, `48834df`: the stranger of
+  `test_a_claim_of_another_trip_never_stands_behind_a_memory` is a second
+  owner, not the same owner's second trip -- the cross-person leak the
+  docstring implies is the one the test truly refuses; it stands green, no
+  production change, no red to show (`tests/test_l4_records.py`). The
+  green count is not recorded.
+- L9, `dcabf19`: the new
+  `test_a_photo_whose_analyses_exist_but_none_in_force_brings_no_object`
+  (`tests/test_l4_job.py`): a photo whose analyses exist but none is
+  accepted in force contributes no object to the input (the deleted
+  `photo_objects` returned any active candidate); no red to show, the
+  behaviour stood. The green count is not recorded.
+- L12, `485094f`: the objects of the context are read with the form the
+  planner passes -- `list(kept.values())` in `interview/l4.py`, not the
+  view, so `__in` never receives one; no red to show (the same read the
+  objects test `test_the_objects_of_a_photo_are_what_the_analyses_in_force_saw`
+  stands on). The green count is not recorded.
+
+The round's commands, one pytest process at a time:
+
+```
+bash lanes/t2.sh B13 tests/test_l4_job.py tests/test_l4_validate.py \
+     tests/test_l4_records.py --collect-only -q
+77 tests collected in 0.64s                           exit 0
+bash lanes/t2.sh B13 tests/test_l4_job.py tests/test_l4_records.py \
+     tests/test_l4_validate.py -q -p no:cacheprovider
+77 passed in 100.07s                                  exit 0
+```
+
+The collection and the run of section 2, at the truthing round's head: the
+counts and exit codes the record carries. The per-ruling red and green runs
+went through `bash lanes/t2.sh B13 <the test or the file> -q` per this
+lane's rule, one process at a time; their counts and exit codes are not
+recorded.
