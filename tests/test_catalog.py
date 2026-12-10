@@ -91,3 +91,40 @@ def test_an_exclusion_of_nothing_writes_nothing(trip):
     request_of(trip, RequestStatus.CANDIDATE)
     assert catalog.exclude(trip, []) == 0
     assert len(catalog.selectable(trip)) == 1
+
+
+def test_citing_excluded_reads_each_place_alone_and_nothing_else(trip):
+    """``citing_excluded`` is the public read of the requests a command
+    excluded that name one of the given records (N4): the ref is matched in
+    each of its three places alone -- as the subject, as the scope, among the
+    sources -- and nothing else: a request of another trip and a request that
+    can still be chosen are not matched."""
+    from travelbook.trips import services as trips
+
+    target = "memory:00000000-0000-0000-0000-0000000000aa"
+    other = "memory:00000000-0000-0000-0000-0000000000bb"
+    as_subject = request_of(trip, RequestStatus.EXCLUDED)
+    ComponentRequest.objects.filter(pk=as_subject.pk).update(
+        subject_ref=target, scope_ref=other, source_refs=[]
+    )
+    as_scope = request_of(trip, RequestStatus.EXCLUDED)
+    ComponentRequest.objects.filter(pk=as_scope.pk).update(
+        subject_ref=other, scope_ref=target, source_refs=[]
+    )
+    as_source = request_of(trip, RequestStatus.EXCLUDED)
+    ComponentRequest.objects.filter(pk=as_source.pk).update(
+        subject_ref=other,
+        scope_ref="topic:00000000-0000-0000-0000-0000000000cc",
+        source_refs=[target],
+    )
+    selectable = request_of(trip, RequestStatus.CANDIDATE)
+    ComponentRequest.objects.filter(pk=selectable.pk).update(
+        subject_ref=target, scope_ref=other, source_refs=[]
+    )
+    theirs = trips.create_trip(trip.owner, language="ru", consent=True)
+    foreign = request_of(theirs, RequestStatus.EXCLUDED)
+    ComponentRequest.objects.filter(pk=foreign.pk).update(
+        subject_ref=target, scope_ref=other, source_refs=[]
+    )
+    found = catalog.citing_excluded(trip, [target])
+    assert {row.pk for row in found} == {as_subject.pk, as_scope.pk, as_source.pk}
