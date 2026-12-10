@@ -8,7 +8,7 @@ handoff, not the output of a live model and not anybody's memories.
 kinds whose models come with later pull requests (answers, topics, funnels,
 units), a resolver that answers from a table; since PR-04 it also lets a photo
 exist by a readable id where the application answers for photos by theirs. The
-kinds that have a model answer through their real resolvers.
+kinds that have a model answer through their real resolvers, behind the table.
 
 A readable id of the examples -- ``asset:p01``, ``object:cup`` -- stands for
 a canonical id (``examples/README.md`` of the handoff). For a photo, an
@@ -119,6 +119,9 @@ class Known:
     def __init__(self):
         self.targets: dict[tuple[str, object, str], Target] = {}
         self.texts: dict[tuple[str, str], str] = {}
+        # Who answered for a kind before this table did: its resolver, when
+        # the production code owns the kind (``topic`` since PR-09).
+        self.owners: dict[str, object] = {}
 
     def add(self, kind, ident, trip, *, revision=1, active=True, text=None, **facts):
         """Let ``kind:ident`` exist for ``trip``. The text of an answer is on
@@ -130,21 +133,27 @@ class Known:
         return record
 
     def install(self) -> None:
-        """Answer for every kind, for as long as the test runs."""
-        # What the application registered is kept to be asked second; the
-        # registry is put back by the ``registry`` fixture when the test ends.
-        application = dict(refs._resolvers)
+        """Answer for every kind: what the table holds first, and otherwise
+        what answered for the kind before — the resolver of the production
+        code where there is one, nothing where there is none.
+
+        The table stands in front of the owner, not beside it: a test lets a
+        readable id such as ``topic:food`` exist although topics have a model,
+        and a real record (``topic:<uuid>``) still resolves through its owner.
+        The ``registry`` fixture puts every resolver back when the test ends.
+        """
         for kind in KINDS:
-            refs._resolvers[kind] = self._answering(kind, application.get(kind))
+            self.owners[kind] = refs._resolvers.get(kind)
+            refs._resolvers[kind] = lambda trip_id, ref_id, kind=kind: self._answer(
+                kind, trip_id, ref_id
+            )
 
-    def _answering(self, kind, resolver):
-        def answer(trip_id, ref_id):
-            found = self.targets.get((kind, trip_id, ref_id))
-            if found is None and resolver is not None:
-                return resolver(trip_id, ref_id)
+    def _answer(self, kind, trip_id, ref_id):
+        found = self.targets.get((kind, trip_id, ref_id))
+        if found is not None:
             return found
-
-        return answer
+        owner = self.owners.get(kind)
+        return owner(trip_id, ref_id) if owner is not None else None
 
     def original_text(self, ref):
         """The original of an answer the test knows; None for any other."""

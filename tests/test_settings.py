@@ -107,6 +107,20 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert (settings.MAX_VISION_CONCURRENCY, settings.MAX_TEXT_CONCURRENCY) == (2, 2)
     assert settings.MAX_ART_CONCURRENCY == 2
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
+    # Lane B — PR-09: the budget of one call of L2, the reserve its answer
+    # keeps, and the chunks its corpus may be split into. The reserve is the
+    # bound the answer of one call is sized to: one call may carry the whole
+    # corpus of 200 photos, so the reserve is the largest answer's, not a
+    # chunk of thirty's (``OUTPUT_TOKENS["l2"]`` of the gateway, and the
+    # reason there).
+    assert settings.L2_INPUT_TOKENS == 200_000
+    assert settings.L2_OUTPUT_TOKENS == 16_000
+    assert settings.L2_MAX_CHUNKS == 20
+    # The seconds one call of the gateway may take: the deployment's to set
+    # (the live run of 2026-12-10 needed a diagnostic timeout), the defaults
+    # the measured numbers (spec/00).
+    assert settings.RUNWARE_TEXT_TIMEOUT_SECONDS == 60
+    assert settings.RUNWARE_VISION_TIMEOUT_SECONDS == 90
     # A person's own machine and a test run: anyone may sign up, with a checked passphrase.
     assert settings.SIGNUP_MODE == "open"
     assert settings.INVITE_VALID_DAYS == 14
@@ -319,6 +333,15 @@ def test_valid_configuration_has_no_problems():
         # number below one.
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": "many"}),
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": True}),
+        # The budget of one call of L2, the reserve its answer keeps and the
+        # chunks its corpus may be split into (PR-09).
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": 0}),
+        ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": True}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": 0}),
+        ("L2_OUTPUT_TOKENS", {"L2_OUTPUT_TOKENS": "many"}),
+        ("L2_MAX_CHUNKS", {"L2_MAX_CHUNKS": 0}),
+        # The reserve is taken out of the budget of the same call.
+        ("L2_OUTPUT_TOKENS: larger than L2_INPUT_TOKENS", {"L2_OUTPUT_TOKENS": 200_001}),
     ],
 )
 def test_each_rule_rejects_one_broken_value(needle, overrides):
@@ -554,6 +577,45 @@ def test_a_malformed_number_stops_the_process_with_a_readable_message(name, valu
     )
     assert result.returncode != 0
     assert name in result.stderr and message in result.stderr
+
+
+def test_a_bad_budget_of_l2_stops_the_start_up(tmp_path):
+    """The token budgets of L2 are validated when Django starts, in every
+    process (PR-09): a bad value is refused before the first job reads it, not
+    as the failure of that job."""
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "L2_OUTPUT_TOKENS": "0",
+            "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
+        },
+    )
+    assert result.returncode != 0
+    assert "L2_OUTPUT_TOKENS" in result.stderr
+
+
+def test_a_budget_of_l2_that_holds_no_call_stops_the_start_up(tmp_path):
+    """``L2_INPUT_TOKENS - L2_OUTPUT_TOKENS`` must hold the system message and
+    the contract of one call, and holding exactly them is not enough (what
+    the plan refuses at run time, the start-up refuses too): the process
+    refuses to start naming both settings (PR-09). The values pass the check
+    of the settings themselves, which refuses only a reserve above the
+    budget."""
+    from travelbook.knowledge.apps import tokens_before_any_photo
+
+    needed = tokens_before_any_photo()
+    result = check(
+        "travelbook.settings.production",
+        {
+            **PRODUCTION_COMPLETE,
+            "L2_INPUT_TOKENS": str(needed + 16),
+            "L2_OUTPUT_TOKENS": "16",
+            "MEDIA_ROOT_PRIVATE": str(tmp_path / "private"),
+        },
+    )
+    assert result.returncode != 0
+    assert "L2_INPUT_TOKENS" in result.stderr and "L2_OUTPUT_TOKENS" in result.stderr
 
 
 def test_a_relative_path_is_taken_from_the_project_root(tmp_path):

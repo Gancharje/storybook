@@ -62,9 +62,11 @@ def _refused(code: str, message: str) -> NotAnObject:
     return NotAnObject([Problem("$", code, message)])
 
 
-def _unstorable(text: str) -> bool:
+def _lone_surrogate(text: str) -> bool:
     """A lone surrogate: it passes the decoder and fails on the way to the
-    database (the category ``Cs``)."""
+    database (the category ``Cs``). This is the narrower private rule of "is
+    this text at all" here -- what a record may keep is
+    ``contracts.checks.unstorable``, which refuses more (review v4, Q6)."""
     return not text.isascii() and any("\ud800" <= char <= "\udfff" for char in text)
 
 
@@ -76,7 +78,7 @@ def _check_value(root: dict) -> None:
             raise _refused("too_deep", f"The output is nested deeper than {MAX_DEPTH} levels.")
         if isinstance(node, dict):
             for key, value in node.items():
-                if _unstorable(key):
+                if _lone_surrogate(key):
                     raise _refused(
                         "not_json", "The output holds a character that cannot be stored as text."
                     )
@@ -84,7 +86,7 @@ def _check_value(root: dict) -> None:
         elif isinstance(node, list):
             stack.extend((value, depth + 1) for value in node)
         elif isinstance(node, str):
-            if _unstorable(node):
+            if _lone_surrogate(node):
                 raise _refused(
                     "not_json", "The output holds a character that cannot be stored as text."
                 )

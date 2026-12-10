@@ -52,6 +52,11 @@ _POSITIVE_CAPS = (
     "JOBS_RETRY_BASE_SECONDS",
     "JOBS_RETRY_MAX_SECONDS",
     "JOBS_RESEND_AFTER",
+    # Lane B — PR-09: the budget of one call of L2, the reserve its answer
+    # keeps, and the chunks its corpus may be split into.
+    "L2_INPUT_TOKENS",
+    "L2_OUTPUT_TOKENS",
+    "L2_MAX_CHUNKS",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's
@@ -217,6 +222,22 @@ def validate_settings(settings) -> list[str]:
             problems.append(f"{name}: must be an integer, got {value!r}")
         elif value is not None and value < 1:
             problems.append(f"{name}: must be at least 1, got {value}")
+    # The answer of one call of L2 is reserved out of the budget of the same
+    # call: a reserve above the budget leaves nothing for the input, and every
+    # grouping would fail at its first call. Both values are compared only
+    # where each is a usable number at all; a value that is not is named above.
+    budget = getattr(settings, "L2_INPUT_TOKENS", None)
+    reserve = getattr(settings, "L2_OUTPUT_TOKENS", None)
+    usable = (
+        isinstance(budget, int)
+        and not isinstance(budget, bool)
+        and budget >= 1
+        and isinstance(reserve, int)
+        and not isinstance(reserve, bool)
+        and reserve >= 1
+    )
+    if usable and reserve > budget:
+        problems.append("L2_OUTPUT_TOKENS: larger than L2_INPUT_TOKENS")
     photos = getattr(settings, "MAX_PHOTOS", None)
     if not isinstance(photos, int) or isinstance(photos, bool) or not 1 <= photos <= PHOTO_CAP:
         problems.append(f"MAX_PHOTOS: must be between 1 and {PHOTO_CAP}, got {photos!r}")

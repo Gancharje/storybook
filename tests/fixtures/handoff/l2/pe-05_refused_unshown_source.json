@@ -1,0 +1,36 @@
+{
+  "topics": [
+    {
+      "local_id": "coffee",
+      "title": "Кофе",
+      "summary": "Чашка кофе на столе",
+      "asset_ids": [
+        "asset:p01"
+      ],
+      "object_ids": [
+        "object:cup"
+      ]
+    },
+    {
+      "local_id": "vendor",
+      "title": "Продавец",
+      "summary": "Один кадр с продавцом у жаровни",
+      "asset_ids": [
+        "asset:p02"
+      ],
+      "object_ids": []
+    }
+  ],
+  "relations": [
+    {
+      "left_ref": "topic:coffee",
+      "right_ref": "topic:vendor",
+      "kind": "context",
+      "source_refs": [
+        "answer:a05"
+      ],
+      "description": "Продавец предложил приготовить блинчик"
+    }
+  ],
+  "requests": []
+}

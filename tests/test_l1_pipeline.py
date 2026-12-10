@@ -116,6 +116,21 @@ def evidence_of(trip) -> dict:
 # --- What is stored when an answer is accepted ---------------------------------
 
 
+def test_the_analysis_keeps_a_format_character_of_the_description_as_typed(two_photos, trip):
+    """The zero-width joiner of a family emoji is a person's text as typed
+    (ADR-0038): the description is stored as it was written, and the request
+    the host makes from it holds it too."""
+    family = "Стол с чашкой кофе 👨\u200d👩\u200d👧"
+    gateway = Gateway(mutated(lambda r: r.__setitem__("description", family)))
+    result = run(trip, gateway)
+
+    kept = PhotoAnalysis.objects.get(pk=result["analysis_id"])
+    assert kept.description == family
+    assert kept.status == ACCEPTED
+    asked = trip.component_requests.get(producer=Producer.HOST, type="V01")
+    assert asked.description == family
+
+
 def test_the_analysis_of_the_example_is_applied_with_its_provenance(two_photos, trip):
     gateway = Gateway(handoff.example("l1"))
     result = run(trip, gateway)

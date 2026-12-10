@@ -67,11 +67,14 @@ MAX_DESCRIPTION = 1024
 # total, for the live gate of PR-08, and the owner confirmed it on 2026-12-10
 # ("Подтверждаю лимит, используй столько сколько тебе потребуется на любом шаге"
 # -- I confirm the limit; use as much as you need at any step): live calls may
-# be made at any step as the work needs, within the authorized total.
+# be made at any step as the work needs, within the authorized total. The stage
+# PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the same total,
+# for the live gate of L2, under the same confirmation.
 AUTHORIZED_TOTAL = Decimal("5.00")
 STAGE_CAPS = {
     "PR-07": Decimal("0.25"),
     "PR-08": Decimal("0.10"),
+    "PR-09": Decimal("0.10"),
     "PR-22": Decimal("0.50"),
     "PR-32": Decimal("1.50"),
     "PR-33": Decimal("2.00"),

@@ -29,7 +29,7 @@ def _classify(call) -> str:
     what a person may conclude about it, and what ends it."""
     if call.status == Status.PREPARED:
         moment = call.started_at or call.created_at
-        if moment + timedelta(seconds=budget.TRANSPORT_TIMEOUT_SECONDS) > timezone.now():
+        if moment + timedelta(seconds=budget.worker_window()) > timezone.now():
             return "prepared, still with its worker: nothing ends it before the timeout passes"
         if call.started_at is None:
             return (

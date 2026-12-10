@@ -771,3 +771,62 @@ def test_an_entry_point_of_l1_reads_what_knowledge_counted_through_its_services(
     reached = [pair for pair in imported if pair[0].startswith("travelbook.knowledge")]
     assert reached == [("travelbook.knowledge", "analysis")]
     assert not any(base.startswith("travelbook.gateway") for base, _name in imported)
+
+
+# Lane B — PR-09
+
+
+@pytest.mark.parametrize("entry", ["travelbook.api.l2", "travelbook.web.l2"])
+def test_an_entry_point_of_l2_reads_what_knowledge_grouped_through_its_services(entry):
+    """The topics page and its API route reach knowledge through ``grouping``
+    alone: never the job handlers (the runner registers them), the prompt, the
+    snapshot or the services that write; and nothing of the gateway."""
+    imported = imports_of(_file_of(entry).read_text(encoding="utf-8"), entry)
+    reached = [pair for pair in imported if pair[0].startswith("travelbook.knowledge")]
+    assert reached == [("travelbook.knowledge", "grouping")]
+    assert not any(base.startswith("travelbook.gateway") for base, _name in imported)
+
+
+def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
+    """``knowledge.l2`` and ``knowledge.grouping`` never import ``registry``
+    or ``services`` of ``travelbook.jobs``: the runner's services and its
+    registry are the job layer's, and a job is what ``jobs.interface`` hands
+    over. ``knowledge.l2_job`` is the registrar: it imports ``registry`` of
+    ``travelbook.jobs`` at its top, to register the operation with the
+    runner, and ``services`` inside ``register()``, the checkpoint of a paid
+    call and the pause of a person -- and no other name of ``travelbook.jobs``
+    anywhere, in the plain spelling or the dotted-module form
+    (``from travelbook.jobs.services import x``, ``import travelbook.jobs.registry``);
+    for the registrar the dotted modules are as forbidden, outside
+    ``register()``."""
+    forbidden = {
+        ("travelbook.jobs", "registry"),
+        ("travelbook.jobs", "services"),
+    }
+    forbidden_bases = ("travelbook.jobs.services", "travelbook.jobs.registry")
+    for module in ("travelbook.knowledge.l2", "travelbook.knowledge.grouping"):
+        imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
+        assert not (
+            forbidden & set(imported) or any(base in forbidden_bases for base, _name in imported)
+        ), module
+    source = _file_of("travelbook.knowledge.l2_job").read_text(encoding="utf-8")
+    collector = ImportCollector("travelbook.knowledge.l2_job")
+    collector.visit(ast.parse(source))
+    register = next(
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.FunctionDef) and node.name == "register"
+    )
+    outside, inside = set(), set()
+    for line, base, name, _bound in collector.found:
+        if base != "travelbook.jobs" or name is None:
+            continue
+        (inside if register.lineno <= line <= register.end_lineno else outside).add(name)
+    assert outside == {"registry"}  # the operation is registered with the runner
+    assert inside == {"services"}  # the checkpoint and the pause are the runner's
+    dotted = [
+        f"line {line}: the dotted module {base} of the runner, outside register()"
+        for line, base, _name, _bound in collector.found
+        if base in forbidden_bases and not (register.lineno <= line <= register.end_lineno)
+    ]
+    assert not dotted, "; ".join(dotted)

@@ -71,9 +71,23 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 # that leave room for a full answer -- an output cut off is refused, so a
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
+#
+# L2 is sized to the LARGEST answer one call is asked for, not to a chunk of
+# thirty: the plan may carry the whole corpus of 200 photos in one call, and
+# the answer of that call names every photo -- the themes with their member
+# ids and the titles and summaries of what unites them, the relations, and
+# the montage and group requests. On the estimator of ``knowledge.l2`` the
+# ids of the whole corpus alone are about 5600 estimated tokens (a canonical
+# ``asset:<uuid>`` costs 24), so a bound of 6000 could not hold them with
+# what is left of the answer -- the number here is an estimate the live gate
+# did not measure (two calls, no answer), and PR-32 calibrates. The setting
+# ``L2_OUTPUT_TOKENS`` (default 16000) is the bound in force
+# (``output_bound``); the value here stands only for a setting that is not a
+# whole number of at least one, which the validation of the settings refuses
+# when Django starts.
 OUTPUT_TOKENS = {
     "l1": 2_000,
-    "l2": 8000,
+    "l2": 8_000,
     "l3": 8000,
     "l4": 8000,
     "l5_plan": 6000,
@@ -361,7 +375,19 @@ def prices(model_id: str) -> Prices:
 
 def output_bound(operation: str) -> int:
     """The most output a call of the operation asks for and reserves.
-    ``ConfigError`` for an operation that makes no text call."""
+    ``ConfigError`` for an operation that makes no text call.
+
+    The bound of ``l2`` is the setting ``L2_OUTPUT_TOKENS`` (PR-09's own
+    budget for its answer, the reserve its plan keeps out of the input
+    budget); the planning value in ``OUTPUT_TOKENS`` stands only for a
+    setting that is not a whole number of at least one -- which the
+    validation of the settings refuses when Django starts."""
+    if operation == "l2":
+        from django.conf import settings
+
+        value = getattr(settings, "L2_OUTPUT_TOKENS", None)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+            return value
     bound = OUTPUT_TOKENS.get(operation)
     if bound is None:
         raise ConfigError(f"the operation {operation!r} makes no text call")
@@ -435,6 +461,20 @@ def problems(settings: object) -> list[str]:
     paid = llm_mode == "live" or art_provider == "runware"
     path = getattr(settings, "MODEL_CONFIG_PATH", None)
     found.extend(bound_problems(path))
+    # The seconds one call may take: read by the transport from the settings
+    # (the live run of 2026-12-10 needed a diagnostic timeout an operator
+    # could not set -- the constants of the transport were), so a value that
+    # is not a positive number is refused at the start, as the rest of what
+    # the gateway reads is. The check runs whatever the snapshot says: the
+    # read of the snapshot ends this function early in a paid mode, and a
+    # bad timeout must be named all the same (ruling L9). A setting that is
+    # absent stands at the transport's own constant, and is refused nowhere.
+    for name in ("RUNWARE_TEXT_TIMEOUT_SECONDS", "RUNWARE_VISION_TIMEOUT_SECONDS"):
+        value = getattr(settings, name, None)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            found.append(f"{name}: a positive number of seconds, got {value!r}")
     try:
         document = _read(path)
     except ConfigError as error:

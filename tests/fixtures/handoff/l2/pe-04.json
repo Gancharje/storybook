@@ -1,0 +1,83 @@
+{
+  "topics": [
+    {
+      "local_id": "food",
+      "title": "Еда и напитки",
+      "summary": "Кофе и уличная еда",
+      "asset_ids": [
+        "asset:p01",
+        "asset:p02"
+      ],
+      "object_ids": [
+        "object:cup"
+      ]
+    },
+    {
+      "local_id": "street",
+      "title": "Улица",
+      "summary": "Продавец у жаровни на улице",
+      "asset_ids": [
+        "asset:p02"
+      ],
+      "object_ids": [
+        "object:vendor"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "left_ref": "topic:food",
+      "right_ref": "topic:street",
+      "kind": "context",
+      "source_refs": [
+        "asset:p02",
+        "observation:ob2"
+      ],
+      "description": "Уличная еда показана вместе с продавцом"
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "header",
+      "type": "V06",
+      "role": "header_art",
+      "subject_ref": "topic:food",
+      "scope_ref": "topic:food",
+      "source_refs": [
+        "asset:p01",
+        "asset:p02"
+      ],
+      "description": "Коллаж из двух исходных фото",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "topic_ref": "topic:food",
+        "asset_ids": [
+          "asset:p01",
+          "asset:p02"
+        ],
+        "description": "Коллаж из двух исходных фото"
+      }
+    },
+    {
+      "local_id": "vendor",
+      "type": "V03",
+      "role": "detail",
+      "subject_ref": "object:vendor",
+      "scope_ref": "topic:street",
+      "source_refs": [
+        "asset:p02"
+      ],
+      "description": "Продавец по фото",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "subject_ref": "object:vendor",
+        "reference_asset_ids": [
+          "asset:p02"
+        ],
+        "description": "Продавец по фото"
+      }
+    }
+  ]
+}

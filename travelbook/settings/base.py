@@ -289,6 +289,14 @@ RUNWARE_ART_COMPLEX_MODEL = env.str(
     "RUNWARE_ART_COMPLEX_MODEL", default="alibaba:qwen-image@2.1-turbo"
 )
 MODEL_CONFIG_PATH = _path("MODEL_CONFIG_PATH", BASE_DIR / "config" / "runware_models.json")
+# The seconds one call of the gateway may take (spec/00: 60 for a text call,
+# 90 for a vision call). Constants of the transport until PR-09's final move
+# (the live run of 2026-12-10 needed a diagnostic timeout an operator could
+# not set): read by the transport at its start, refused at start-up when the
+# value is not a positive number (travelbook/gateway/config.py). The defaults
+# are the measured numbers, PR-32's to calibrate.
+RUNWARE_TEXT_TIMEOUT_SECONDS = env.int("RUNWARE_TEXT_TIMEOUT_SECONDS", default=60)
+RUNWARE_VISION_TIMEOUT_SECONDS = env.int("RUNWARE_VISION_TIMEOUT_SECONDS", default=90)
 
 # Budget ledger: an unset PROJECT_BUDGET_USD blocks live calls. Amounts are
 # decimal and share one ledger that is never reset (spec/06, spec/07).
@@ -360,3 +368,31 @@ JOBS_RESEND_AFTER = env.int("JOBS_RESEND_AFTER", default=120)
 # container has to run in another. Nowhere else — it is no work of the
 # product, and no deployment sets it.
 JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
+
+# Lane B — PR-09
+# L2 groups all the photos of a trip in one call when they fit, and in chunks
+# with a reconciliation when they do not (spec/01). This is how many estimated
+# tokens one call may hold in all: the instructions, what L1 saw of the photos,
+# the contract, and the reserve the answer of the call keeps (L2_OUTPUT_TOKENS).
+# An estimate and not a provider limit: the context of the candidate model is
+# unverified (spec/07), so lower it when the verified context is smaller.
+# Nothing is ever cut to fit; a corpus that fits no chunk fails with that
+# reason (travelbook/knowledge/l2.py).
+L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
+# The answer of one call is reserved this many estimated tokens before the
+# input is planned, so that a corpus planned to the last token of the budget
+# cannot crowd out its own answer. The reserve is sized for the largest
+# answer, not for a chunk of thirty: one call may carry the whole corpus of
+# 200 photos, and the answer of that call names every photo (the themes with
+# their member ids, the titles and summaries, the relations, the requests).
+# The number is an estimate the live gate did not measure (two calls, no
+# answer); PR-32 calibrates. The default is the bound the answer of one call
+# of L2 is sized to (``OUTPUT_TOKENS["l2"]`` of the gateway, and the reason
+# there); the operator may choose another, and the measured numbers come
+# with the live gate of PR-32.
+L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
+# A plan that needs more chunks than this is refused before the first call:
+# it is the cap on how many calls one grouping may cost. The fit of the
+# index the reconciliation reads is checked after every chunk on its own.
+# Nothing is cut to fit.
+L2_MAX_CHUNKS = env.int("L2_MAX_CHUNKS", default=20)

@@ -487,7 +487,8 @@ class _LazyCompleter:
     resolves ``runtime.default_completer()`` and keeps what resolved -- one
     transport, one HTTP client, for the life of the process. What the
     resolution raises is never kept: the next job asks again, and the runner
-    keeps what the attempt meant.
+    keeps what the attempt meant. L2's handler runs under the same shape
+    (``l2_job.register``).
     """
 
     def __init__(self) -> None:

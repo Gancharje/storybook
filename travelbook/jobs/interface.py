@@ -24,6 +24,9 @@ class Job(Protocol):
     revision: int  # the number of the revision the job was made for
     payload: Mapping[str, Any]
     attempts: int  # 1 for the first run
+    # The cap of the delivered attempts the runner enforces: a failed job is
+    # asked again only while its attempts are below it.
+    max_attempts: int
     # What an earlier attempt of this job kept before it stopped (``jobs.services.checkpoint``).
     result: Mapping[str, Any]  # empty on the first run
     # The lease token the claim gave the worker that runs the job

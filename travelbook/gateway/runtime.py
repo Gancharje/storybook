@@ -121,11 +121,38 @@ def call_rows_of(job_id: Any) -> dict[str, Any]:
     return {"calls": rows, "cost_usd": budget.text(total)}
 
 
+def call_ids_of(job_id: Any) -> list[str]:
+    """The database ids of the call rows of one job, as the grouping that
+    took them names them (``model_call_ids`` of ``knowledge``). Read on the
+    gateway's public face, beside ``call_rows_of``."""
+    from travelbook.gateway.models import ModelCall
+
+    return [
+        str(row[0])
+        for row in ModelCall.objects.filter(job_id=job_id)
+        .order_by("created_at", "attempt")
+        .values_list("id")
+    ]
+
+
 def stage(label: str) -> Any:
     """The development stage the calls of the block are made under (the
     budget's own frame): the stage cap of the guard, and the label on the
     rows. A development run -- a gate, a probe -- names its stage here."""
     return budget.stage(label)
+
+
+def documented_context(operation: str) -> int | None:
+    """The context the dated snapshot documents for the model configured for
+    ``operation`` (``context_tokens_candidate``), or None: when no snapshot is
+    readable, or the operation has no model, or the snapshot documents none.
+    Candidate data of the snapshot -- what the model really takes is measured
+    by the live gate (PR-32). Read-only: a caller that plans a budget takes
+    None as 'not documented here'."""
+    try:
+        return config.capability(config.model_for(operation)).context_tokens_candidate
+    except config.ConfigError:
+        return None
 
 
 def stage_caps() -> Mapping[str, Decimal] | None:
@@ -143,8 +170,10 @@ def stage_caps() -> Mapping[str, Decimal] | None:
 
 __all__ = [
     "MODES",
+    "call_ids_of",
     "call_rows_of",
     "default_completer",
+    "documented_context",
     "fixture_completer",
     "mode",
     "stage",

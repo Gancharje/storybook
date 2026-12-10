@@ -406,6 +406,10 @@ def validator(asset_ref: str) -> Validator:
     return validate
 
 
+# Lane B — PR-09: L2 sends the compact form of a contract as well.
+compact = _compact
+
+
 __all__ = [
     "IDENTITY_FIELD",
     "MODEL_SETTING",
@@ -416,6 +420,7 @@ __all__ = [
     "Versions",
     "build_context",
     "build_prompt",
+    "compact",
     "config_version",
     "configured_model",
     "input_hash",

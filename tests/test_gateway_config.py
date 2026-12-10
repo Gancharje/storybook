@@ -493,6 +493,42 @@ def test_verify_names_every_problem_at_once():
     assert "- RUNWARE_BASE_URL:" in text and "- RUNWARE_MODEL_L3:" in text
 
 
+def test_a_call_timeout_that_is_not_a_positive_number_is_refused_at_the_start():
+    """(the live run of 2026-12-10) The seconds one call of the gateway may
+    take are the deployment's (``RUNWARE_TEXT_TIMEOUT_SECONDS``,
+    ``RUNWARE_VISION_TIMEOUT_SECONDS``, read by the transport at its start):
+    a value that is not a positive number is refused when Django starts, as
+    the rest of what the gateway reads is. A setting that is absent stands at
+    the transport's own constant."""
+    assert config.problems(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=240.5)) == []
+    assert config.problems(namespace(RUNWARE_VISION_TIMEOUT_SECONDS=90)) == []
+
+    problems = config.problems(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=0))
+    assert problems == ["RUNWARE_TEXT_TIMEOUT_SECONDS: a positive number of seconds, got 0"]
+
+    problems = config.problems(
+        namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=-3, RUNWARE_VISION_TIMEOUT_SECONDS="long")
+    )
+    assert len(problems) == 2
+    assert problems[0].startswith("RUNWARE_TEXT_TIMEOUT_SECONDS")
+    assert problems[1] == "RUNWARE_VISION_TIMEOUT_SECONDS: a positive number of seconds, got 'long'"
+    with pytest.raises(ImproperlyConfigured, match="RUNWARE_TEXT_TIMEOUT_SECONDS"):
+        config.verify(namespace(RUNWARE_TEXT_TIMEOUT_SECONDS=0))
+
+
+def test_an_unreadable_snapshot_does_not_swallow_a_bad_timeout(tmp_path):
+    """(L9) The timeout check runs whatever the snapshot says: with a
+    snapshot that cannot be read AND a timeout that is not a positive number,
+    both problems are named (today the early return for the unreadable
+    snapshot ended the check before the timeout)."""
+    missing = tmp_path / "missing.json"
+    problems = config.problems(
+        namespace(MODEL_CONFIG_PATH=missing, **LIVE, RUNWARE_TEXT_TIMEOUT_SECONDS=0)
+    )
+    assert any(line.startswith("MODEL_CONFIG_PATH") for line in problems)
+    assert "RUNWARE_TEXT_TIMEOUT_SECONDS: a positive number of seconds, got 0" in problems
+
+
 # --- As real processes: the start-up ------------------------------------------------------
 
 

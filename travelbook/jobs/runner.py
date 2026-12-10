@@ -61,9 +61,19 @@ NOT_REGISTERED_MESSAGE = "No handler is registered for the operation {operation}
 PAUSE_CODES = frozenset({"budget_exhausted", "budget_frozen", "result_accepted"})
 # The refusals of the gateway that name a wait (PR-07, ruling M3): ``busy`` --
 # no place among the calls in flight -- and ``attempt_underway`` -- another
-# worker's attempt of the same call still out. The call was not made, so the
-# wait is not one of the job's attempts; it is counted on the job as a wait.
-WAIT_CODES = frozenset({"busy", "attempt_underway"})
+# worker's attempt of the same call still out. ``rate_limited`` is a wait too
+# (the live gate of PR-09, 2026-12-10): the provider's own 429 is the gateway
+# refusing to run the call for now -- the call was not made, whether the
+# throttle is the gateway's limiter or the provider's. In every case the wait
+# is not one of the job's attempts; it is counted on the job as a wait.
+WAIT_CODES = frozenset({"busy", "attempt_underway", "rate_limited"})
+# The blocked states the layers refuse with a 409 (ADR-0037, ADR-0038): the
+# barrier of L1 -- a photo that is not analysed yet -- and the barrier of L2 --
+# no grouping yet, or one that is not about the photos of now. They are NOT a
+# stale writer: the trip is at the revision the job was made for, and what the
+# job waits for is another layer's work. The job pauses with the sentence the
+# layer wrote, until a person resumes it; a real ``conflict`` stays stale.
+BLOCKED_CODES = frozenset({"analysis_incomplete", "not_grouped", "grouping_stale"})
 # How many waits one job may sit through in a row: a wait costs no attempt,
 # so without a bound a busy gateway could hold a job for ever. Past the bound
 # the job pauses, with the reason a person can act on (``WAITS_PAUSE_REASON``).
@@ -320,7 +330,10 @@ def _failed(message: object, code: object, now: datetime) -> dict:
 
 
 def _verdict(job: Job, outcome: object, now: datetime) -> dict:
-    """The fields the job is written with at the end of an attempt."""
+    """The fields the job is written with at the end of an attempt. A wait
+    gives back the attempt the claim counted -- and never 0: a wait on a
+    job's very first delivery leaves the row reading 1, because
+    ``jobs_job_attempts`` forbids 0 (models.py)."""
     end = {
         "lease_owner": "",
         "lease_expires_at": None,
@@ -333,6 +346,20 @@ def _verdict(job: Job, outcome: object, now: datetime) -> dict:
     }
     if not isinstance(outcome, BaseException):
         return {**end, "status": Status.SUCCEEDED, "result": keepable(outcome)}
+    if isinstance(outcome, ApiError) and outcome.code in BLOCKED_CODES:
+        # A blocked state, not a stale writer: what the job waits for is
+        # another layer's work, and the trip is where the job left it. Nothing
+        # is retried on its own and no attempt is thrown away: the job pauses
+        # with the sentence the layer wrote, until a person resumes it.
+        return {
+            **end,
+            "status": Status.PAUSED,
+            "retryable": False,
+            "error": "",
+            "error_code": "",
+            "reason": outcome.message.strip()[:REASON_MAX_LENGTH],
+            "finished_at": None,
+        }
     if isinstance(outcome, ApiError) and outcome.status == CONFLICT:
         # A stale writer, a deleted trip: the handler found that what it made
         # cannot be written. Nothing is kept, and nothing is retried.

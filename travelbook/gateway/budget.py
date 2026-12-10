@@ -82,7 +82,6 @@ from travelbook.gateway.models import (
     ModelCall,
     Status,
 )
-from travelbook.gateway.transport import VISION_TIMEOUT_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +90,27 @@ logger = logging.getLogger(__name__)
 CENTS = Decimal("0.00000001")
 ZERO = Decimal("0.00000000")
 
-# The longest timeout of the transport (the vision one, PR-06): a prepared
-# row younger than it may still be answered by its worker, so neither a
-# person (``budget_resolve``) nor the listing (``budget_reconcile``) treats
-# it as abandoned yet (rulings d and L5).
-TRANSPORT_TIMEOUT_SECONDS = float(VISION_TIMEOUT_SECONDS)
+
+def worker_window() -> float:
+    """How long a prepared row may still be with its worker: the longest of
+    the timeouts of the deployment (``RUNWARE_TEXT_TIMEOUT_SECONDS`` and
+    ``RUNWARE_VISION_TIMEOUT_SECONDS``), plus the margin the window always
+    kept over the text timeout -- 30 seconds (ruling L8). A row younger than
+    it may still be answered by its worker, so neither a person
+    (``budget_resolve``) nor the listing (``budget_reconcile``) treats it as
+    abandoned yet."""
+    return (
+        max(
+            settings.RUNWARE_TEXT_TIMEOUT_SECONDS,
+            settings.RUNWARE_VISION_TIMEOUT_SECONDS,
+        )
+        + 30
+    )
+
+
+# The window by its old name, for what reads it as a number (the reconcile
+# command, the tests): through the function, never on its own.
+TRANSPORT_TIMEOUT_SECONDS = worker_window()
 
 # The estimate of a call is a bound, not the bill (ruling M6): reasoning is
 # counted in the output the bound already caps, and the provider's own
@@ -987,7 +1002,7 @@ def resolve(
             # transport may still be answered by its worker: it is not ours
             # to end yet.
             moment = call.started_at or call.created_at
-            if moment + timedelta(seconds=TRANSPORT_TIMEOUT_SECONDS) > timezone.now():
+            if moment + timedelta(seconds=worker_window()) > timezone.now():
                 raise LookupError(
                     "The call is still with its worker: nothing is ended before the "
                     "timeout of the transport has passed."
