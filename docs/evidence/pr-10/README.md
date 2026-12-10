@@ -432,6 +432,10 @@ and for the session of PR-11.
   and the read loop exist twice (L2 and L3) and L1 keeps a third shape
   — one helper in `jobs.interface` is a follow-up from main after
   PR-10 and PR-11 merge (L4, carried and recorded, not built).
+- `(job.result or {}).get(ANSWERS_KEY)` at `travelbook/interview/l3_job.py:316`
+  is outside any guard, but the runner's own writers store a mapping or
+  nothing under the key, so no other value is reachable (LOW 5, recorded,
+  not built).
 - The compaction budget, framing and rung measures are re-tuned at
   integration with the model's verified context (spec/07).
 - Identical request blocks sent once as a type with its references: not
