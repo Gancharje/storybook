@@ -90,12 +90,24 @@ def test_nothing_of_a_plan_is_written_as_evidence():
 
 def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
     """PR-05 registers the handler from the app's ``ready``; until then
-    nothing of the app imports the registry or the gateway: the app config of
-    the interview imports nothing outside its own app, and the one of
+    nothing of the app imports the registry or the gateway. The app config of
+    the interview imports ``django.apps`` alone at the module level, and
+    inside ``ready`` exactly the four modules the one registration for the
+    runner spans -- the gateway, the interview, the jobs and the L1 completer
+    it reuses (a new base there is a decision, not a drift). The app config of
     ``knowledge`` carries no handler of the plan any more."""
     source = source_of("travelbook.interview.apps")
-    imported = imports_of(source, "travelbook.interview.apps")
+    module_level, _, ready = source.partition("\n    def ready")
+    assert imports_of(module_level, "travelbook.interview.apps") == [], imports_of(
+        module_level, "travelbook.interview.apps"
+    )
+    imported = imports_of("def ready" + ready, "travelbook.interview.apps")
     bases = {base for base, _name in imported}
-    assert bases <= {"travelbook.interview"}, bases
+    assert bases == {
+        "travelbook.gateway",
+        "travelbook.interview",
+        "travelbook.jobs",
+        "travelbook.knowledge.l1_job",
+    }, bases
     knowledge = source_of("travelbook.knowledge.apps")
     assert "l3_job" not in knowledge
