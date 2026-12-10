@@ -47,7 +47,6 @@ from travelbook.artwork import capabilities
 from travelbook.catalog import lifecycle
 from travelbook.catalog import refs as catalog_refs
 from travelbook.catalog import services as catalog
-from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.editorial import services as editorial
@@ -195,22 +194,17 @@ def _is_raster(component_type: str) -> bool:
 
 
 def _pixel_size(request) -> tuple[int | None, int | None]:
-    """The pixels a ready raster's source has: the oriented proxy of the
-    photo the request names (``asset`` records carry width and height). The
-    source is asked for the revision the request was made in: a record made
-    later is not the one this request was checked against."""
-    for value in (request.subject_ref, *request.payload.get("asset_ids", ())):
-        try:
-            ref = Ref.parse(value)
-        except ValueError:
-            continue
-        if ref.kind != "asset":
-            continue
-        outcome = core_refs.resolve(request.trip_id, ref, revision=request.revision.number)
-        record = outcome.record if outcome.ok else None
-        width, height = getattr(record, "width", None), getattr(record, "height", None)
-        if type(width) is int and type(height) is int and min(width, height) >= 1:
-            return width, height
+    """The pixels of a ready raster's component, as the catalog measured
+    the produced file: its own geometry (``component.geometry`` carries the
+    ``width`` and ``height`` of the file, a crop smaller than the source it
+    was cut from), never the source photo's."""
+    component = lifecycle.component_of(request)
+    if component is None:
+        return (None, None)
+    geometry = component.geometry or {}
+    width, height = geometry.get("width"), geometry.get("height")
+    if type(width) is int and type(height) is int and min(width, height) >= 1:
+        return width, height
     return (None, None)
 
 

@@ -314,9 +314,10 @@ def test_a_non_blocked_plan_reaches_the_production_door(layout_book):
 
 
 def test_a_ready_raster_request_plans_with_the_pixels_of_its_asset(world, trip, layout_book):
-    """A ready raster request names its source photo: the pixels the candidate
-    plans with are the asset's own, resolved for the revision the request was
-    made in -- a layout prepared later reads the same source whole."""
+    """A ready raster request plans with the component's own pixels: the
+    produced file, as the catalog measured it -- here the component's
+    geometry is the source's own size, so the candidate plans with it
+    whole."""
     import hashlib
 
     from travelbook.catalog import lifecycle
@@ -345,6 +346,41 @@ def test_a_ready_raster_request_plans_with_the_pixels_of_its_asset(world, trip, 
     candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
     assert candidate.ready is True
     assert (candidate.width_px, candidate.height_px) == (3000, 2000)
+
+
+def test_a_ready_raster_candidate_is_sized_by_the_components_own_geometry(
+    world, trip, layout_book
+):
+    """A ready candidate's pixels are its component's own geometry -- the
+    produced file, as the catalog measured it, never the source photo's
+    size: the crop of a 3000 × 2000 source is 1800 × 1200, and that is
+    what the candidate plans with."""
+    import hashlib
+
+    from travelbook.catalog import lifecycle
+    from travelbook.catalog.models import Component, ComponentRequest, Origin
+
+    world.add("asset", "p01", trip, width=3000, height=2000)
+    hero = ComponentRequest.objects.get(trip=trip, type="V01")
+    lifecycle.approve(trip, hero)
+    Component.objects.create(
+        request=hero,
+        type="V01",
+        role="hero",
+        subject_ref=hero.subject_ref,
+        origin=Origin.PHOTO_CROP,
+        file_key=f"art/{hero.id}.png",
+        content_hash=hashlib.sha256(b"the crop the request stands for").hexdigest(),
+        geometry={"width": 1800, "height": 1200},
+        provenance={},
+        review_status="pending",
+    )
+    ComponentRequest.objects.filter(pk=hero.pk).update(status="ready")
+    units = {u.unit.id: u for u in service.planned_units(editorial.current_plan(trip))}
+    topic = next(unit for ident, unit in units.items() if unit.unit.kind == "topic")
+    candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
+    assert candidate.ready is True
+    assert (candidate.width_px, candidate.height_px) == (1800, 1200)
 
 
 def test_the_plan_protects_the_subject_its_requests_are_about(layout_book):
