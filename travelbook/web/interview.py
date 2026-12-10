@@ -2,8 +2,11 @@
 
 The pages ask the session for everything (``travelbook.interview.services``):
 which question is current, what it offers, what is left of the plan, whether
-the interview is stopped. Nothing of that is decided here. The options and the
-photos of a question are rendered as the plan holds them — the page adds,
+the interview is stopped. Nothing of that is decided here — not even the start
+of the interview: the first GET of a trip's interview creates the session of
+the trip and shows its first prompt (``services.interaction``). The options
+and the photos of a question are rendered as the plan holds them — the page
+adds,
 reorders and rewrites none — and the photo chosen is sent by the reference the
 plan gave it. What the session adds to its answers stays with the session: a
 page is given the contract's members alone (``travelbook.interview.shape``).
