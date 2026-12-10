@@ -572,6 +572,106 @@ def test_an_output_over_what_the_host_reads_is_refused_and_not_read_in_part():
     assert parse_output(big, limit=DEFAULT_LIMIT)["topics"]  # the same output, whole, is read
 
 
+# --- The rule of the records for the texts an output carries ---------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "path", "code_point"),
+    [
+        (lambda r: r["topics"][0].__setitem__("title", "Еда\x00"), "$.topics[0].title", "U+0000"),
+        (
+            lambda r: r["topics"][0].__setitem__("summary", "Что объединяет\x1f"),
+            "$.topics[0].summary",
+            "U+001F",
+        ),
+        (
+            lambda r: r["relations"].append(relation(description="Одна и та же чашка\x1f")),
+            "$.relations[0].description",
+            "U+001F",
+        ),
+        # A surrogate cannot be stored, and comes back from a cut output.
+        (
+            lambda r: r["topics"][0].__setitem__("summary", "Что объединяет \ud800 снимки"),
+            "$.topics[0].summary",
+            "U+D800",
+        ),
+    ],
+    ids=["title", "summary", "relation description", "surrogate"],
+)
+def test_a_text_that_cannot_be_stored_is_named_by_the_validators_of_the_answer(
+    change, path, code_point
+):
+    """The rule the records apply when they write a title, a summary or a
+    relation description is said here as well (ADR-0038): the gateway runs
+    the validators on the answer, so a character that cannot be stored is
+    named, with its code point, before anything is written or another call is
+    paid for."""
+    problems = problems_of(mutated(change, base=two_topics(handoff.example("l2"))))
+    [found] = [problem for problem in problems if problem.path == path]
+    assert found.code == "text"
+    assert found.message.endswith(f"holds {code_point}, a character that cannot be stored")
+
+
+def test_the_line_breaks_a_record_keeps_are_allowed():
+    response = mutated(
+        lambda r: r["topics"][0].__setitem__("summary", "Кофе\nулица\tпродавец\r"),
+    )
+    assert problems_of(response) == []
+
+
+def test_a_format_character_is_kept_as_typed():
+    """The zero-width joiner of a family emoji, the soft hyphen and the
+    zero-width space are a person's text: they are kept as they were typed
+    (ADR-0038)."""
+    joined = "Семья 👨\u200d👩\u200d👧"
+    response = mutated(lambda r: r["topics"][0].__setitem__("title", joined))
+    assert problems_of(response) == []
+    response = mutated(
+        lambda r: r["topics"][0].__setitem__("summary", "Кофе\u200b — кофе\xad — кофе\u200e"),
+    )
+    assert problems_of(response) == []
+
+
+@pytest.mark.parametrize(
+    ("character", "code_point"),
+    [
+        ("\x1f", "U+001F"),
+        ("\x00", "U+0000"),
+        ("\u202e", "U+202E"),
+        ("\ud800", "U+D800"),
+    ],
+    ids=["u001f", "u0000", "bidi-control", "surrogate"],
+)
+def test_a_request_description_that_cannot_be_stored_is_named_with_its_code_point(
+    character, code_point
+):
+    """The rule of a storable text (``unstorable``) for what a request itself
+    says: the description of a grouping's request among them, refused with
+    the code point the refusal names (ADR-0038)."""
+    item = request("V03", "detail", description=f"A picture{character}")
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].description", "text")]
+    assert problems[0].message == (
+        f"description holds {code_point}, a character that cannot be stored"
+    )
+
+
+def test_a_payload_text_that_cannot_be_stored_is_named_where_it_is():
+    item = request("V06", "header_art", MONTAGE | {"description": "A collage\x00"})
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].payload.description", "text")]
+    assert problems[0].message == "description holds U+0000, a character that cannot be stored"
+
+
+def test_a_visual_constraint_that_cannot_be_stored_is_named():
+    item = request("V03", "detail", visual_constraints=["sharp\x1f"])
+    problems = problems_of(with_request(item))
+    assert codes(problems) == [("$.requests[0].visual_constraints[0]", "text")]
+    assert problems[0].message == (
+        "visual constraint holds U+001F, a character that cannot be stored"
+    )
+
+
 # --- What the contract of L2 has no room for ---------------------------------------
 
 

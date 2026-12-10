@@ -13,6 +13,11 @@ SETTINGS_PROFILE = "production"
 # Debug and the secret key are never negotiable in this profile.
 DEBUG = False
 
+# Nor is the adapter that runs a job in the process that queued it (PR-05):
+# it is for tests. Here a job reaches a worker through the broker, whatever
+# the environment says.
+JOBS_EAGER = False
+
 # Hosted processing is for invited testers: an account needs an invitation.
 # Not a variable (ADR-0027).
 SIGNUP_MODE = "invite"

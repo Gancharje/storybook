@@ -13,7 +13,7 @@ import pytest
 
 from tests import handoff
 from tests.l1 import FIXTURES, P01, P02, case, cases, codes, for_photo
-from tests.test_l1_prompt import BASELINE_PROMPT_VERSION
+from tests.test_l1_prompt import DEPLOYED_PROMPT_VERSION
 from travelbook.catalog import registry
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
@@ -334,6 +334,84 @@ def test_every_problem_of_the_envelope_is_kept():
     ]
 
 
+# --- What the services would refuse when they store it ---------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "at"),
+    [
+        (
+            lambda r: r["observations"][0].__setitem__("text", "Чашка\x0b на столе"),
+            "$.observations[0].text",
+        ),
+        (lambda r: r["objects"][0].__setitem__("label", "чашка\x1c"), "$.objects[0].label"),
+        (
+            lambda r: r["objects"][0].__setitem__("attributes", ["белая\x0c"]),
+            "$.objects[0].attributes[0]",
+        ),
+    ],
+    ids=["vertical-tab-in-text", "file-separator-in-label", "form-feed-in-attribute"],
+)
+def test_a_character_the_services_refuse_is_refused_before_the_call(change, at):
+    """``knowledge.services._text`` refuses a text that holds a control
+    character other than tabulator, line break and carriage return, and a
+    surrogate. The validator says it first, so that the one repair mends the
+    output instead of the answer being thrown away after it was paid for."""
+    assert codes(problems_of(mutated(change))) == [(at, "text")]
+
+
+def test_the_whitespace_a_stored_text_may_hold_still_passes():
+    response = mutated(
+        lambda r: r["observations"][0].__setitem__("text", "Чашка\nстоит\r на\tстоле")
+    )
+    assert problems_of(response) == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: r.__setitem__("description", "На столе\u200b стоит чашка"),
+        lambda r: r["requests"][0].__setitem__("description", "Чашка\u00ad крупно"),
+        lambda r: r["requests"][0].__setitem__("visual_constraints", ["без текста\ufeff"]),
+        lambda r: r["requests"][0]["payload"].__setitem__("description", "Чашка\u200d"),
+    ],
+    ids=[
+        "zero-width-space-in-description",
+        "soft-hyphen-in-request",
+        "bom-in-constraint",
+        "joiner-in-payload",
+    ],
+)
+def test_a_format_character_that_is_text_is_kept_as_typed(change):
+    """U+200B, U+00AD, U+FEFF and U+200D are text like any other (ADR-0037,
+    item 4): kept where they were typed, in every free text of the output --
+    the description of the analysis, a request's description and visual
+    constraints, and the description its payload carries."""
+    assert problems_of(mutated(change)) == []
+
+
+def test_a_bidi_control_is_refused_where_the_write_would_refuse_it():
+    """The one character of Cf that cannot be stored -- a bidi control -- is
+    refused in the free text it was typed into, at the path of the write, and
+    named: the one repair mends it before the call is paid for."""
+    problems = problems_of(
+        mutated(lambda r: r["requests"][0]["payload"].__setitem__("description", "Чашка\u202e"))
+    )
+    assert [(problem.path, problem.code) for problem in problems] == [
+        ("$.requests[0].payload.description", "text")
+    ]
+    assert problems[0].message == "description holds U+202E, a character that cannot be stored"
+
+
+def test_anywhere_else_a_control_character_is_the_contract_s_finding():
+    """The one rule of a storable text is said for the free texts of the
+    output. Anywhere else -- a field the contract enumerates, such as a
+    certainty -- a control character is the contract's finding, with its own
+    code, as any other wrong value is."""
+    response = mutated(lambda r: r["observations"][0].__setitem__("certainty", "visible\x0b"))
+    assert codes(problems_of(response)) == [("$.observations[0].certainty", "value")]
+
+
 # --- The cases of ``evals/prompt_cases.json`` that are L1's ----------------------
 
 
@@ -362,6 +440,8 @@ def test_an_output_of_a_case_is_accepted_or_refused_where_the_case_says(found):
 
 
 def test_the_prompt_was_not_changed_to_make_a_case_pass():
-    """The holdout case (PE-03) is run against the baseline and nothing else:
-    the prompts are the v1.3 baseline, byte for byte."""
-    assert l1.PROMPT_VERSION == BASELINE_PROMPT_VERSION
+    """The holdout case (PE-03) is run against the pinned prompt and nothing
+    else: the prompt that runs is the one this suite pins -- the v1.3 baseline
+    with the one revision the live probe ruled (PR-08: the form of a new local
+    id) -- and no case was tuned against it."""
+    assert l1.PROMPT_VERSION == DEPLOYED_PROMPT_VERSION

@@ -56,6 +56,7 @@ from travelbook.core.storage import (
     key_belongs_to,
     parse_key,
 )
+from travelbook.jobs import services as jobs
 from travelbook.trips import images
 from travelbook.trips.limits import Limits, as_json, current, load
 from travelbook.trips.models import (
@@ -188,6 +189,15 @@ def trip_payload(trip: Trip) -> dict:
         "created_at": iso(trip.created_at),
         "updated_at": iso(trip.updated_at),
     }
+
+
+def trip_detail(trip: Trip) -> dict:
+    """A trip as its detail answer sends it: the payload, and where the jobs of
+    the revision in force are (PR-05). The list and the creation answer send
+    the payload alone: the jobs of every trip of a list would be a query each."""
+    payload = trip_payload(trip)
+    payload["jobs"] = jobs.progress(trip)
+    return payload
 
 
 def revision_in_force(trip: Trip, *, expected_revision: int | None = None) -> Revision:
@@ -373,6 +383,43 @@ def _remember(user, trip: Trip, key: str, fingerprint: str, answer: Answer) -> N
     )
 
 
+# --- Requests of other modules (PR-05) ---------------------------------------------
+# The record of a request is this module's (``ApiRequest``) and ``jobs`` does
+# not reach it. An entry point that changes the jobs of a trip and must not do
+# it twice — a retry, a cancel — asks here, in one transaction under the lock
+# of the trip, and does the work through ``change``.
+
+
+def idempotency_key(value) -> str:
+    """The ``Idempotency-Key`` header of a request as it must be written, or 400."""
+    return _idempotency_key(value)
+
+
+def request_fingerprint(*parts) -> str:
+    """The SHA-256 of what a request asked, in the form every request uses."""
+    return _fingerprint(*parts)
+
+
+def answer_request(user, trip_id, key: str, fingerprint: str, change) -> Answer:
+    """Answer a request that changes something of the caller's trip and must
+    not be done twice (spec/02: ``Idempotency-Key``).
+
+    Inside one transaction, with the row of the trip locked: the answer kept
+    for the key is returned when the request was made before (409 when the key
+    was used for another request); otherwise ``change(trip)`` makes the change
+    and answers, and its answer is kept for the day the request comes again.
+    The trip is 404 for anybody but its owner.
+    """
+    with transaction.atomic():
+        trip = _locked_trip(user, trip_id)
+        earlier = _answered(user, trip, key)
+        if earlier is not None:
+            return _replayed(earlier, fingerprint)
+        answer = change(trip)
+        _remember(user, trip, key, fingerprint, answer)
+    return answer
+
+
 def limits_of(trip: Trip) -> Limits:
     """The limits of the revision a trip is in, as they were when that revision
     was made. Work on the trip is checked against them, not against whatever
@@ -407,6 +454,11 @@ def _advance(trip: Trip, reason: str, moves: tuple[tuple[str, str], ...]) -> Rev
     )
     trip.current_revision = number
     trip.save(update_fields=["current_revision", "phase", "updated_at"])
+    # What was queued for the revision the trip left is stale from this
+    # moment, in the same transaction and under the same lock (PR-05): a job
+    # queued before this change is marked here, one made after is made for
+    # the new revision.
+    jobs.revision_advanced(trip, number)
     return revision
 
 
@@ -560,6 +612,28 @@ def assets_ready(trip: Trip):
     if not trip.active:
         return Asset.objects.none()
     return trip.assets.filter(active=True, status=AssetStatus.READY).order_by("ordinal")
+
+
+def assets_active(trip: Trip):
+    """Every photo of the trip that is not removed, whatever its readiness —
+    oldest first. The analysis counts a photo that is not ready yet (still
+    being normalised) among the waiting, so that its barrier cannot pass
+    behind its back; what it may analyse stays ``assets_ready``."""
+    if not trip.active:
+        return Asset.objects.none()
+    return trip.assets.filter(active=True).order_by("ordinal")
+
+
+def asset_waiting(trip: Trip, asset_id) -> bool:
+    """Whether ``asset_id`` names a photo of the trip that is not removed and
+    not ready yet — still being normalised. The analysis answers 409 that
+    says so for such a photo, and the runner can tell it from a removed one
+    and from a stale revision."""
+    ident = _asset_id(asset_id)
+    if ident is None:
+        return False
+    row = trip.assets.filter(active=True, pk=ident).only("id").first()
+    return row is not None and row.pk not in {ready.pk for ready in assets_ready(trip)}
 
 
 def add_assets(user, trip_id, uploads, *, idempotency_key, expected_revision=None) -> Answer:
@@ -809,19 +883,25 @@ __all__ = [
     "Answer",
     "PrivateFile",
     "add_assets",
+    "answer_request",
     "asset_payload",
+    "asset_waiting",
+    "assets_active",
     "assets_page",
     "assets_ready",
     "create_trip",
     "file_url",
     "get_trip",
+    "idempotency_key",
     "limits_of",
     "move_phase",
     "open_private_file",
     "phase_of",
     "progress_of",
     "remove_asset",
+    "request_fingerprint",
     "revision_in_force",
+    "trip_detail",
     "trip_payload",
     "trips_of",
 ]

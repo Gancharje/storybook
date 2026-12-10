@@ -20,7 +20,8 @@ import pytest
 from django.test import override_settings
 
 from tests.l1 import Photos, codes
-from tests.l2 import Corpus, Model, budget_of, cover, groups_of
+from tests.l2 import Corpus, Model, budget_of, cover, groups_of, runs_the_handler
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import run as grouped_by
 from tests.l3 import PROVENANCE, about, counts
 from tests.l3 import models_in_settings as models_in_settings
@@ -32,7 +33,10 @@ from travelbook.knowledge import grouping, l1, services
 from travelbook.knowledge.models import ObjectCandidate, Observation, PhotoAnalysis
 from travelbook.trips import services as trips_services
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 # The whole range the MVP accepts, in equally large topics.
 PHOTOS = 200

@@ -17,6 +17,11 @@ from pathlib import Path
 PHOTO_CAP = 200
 BOOK_PAGE_CAP = 80
 
+# The development authorization of record (ADR-0008, the ledger file; spec/08:
+# unchanged and shared across local and deployed tests): ``DEV_TOTAL_BUDGET_USD``
+# may name it or less, never more -- a larger figure is refused at start-up.
+AUTHORIZED_DEV_TOTAL_USD = Decimal("5.00")
+
 LLM_MODES = ("offline", "live")
 ART_PROVIDERS = ("local", "runware")
 # How an account is made: by anyone, or only with an invitation.
@@ -42,6 +47,17 @@ _POSITIVE_CAPS = (
     "MAX_CLARIFICATIONS",
     "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
+    # Jobs (PR-05): a lease, the attempts of a job, its waits — whole seconds.
+    "JOBS_LEASE_SECONDS",
+    "JOBS_MAX_ATTEMPTS",
+    "JOBS_RETRY_BASE_SECONDS",
+    "JOBS_RETRY_MAX_SECONDS",
+    "JOBS_RESEND_AFTER",
+    # Lane B — PR-09: the budget of one call of L2, the reserve its answer
+    # keeps, and the chunks its corpus may be split into.
+    "L2_INPUT_TOKENS",
+    "L2_OUTPUT_TOKENS",
+    "L2_MAX_CHUNKS",
 )
 
 # Markers of a key that was never meant for a real deployment: what Django's
@@ -71,6 +87,11 @@ def _is_well_formed_host(host: str) -> bool:
     bracketed, as in ``[::1]``, or Django cannot split host and port.
     """
     return "]" in host if host.startswith("[") else ":" not in host
+
+
+def _is_whole(value) -> bool:
+    """A whole number, and not the boolean that is one in disguise."""
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def validate_settings(settings) -> list[str]:
@@ -158,7 +179,9 @@ def validate_settings(settings) -> list[str]:
             problems.append("MODEL_CONFIG_PATH: must point to an existing file in a paid mode")
     if paid_llm:
         for role in ("L1", "L2", "L3", "L4", "L5"):
-            if not getattr(settings, f"RUNWARE_MODEL_{role}", ""):
+            model = getattr(settings, f"RUNWARE_MODEL_{role}", "")
+            if not isinstance(model, str) or not model.strip():
+                # Whitespace is no model: the same blank the analysis reads.
                 problems.append(f"RUNWARE_MODEL_{role}: required when LLM_MODE is live")
     if paid_art:
         for name in ("RUNWARE_ART_SIMPLE_MODEL", "RUNWARE_ART_COMPLEX_MODEL"):
@@ -187,6 +210,11 @@ def validate_settings(settings) -> list[str]:
     development_cap = budgets.get("DEV_TOTAL_BUDGET_USD")
     if project_cap is not None and development_cap is not None and project_cap > development_cap:
         problems.append("PROJECT_BUDGET_USD: larger than DEV_TOTAL_BUDGET_USD")
+    if development_cap is not None and development_cap > AUTHORIZED_DEV_TOTAL_USD:
+        problems.append(
+            f"DEV_TOTAL_BUDGET_USD: above the authorization of record, "
+            f"{format(AUTHORIZED_DEV_TOTAL_USD, 'f')} USD (ADR-0008)"
+        )
 
     # Caps: positive integers, and the two owner-approved ceilings.
     for name in _POSITIVE_CAPS:
@@ -195,12 +223,39 @@ def validate_settings(settings) -> list[str]:
             problems.append(f"{name}: must be an integer, got {value!r}")
         elif value is not None and value < 1:
             problems.append(f"{name}: must be at least 1, got {value}")
+    # The answer of one call of L2 is reserved out of the budget of the same
+    # call: a reserve above the budget leaves nothing for the input, and every
+    # grouping would fail at its first call. Both values are compared only
+    # where each is a usable number at all; a value that is not is named above.
+    budget = getattr(settings, "L2_INPUT_TOKENS", None)
+    reserve = getattr(settings, "L2_OUTPUT_TOKENS", None)
+    usable = (
+        isinstance(budget, int)
+        and not isinstance(budget, bool)
+        and budget >= 1
+        and isinstance(reserve, int)
+        and not isinstance(reserve, bool)
+        and reserve >= 1
+    )
+    if usable and reserve > budget:
+        problems.append("L2_OUTPUT_TOKENS: larger than L2_INPUT_TOKENS")
     photos = getattr(settings, "MAX_PHOTOS", None)
     if not isinstance(photos, int) or isinstance(photos, bool) or not 1 <= photos <= PHOTO_CAP:
         problems.append(f"MAX_PHOTOS: must be between 1 and {PHOTO_CAP}, got {photos!r}")
     pages = getattr(settings, "MAX_BOOK_PAGES", None)
     if not isinstance(pages, int) or isinstance(pages, bool) or not 2 <= pages <= BOOK_PAGE_CAP:
         problems.append(f"MAX_BOOK_PAGES: must be between 2 and {BOOK_PAGE_CAP}, got {pages!r}")
+    # Jobs: a wait before a retry starts at its base and never passes the
+    # retry cap, so the cap is not below the base. A handler that hangs is
+    # stopped at the soft limit and its worker process at the hard one.
+    retry_base = getattr(settings, "JOBS_RETRY_BASE_SECONDS", None)
+    retry_cap = getattr(settings, "JOBS_RETRY_MAX_SECONDS", None)
+    if _is_whole(retry_base) and _is_whole(retry_cap) and retry_cap < retry_base:
+        problems.append("JOBS_RETRY_MAX_SECONDS: must not be below JOBS_RETRY_BASE_SECONDS")
+    soft = getattr(settings, "CELERY_TASK_SOFT_TIME_LIMIT", None)
+    hard = getattr(settings, "CELERY_TASK_TIME_LIMIT", None)
+    if _is_whole(soft) and _is_whole(hard) and soft >= hard:
+        problems.append("CELERY_TASK_TIME_LIMIT: must be longer than CELERY_TASK_SOFT_TIME_LIMIT")
 
     # Private storage: absolute, and never inside a directory that is served.
     private_root = getattr(settings, "MEDIA_ROOT_PRIVATE", None)

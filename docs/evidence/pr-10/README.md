@@ -145,3 +145,85 @@ and for the session of PR-11.
   built — deduplication would change the serialized input the baseline
   evaluation keeps, and nothing needs it (ADR-0039 item 9).
 - The live quality of the L3 prompt is not run (G1).
+
+## The move onto PR-09's head `6378945` (integration round of 2026-12-10)
+
+The lane had forked from an early state of PR-09's lane: the last foreign
+commits are `58f7fe0` (PR-08), `112b9d6` and `94967a0` (PR-09's early copies),
+and the first own commit `411530e` makes `94967a0` the old base — not
+`24045ff` as the brief expected, since that head descends from `94967a0` and
+the lane forked below it. The safety branch `tb/backup-pr-10-pre-b9int` was
+cut at `fa24277` before anything moved; the rebase `--onto 6378945 94967a0`
+replayed 43 own commits (the count before and after is 43);
+`git log --oneline 6378945..HEAD` holds `PR-10:` commits only and
+`git merge-base --is-ancestor 6378945 HEAD` is true. The moved commit hashes
+differ from the ones the sections above name.
+
+Twelve stops, each resolved for the base with this PR's own edit re-applied
+on top: `knowledge/apps.py` twice (the base's L1/L2 registration and the L2
+budget check kept; this PR's deferral note and "the handler of the plan is
+the interview's" kept); `docs/decisions.md` twice (the base's
+ADR-0034…0038 kept; ADR-0039 re-added, then amended); `settings/base.py`
+(the base's `L2_OUTPUT_TOKENS`/`L2_MAX_CHUNKS` kept; the PR-10 block after);
+`PROGRESS.md` five times (the base's rows kept; this PR's row, test bullet
+and ADR clause re-applied); `tests/l1.py` twice (the base's docstrings and
+both monkeypatch calls kept; the planner sentences appended);
+`tests/test_contracts.py` (the base's `PROMPT_REVISIONS` pinning kept; the
+skip for `l3_v2` added as the `elif`). Two resolutions left one
+`<<<<<<< HEAD` line in the two intermediate records commits (`71a2deb`,
+`94892b8`); the head carries none.
+
+The names this PR imports from the base, each found with the same spelling:
+`gateway.interface` `Prompt`, `Validator`, `Completer`, `Answer`;
+`jobs.interface` `Handler`, `Job`; `knowledge` `l1.Versions`,
+`l1.compact` (the base's `compact = _compact`), `l1.payload_contract`,
+`l2.Versions`, `analysis.versions_in_force`, `accepted_in_force`,
+`active_assets`, `asset_ref_of`, `AnalysisBlocked`, `grouping.Grouping`,
+`GroupingBlocked`, `versions_in_force`, `topics_in_force`, `barrier`,
+`services.request_problems`, `_value_problems`, `_texts`,
+`refs.topic_ref`, `Ref`; `trips.services` `LANGUAGE_CODES`, `limits_of`,
+`revision_in_force`, `Phase`, `phase_of` (this PR's own addition),
+`move_phase`; `contracts` `REF_KEYS`, `SCOPE_KINDS`, `members`,
+`envelope_problems`, loader `schema`, `digest`, `prompt`, `roles`,
+`payload_problems`, parsing `NotAnObject`, `parse_output`, problems
+`Problem`, `Problems`, `refusal`, reading `Reader`; `core.refs` `KINDS`,
+`TRIP_CONTEXT`, `REF_MAX_LENGTH`, `Ref`, `LocalIds`, `Target`, `Verdict`;
+`catalog.registry`, `catalog.services`. `LazyCompleter` (the base spells it
+`_LazyCompleter`) is imported nowhere by this PR, and `gateway.runtime` not
+at all. Migrations: `travelbook/knowledge/migrations/` is byte-identical to
+the base (its leaf `0005_grouping_attempt`); this PR's own are
+`interview/0001`…`0004` — no collision — depending 0001 (trips
+`0002_asset`) → 0002 → 0003 → 0004.
+
+What the moved head asked of the tests (one commit, `7a74c81`): the base's
+handlers refuse a paid call inside a transaction (`l2_job._ask`), and the
+fixtures of four files pay the stand-in calls of L2 through the real job's
+path — 105 results were red with
+`RuntimeError: a call of L2 is paid for outside any transaction; the handler
+was entered inside one` before the change, and the four files now carry
+`runs_the_handler` as the tests of L1 and L2 do; and the bound test of the
+readers counts the SELECTs alone (`reads_of`), because the transactional
+database logs the handlers' `BEGIN`/`COMMIT`/`SAVEPOINT` entries around them
+— the pins `33`/`40` keep the values the fifth and sixth rounds measured,
+and the test was seen red once (`assert 39 <= 33`) before the change.
+
+Commands and exit codes at the moved head: `manage.py check` → 0; the moved
+modules imported and the seam exercised the way the registry does —
+`l3_job.register(registry, <stand-in>)` → `registered operations:
+('l1', 'l1_barrier', 'l2', 'l3')` → 0; `bash lanes/t2.sh B2
+tests/test_contracts.py tests/test_migrations.py tests/test_settings.py
+tests/test_l3_job.py tests/test_l3_plan.py tests/test_l3_scale.py
+tests/test_l3_interview.py -q` → 466 passed, 1 skipped, 0 (the files of
+every seam the move resolved; the merged loader test was seen red under the
+mutation of the `l3_v2` skip — `KeyError: 'prompts/runtime/l3_v2.md'` — and
+green after); `ruff check .` → `All checks passed!`, 0;
+`ruff format --check .` → 285 files already formatted, 0;
+`makemigrations --check --dry-run` → `No changes detected`, 0; the two kit
+commands → `OK` and `engineering kit: PASS`, 0. The full suite: not run
+locally, for CI.
+
+Reported for the reviewer, not changed: the call of L3 passes no
+`response_format`, where the base's L1 and L2 ask the JSON output format on
+every attempt including the repair (the base's frame since PR-08's live
+probe and PR-09's T1/T2); adopting it is this PR's own design change and is
+not taken in this round.

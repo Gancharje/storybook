@@ -31,14 +31,29 @@ from tests.l1 import (
     for_photo,
     move_on,
 )
-from tests.l2 import MODEL, Corpus, case, counts, cover, run
+from tests.l2 import (
+    MODEL,
+    Corpus,
+    Model,
+    answering,
+    budget_of,
+    case,
+    counts,
+    cover,
+    failed_of,
+    held,
+    ref_of,
+    run,
+    runs_the_handler,
+)
+from tests.l2 import models_in_settings as models_in_settings
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from travelbook.catalog.models import Producer
 from travelbook.contracts.loader import PROMPT_DIR
-from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import refs as registry
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Verdict
-from travelbook.knowledge import analysis, grouping, l1_job, l2, l2_job, refs
+from travelbook.knowledge import analysis, grouping, l1_job, l2, l2_job, refs, services
 from travelbook.knowledge.models import Grouping, PhotoAnalysis
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Trip
@@ -47,14 +62,6 @@ pytestmark = pytest.mark.django_db
 
 ACCEPTED, FAILED = "accepted", "failed"
 REFUSED = {"code": "invalid_output", "message": "Refused.", "problems": []}
-
-
-@pytest.fixture(autouse=True)
-def models_in_settings():
-    """The settings name the models the stand-ins run under, as they name real
-    ones: what the versions in force say is what the analyses were made under."""
-    with override_settings(RUNWARE_MODEL_L1=L1_MODEL, RUNWARE_MODEL_L2=MODEL):
-        yield
 
 
 @pytest.fixture
@@ -111,6 +118,7 @@ def in_force(trip) -> l2.Versions:
 # --- What is stored when an answer is accepted ---------------------------------
 
 
+@runs_the_handler
 def test_the_grouping_of_the_example_is_applied_on_top_of_the_two_analyses(analysed, trip):
     gateway = Gateway(grouped(analysed))
     result = run(trip, gateway)
@@ -187,6 +195,7 @@ def test_the_grouping_of_the_example_is_applied_on_top_of_the_two_analyses(analy
     assert counts(trip) == (1, 3, 0, 1, 1, 0)
 
 
+@runs_the_handler
 def test_what_the_model_is_asked_for_the_whole_corpus(analysed, trip):
     gateway = Gateway(grouped(analysed))
     run(trip, gateway)
@@ -214,6 +223,7 @@ def test_what_the_model_is_asked_for_the_whole_corpus(analysed, trip):
     assert gateway.schemas == ["l2"]
 
 
+@runs_the_handler
 def test_overlapping_topics_their_relation_and_two_requests_are_stored(analysed, trip):
     """AC06, PE-04: a photo in two topics, a relation between them that rests
     on what L1 saw, and the two requests the answer asked for."""
@@ -319,6 +329,7 @@ REFUSED_OUTPUTS = [
 
 
 @pytest.mark.parametrize(("output", "refused"), REFUSED_OUTPUTS)
+@runs_the_handler
 def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, output, refused):
     """AC06: a missing photo, an out-of-scope object, invented metadata and an
     output too large to be complete each fail safely: the whole output is
@@ -330,7 +341,7 @@ def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, outp
     else:
         output = output(grouped(analysed))
     gateway = Gateway(output)
-    with pytest.raises((ApiError, NotAnObject)) as caught:
+    with pytest.raises(ApiError) as caught:
         run(trip, gateway)
     assert gateway.calls == 1
     [kept] = Grouping.objects.filter(trip=trip)
@@ -338,9 +349,13 @@ def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, outp
     assert kept.input_hash == grouping.snapshot(trip, analysis.versions_in_force()).input_hash("ru")
     assert kept.model_call_ids == []  # nothing that counts was answered
     if refused is None:
-        assert isinstance(caught.value, NotAnObject)
+        # An output that is not one JSON object is a refusal, not a failure to
+        # run again: the runner is given the 422 a refused answer is given, so
+        # that it does not pay for the same cut output once more.
+        error = caught.value
+        assert (error.code, error.status, error.retryable) == ("invalid_output", 422, False)
         assert kept.failure["code"] == "invalid_output"
-        assert kept.failure["problems"] == [problem.as_json() for problem in caught.value.problems]
+        assert kept.failure["problems"] == error.details["problems"]
     else:
         error = caught.value
         assert (error.code, error.status) == ("invalid_contract", 422)
@@ -349,6 +364,7 @@ def test_a_refused_output_is_rejected_and_nothing_is_stored(analysed, trip, outp
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_a_refused_output_keeps_nothing_of_the_topics(analysed, trip):
     """The kept failure names where the output was wrong, never the output."""
     with pytest.raises(ApiError):
@@ -378,6 +394,7 @@ def apply_directly(trip, response, **changes) -> grouping.Applied:
     return grouping.apply(trip, response, **given)
 
 
+@runs_the_handler
 def test_the_service_does_not_trust_a_caller_to_have_validated_the_output(analysed, trip):
     with pytest.raises(ApiError) as caught:
         apply_directly(trip, omitted(grouped(analysed)))
@@ -386,6 +403,7 @@ def test_the_service_does_not_trust_a_caller_to_have_validated_the_output(analys
     assert counts(trip) == (0, 0, 0, 0, 0, 0)
 
 
+@runs_the_handler
 def test_the_output_is_checked_against_what_the_trip_holds(analysed, trip):
     """Not against a corpus a caller claims: the grouping of the example is
     refused for another corpus, whoever says it was shown."""
@@ -397,12 +415,14 @@ def test_the_output_is_checked_against_what_the_trip_holds(analysed, trip):
     assert counts(trip) == (0, 0, 0, 0, 0, 0)
 
 
+@runs_the_handler
 def test_a_grouping_names_the_calls_that_made_it(analysed, trip):
     with pytest.raises(ValueError, match="names the calls"):
         apply_directly(trip, grouped(analysed), model_call_ids=[])
     assert Grouping.objects.count() == 0
 
 
+@runs_the_handler
 def test_a_second_run_for_the_same_photos_and_versions_makes_no_call_and_no_second_record(
     analysed, trip
 ):
@@ -419,6 +439,7 @@ def test_a_second_run_for_the_same_photos_and_versions_makes_no_call_and_no_seco
     assert Grouping.objects.filter(trip=trip).count() == 1
 
 
+@runs_the_handler
 def test_a_grouping_of_an_earlier_revision_counts_for_a_later_one(analysed, trip):
     """The trip moves on and the photos and their analyses are the same: the
     grouping of the first revision is the one in force, and nothing is paid."""
@@ -435,6 +456,7 @@ def test_a_grouping_of_an_earlier_revision_counts_for_a_later_one(analysed, trip
     )
 
 
+@runs_the_handler
 def test_under_other_versions_the_photos_are_grouped_again_and_the_new_topics_take_the_place(
     analysed, trip, monkeypatch
 ):
@@ -486,6 +508,7 @@ def test_under_other_versions_the_photos_are_grouped_again_and_the_new_topics_ta
     assert counts(trip) == (4, 10, 2, 4, 2, 0)
 
 
+@runs_the_handler
 def test_a_changed_corpus_is_grouped_again_and_the_earlier_topics_take_no_part(
     analysed, trip, photos, world, private_media
 ):
@@ -507,6 +530,7 @@ def test_a_changed_corpus_is_grouped_again_and_the_earlier_topics_take_no_part(
     assert Grouping.objects.filter(trip=trip, status=ACCEPTED).count() == 2
 
 
+@runs_the_handler
 def test_the_database_refuses_a_second_accepted_grouping_for_the_same_input_and_versions(
     analysed, trip
 ):
@@ -527,6 +551,7 @@ def test_the_database_refuses_a_second_accepted_grouping_for_the_same_input_and_
     assert counts(trip) == (1, 3, 0, 1, 1, 0)
 
 
+@runs_the_handler
 def test_a_result_made_for_a_revision_that_moved_on_is_discarded(analysed, trip):
     """The person changed the trip while the model was working: the answer is
     not stored, not even as a failure."""
@@ -548,6 +573,7 @@ def test_a_result_made_for_a_revision_that_moved_on_is_discarded(analysed, trip)
     assert Grouping.objects.filter(trip=trip).count() == 0
 
 
+@runs_the_handler
 def test_a_job_made_for_a_revision_that_is_not_in_force_makes_no_call(analysed, trip):
     gateway = Gateway(grouped(analysed))
     with pytest.raises(ApiError) as caught:
@@ -559,6 +585,69 @@ def test_a_job_made_for_a_revision_that_is_not_in_force_makes_no_call(analysed, 
     assert gateway.calls == 0 and Grouping.objects.count() == 0
 
 
+# --- Between two paid calls -------------------------------------------------------
+
+
+@runs_the_handler
+def test_an_edit_between_two_chunks_stops_the_job_before_the_next_call(world, trip, photos):
+    """The revision is read again under the lock of the trip row before every
+    call: an edit of the trip while a chunk was on its way stops the job
+    before the second call is paid for, and nothing is kept (ADR-0038)."""
+    Corpus(world, trip, photos, 12)
+    moved = False
+
+    def edit_meanwhile(prompt):
+        nonlocal moved
+        if not moved:
+            move_on(trip)
+            moved = True
+        return cover(held(prompt))
+
+    gateway = Model(answering(chunk=edit_meanwhile))
+    with (
+        override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3)),
+        pytest.raises(ApiError) as caught,
+    ):
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "conflict",
+        409,
+        False,
+    )
+    assert caught.value.details == {"revision": 2, "expected_revision": 1}
+    assert gateway.calls == 1
+    assert Grouping.objects.filter(trip=trip).count() == 0
+
+
+@runs_the_handler
+def test_a_plan_of_more_chunks_than_allowed_is_refused_before_the_first_call(world, trip, photos):
+    """Nothing caps the number of calls a plan would be paid for but
+    ``L2_MAX_CHUNKS``: a corpus that needs more chunks than it allows fails
+    with that reason before the first call, and nothing is cut to fit."""
+    Corpus(world, trip, photos, 12)
+    gateway = Gateway()
+    with (
+        override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=3), L2_MAX_CHUNKS=2),
+        pytest.raises(l2_job.TooManyChunks) as caught,
+    ):
+        run(trip, gateway)
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "too_many_chunks",
+        422,
+        False,
+    )
+    assert caught.value.details == {"chunks": 3, "allowed": 2}
+    assert gateway.calls == 0
+    kept = failed_of(trip)
+    assert (kept.failure["code"], kept.model_call_ids, kept.input_hash == "") == (
+        "too_many_chunks",
+        [],
+        True,
+    )
+    assert counts(trip) == (0, 0, 0, 0, 0, 1)
+
+
+@runs_the_handler
 def test_a_deleted_trip_takes_no_result(analysed, trip):
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     gateway = Gateway(grouped(analysed))
@@ -568,6 +657,7 @@ def test_a_deleted_trip_takes_no_result(analysed, trip):
     assert Grouping.objects.count() == 0
 
 
+@runs_the_handler
 def test_the_barrier_of_l1_blocks_l2_when_an_analysis_is_missing(world, trip, photos):
     """AC04: 17 of 18 do not go on. The job of L2 makes no call and keeps
     nothing: what has to run is the analysis of the photo that lacks one."""
@@ -584,12 +674,43 @@ def test_the_barrier_of_l1_blocks_l2_when_an_analysis_is_missing(world, trip, ph
     assert Grouping.objects.filter(trip=trip).count() == 0
 
 
+@runs_the_handler
+def test_a_removed_photo_drops_out_of_the_barrier(world, trip, photos):
+    """A photo the person removed is no longer one the barrier waits for, and
+    no longer one the corpus holds: what is grouped is what the trip holds
+    now."""
+    corpus = Corpus(world, trip, photos, 3)
+    run(trip, Gateway(cover([ref_of(0), ref_of(1), ref_of(2)])))
+    photos.remove(trip, corpus.assets[1])
+    # The barrier of L1 passes without it: a removed photo waits no more.
+    found = grouping.snapshot(trip, analysis.versions_in_force())
+    assert [entry["asset_id"] for entry in found.photos] == [ref_of(0), ref_of(2)]
+    # And the grouping of three is not the one in force: a later role waits.
+    with pytest.raises(grouping.GroupingBlocked) as caught:
+        grouping.barrier(trip, in_force(trip))
+    assert caught.value.details == {"reason": "stale", "photos": 2}
+    # The two that are left are grouped as a corpus of two.
+    run(trip, Gateway(cover([ref_of(0), ref_of(2)])))
+    [old, kept] = Grouping.objects.filter(trip=trip, status=ACCEPTED).order_by("created_at")
+    assert [item["asset_id"] for item in kept.snapshot["assets"]] == [ref_of(0), ref_of(2)]
+    assert [topic.retracted for topic in (old.topics.first(), kept.topics.first())] == [
+        True,
+        False,
+    ]
+    assert counts(trip) == (2, 5, 0, 0, 2, 0)
+
+
+@runs_the_handler
 def test_a_corpus_that_fits_no_call_fails_with_that_reason_and_nothing_is_stored(analysed, trip):
     """Fail rather than silent truncation: the photos are not shortened and
-    not left out; the attempt fails, and says why."""
+    not left out; nothing is paid, and the attempt fails, saying the setting
+    that caused it."""
+    gateway = Gateway(grouped(analysed))
     with override_settings(L2_INPUT_TOKENS=600), pytest.raises(l2.DoesNotFit) as caught:
-        run(trip, Gateway(grouped(analysed)))
+        run(trip, gateway)
+    assert gateway.calls == 0
     assert (caught.value.code, caught.value.status) == ("context_exceeded", 422)
+    assert "L2_INPUT_TOKENS" in caught.value.message
     [kept] = Grouping.objects.filter(trip=trip)
     assert kept.status == FAILED and kept.failure == {
         "code": "context_exceeded",
@@ -599,6 +720,7 @@ def test_a_corpus_that_fits_no_call_fails_with_that_reason_and_nothing_is_stored
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
 def test_the_reason_of_an_unexpected_failure_names_its_class_and_never_its_text(analysed, trip):
     with pytest.raises(RuntimeError):
         run(trip, Gateway(RuntimeError("a secret-key-abc in the message")))
@@ -612,10 +734,134 @@ def test_the_reason_of_an_unexpected_failure_names_its_class_and_never_its_text(
     assert "secret-key" not in json.dumps(kept.failure)
 
 
+@runs_the_handler
+def test_the_handler_refuses_to_pay_inside_a_transaction(analysed, trip):
+    """The paid calls are made outside any transaction (spec/01): asked from
+    inside one, the handler says so before any call, whoever entered it. The
+    transaction of the caller is broken by the refusal, not used."""
+    gateway = Gateway(grouped(analysed))
+    with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
+        run(trip, gateway)
+    assert gateway.calls == 0
+    assert Grouping.objects.count() == 0
+
+
+@runs_the_handler
+def test_a_second_attempt_is_kept_on_the_grouping(
+    analysed, trip, monkeypatch, photos, world, private_media
+):
+    """``attempts > 1``: the attempt of the job is what the service is given,
+    the grouping keeps it on its row when there was more than one -- not as
+    part of what identifies a grouping --, and the first attempt is not kept
+    (ADR-0038)."""
+    seen = {}
+    real = grouping.apply
+
+    def apply_spy(trip_, response, **given):
+        seen["attempt"] = given.get("attempt")
+        return real(trip_, response, **given)
+
+    monkeypatch.setattr(grouping, "apply", apply_spy)
+    first = run(trip, Gateway(grouped(analysed)), attempts=3)
+    assert seen["attempt"] == 3
+    [kept] = Grouping.objects.filter(trip=trip, status=ACCEPTED)
+    assert (str(kept.id), kept.attempt) == (first["grouping_id"], 3)
+    named = grouping._provenance(
+        model_call_id=uuid.uuid4(),
+        model_id=MODEL,
+        prompt_version="a" * 64,
+        input_hash="b" * 64,
+        attempt=3,
+    )
+    assert named["attempt"] == "3"
+    assert "attempt" not in grouping._provenance(
+        model_call_id=uuid.uuid4(),
+        model_id=MODEL,
+        prompt_version="a" * 64,
+        input_hash="b" * 64,
+        attempt=1,
+    )
+    # Another input, made in the first attempt: its grouping names no attempt.
+    world.add("asset", "p03", trip)
+    photos.add(trip, "p03", root=private_media)
+    l1_job.make_handler(Gateway(for_photo(handoff.example("l1"), "asset:p03")), model_id=L1_MODEL)(
+        Task(trip, "asset:p03")
+    )
+    second = run(trip, Gateway(cover([P01, P02, "asset:p03"])))
+    assert seen["attempt"] == 1
+    other = Grouping.objects.get(pk=second["grouping_id"])
+    assert other.pk != kept.pk and other.attempt is None
+
+
+@runs_the_handler
+def test_a_failed_attempt_keeps_its_number(analysed, trip):
+    """A failed attempt is a row of its own that keeps the number of the
+    attempt that failed, as an accepted grouping keeps its: a third failed
+    attempt does not read like a first (ADR-0038)."""
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))), attempts=3)
+    [kept] = Grouping.objects.filter(trip=trip, status=FAILED)
+    assert (kept.status, kept.attempt, kept.failure["code"]) == (FAILED, 3, "invalid_contract")
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))))
+    [first] = Grouping.objects.filter(trip=trip, status=FAILED).order_by("created_at")[1:]
+    assert first.attempt is None
+
+
+@runs_the_handler
+def test_an_attempt_number_the_column_cannot_hold_is_not_kept(analysed, trip):
+    """A number past what the ``attempt`` column holds is not kept, on an
+    accepted grouping as on a failed one, and not in the provenance either
+    (review v4, Q2); the last number the column holds is kept."""
+    assert grouping.attempt_kept(2) == 2
+    assert grouping.attempt_kept(grouping.MAX_KEPT_ATTEMPT) == grouping.MAX_KEPT_ATTEMPT
+    assert grouping.attempt_kept(1) is None
+    assert grouping.attempt_kept(0) is None
+    assert grouping.attempt_kept(grouping.MAX_KEPT_ATTEMPT + 1) is None
+    assert grouping.attempt_kept(True) is None
+    assert grouping.attempt_kept(None) is None
+    versions = {
+        "model_id": MODEL,
+        "prompt_version": "a" * 64,
+        "config_version": "c" * 64,
+    }
+    kept = grouping.record_failure(
+        trip,
+        failure={"code": "invalid_output", "message": "Refused.", "problems": []},
+        attempt=grouping.MAX_KEPT_ATTEMPT + 1,
+        **versions,
+    )
+    assert kept.attempt is None
+    over = grouping.MAX_KEPT_ATTEMPT + 1
+    with pytest.raises(ApiError):
+        run(trip, Gateway(omitted(grouped(analysed))), attempts=over, max_attempts=over + 1)
+    [failed] = Grouping.objects.filter(trip=trip, status=FAILED, failure__code="invalid_contract")
+    assert (failed.attempt, failed.failure["code"]) == (None, "invalid_contract")
+    second = run(trip, Gateway(grouped(analysed)), attempts=over, max_attempts=over + 1)
+    accepted = Grouping.objects.get(pk=second["grouping_id"])
+    assert accepted.attempt is None
+
+
+@runs_the_handler
+def test_a_job_past_the_cap_of_attempts_pays_for_no_new_call(analysed, trip):
+    """The runner caps the delivered attempts of a job (``max_attempts``): a
+    delivery past it is not the runner's own, and the handler pays for no new
+    call there (review v4, Q2). Nothing is kept for it: it is not a failure of
+    the grouping."""
+    gateway = Gateway(omitted(grouped(analysed)))
+    with pytest.raises(ApiError) as caught:
+        run(trip, gateway, attempts=5, max_attempts=4)
+    assert (caught.value.code, caught.value.status) == ("attempt_over_cap", 422)
+    assert caught.value.details == {"attempts": 5, "max_attempts": 4}
+    assert gateway.calls == 0
+    assert counts(trip) == (0, 0, 0, 0, 0, 0)
+
+
+@runs_the_handler
 def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     """An artifact asked from a photo for an object that lies in another: the
-    validators say so before the call counts, and the failure kept names the
-    same problems."""
+    validators say so on the answer, and the failure kept names the same
+    problems."""
     response = grouped(analysed)
     cup = aliases(analysed)["object:cup"]
     response["requests"] = [
@@ -642,16 +888,259 @@ def test_what_the_validators_accept_is_what_the_services_store(analysed, trip):
     assert counts(trip) == (0, 0, 0, 0, 0, 1)
 
 
+@runs_the_handler
+def test_the_text_rule_of_the_records_is_what_the_validators_of_the_answer_say(analysed, trip):
+    """A title, a summary or a relation description that a record refuses is
+    refused by the validator the gateway runs on the answer, before anything
+    is written or another call is paid for: what ``apply`` refuses when it
+    writes, the validator says first, word for word (ADR-0038)."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+
+    def with_title() -> dict:
+        response = grouped(analysed)
+        response["topics"][0]["title"] = "Еда\x00"
+        return response
+
+    def with_summary() -> dict:
+        response = grouped(analysed)
+        response["topics"][0]["summary"] = "Кофе и уличная еда\x1f"
+        return response
+
+    def with_description() -> dict:
+        response = fixtured(analysed, "pe-04.json")  # the fixture with a relation
+        response["relations"][0]["description"] = "Одна чашка\x1f"
+        return response
+
+    for response in (with_title(), with_summary(), with_description()):
+        problems = list(l2_job.make_validator(trip, 1, shown)(response))
+        assert [problem.code for problem in problems] == ["text"], problems
+        with pytest.raises(ApiError) as caught:
+            apply_directly(trip, response)
+        assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
+        # Parity: the validator and `apply` refuse the same output with the
+        # same problems; either alone would fail this test.
+        assert [problem.as_json() for problem in problems] == caught.value.details["problems"]
+
+
+@pytest.mark.parametrize(("field",), [("title",), ("summary",), ("description",)])
+@pytest.mark.parametrize(("character",), [("\x1f",), ("\x00",)], ids=["u001f", "u0000"])
+@runs_the_handler
+def test_the_validators_text_rule_is_what_the_writers_of_the_records_refuse(
+    analysed, trip, field, character
+):
+    """The rule the validators say is compared with the writers of the records
+    themselves -- ``record_topic`` and ``record_relation`` called directly --
+    and not with a function of the same rule: for \\x1f and \\x00 in a title,
+    a summary and a relation description, the code and the words are the
+    validator's (the places differ: an answer names its item, a record its
+    field)."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+    kept = apply_directly(trip, grouped(analysed)).grouping
+    provenance = {
+        "producer": "L2",
+        "model_call": str(uuid.uuid4()),
+        "model_id": MODEL,
+        "prompt_version": "a" * 64,
+        "input_hash": "b" * 64,
+    }
+    [food] = kept.topics.order_by("position")
+    street = grouping.record_topic(
+        trip,
+        kept,
+        title="Улица",
+        summary="Продавец у жаровни",
+        position=1,
+        provenance_value=provenance,
+    )
+    if field == "title":
+        response = grouped(analysed)
+        response["topics"][0]["title"] = f"Еда и напитки{character}"
+
+        def written():
+            return grouping.record_topic(
+                trip,
+                kept,
+                title=f"Еда и напитки{character}",
+                summary="Кофе и уличная еда",
+                position=2,
+                provenance_value=provenance,
+            )
+
+        where = "$.title"
+    elif field == "summary":
+        response = grouped(analysed)
+        response["topics"][0]["summary"] = f"Кофе и уличная еда{character}"
+
+        def written():
+            return grouping.record_topic(
+                trip,
+                kept,
+                title="Еда и напитки",
+                summary=f"Кофе и уличная еда{character}",
+                position=2,
+                provenance_value=provenance,
+            )
+
+        where = "$.summary"
+    else:
+        response = fixtured(analysed, "pe-04.json")  # the fixture with a relation
+        response["relations"][0]["description"] = f"Одна чашка{character}"
+
+        def written():
+            return services.record_relation(
+                trip,
+                kind="shared_subject",
+                left_ref=refs.topic_ref(food),
+                right_ref=refs.topic_ref(street),
+                source_refs=[P01],
+                description=f"Одна чашка{character}",
+                provenance_value=provenance,
+            )
+
+        where = "$.description"
+
+    said = list(l2_job.make_validator(trip, 1, shown)(response))
+    [problem] = [found for found in said if found.code == "text"]
+    with pytest.raises(ApiError) as caught:
+        written()
+    [refused] = caught.value.details["problems"]
+    assert (refused["code"], refused["message"]) == (problem.code, problem.message)
+    assert (refused["code"], refused["message"]) == (
+        "text",
+        f"{field} holds U+{ord(character):04X}, a character that cannot be stored",
+    )
+    assert refused["path"] == where
+
+
 # --- What is in force ------------------------------------------------------------
 
 
+@runs_the_handler
 def test_nothing_is_in_force_before_the_first_grouping_and_the_barrier_says_so(analysed, trip):
     assert grouping.grouping_in_force(trip, in_force(trip)) is None
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, in_force(trip))
-    assert (caught.value.code, caught.value.details) == ("not_grouped", {"reason": "missing"})
+    assert (caught.value.code, caught.value.details) == (
+        "not_grouped",
+        {"reason": "missing", "photos": 2},
+    )
 
 
+@runs_the_handler
+def test_the_barrier_reads_the_revision_under_the_lock_of_the_trip_row(analysed, trip):
+    """A later role waits for the grouping at the revision it was made for:
+    the barrier reads the revision under the lock of the trip row, and 409
+    with both numbers when the trip is not there."""
+    first = run(trip, Gateway(grouped(analysed)))
+    with pytest.raises(ApiError) as caught:
+        grouping.barrier(trip, in_force(trip), expected_revision=2)
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details == {"revision": 1, "expected_revision": 2}
+    number = move_on(trip)
+    # The same photos and analyses in the later revision: the grouping of the
+    # first is the one the barrier passes at it.
+    assert grouping.barrier(trip, in_force(trip), expected_revision=number).pk == uuid.UUID(
+        first["grouping_id"]
+    )
+
+
+def sqlstate_of(error: Exception) -> str | None:
+    """The SQLSTATE a database error carries -- the wrapper's own, or the
+    cause's (the driver's)."""
+    state = getattr(error, "sqlstate", None)
+    if state is None and error.__cause__ is not None:
+        state = getattr(error.__cause__, "sqlstate", None)
+    return state
+
+
+def take_the_row(trip_id: str) -> str | None:
+    """The SQLSTATE a ``FOR UPDATE NOWAIT`` of the trip's row was refused
+    with, or None when the row was taken: the probe of the barrier's lock,
+    on this thread's own connection."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [trip_id])
+        return None
+    except DatabaseError as error:
+        return sqlstate_of(error)
+    finally:
+        connection.close()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_the_barrier_waits_for_the_lock_of_the_trip_row_while_it_looks(analysed, trip, monkeypatch):
+    """The barrier holds the row of the trip from the revision read to the
+    look for the grouping: once the look has started, a third connection that
+    probes the row with ``FOR UPDATE NOWAIT`` there is refused -- with the
+    SQLSTATE a lock refused at once carries, ``55P03``, not any database
+    error (W5 of the integration review) -- the lock is still the barrier's
+    while it looks for the grouping, so no writer can come between the
+    revision and the grouping it read (ADR-0038, review v4 Q1). When the
+    barrier is done the row is free again: the same probe now succeeds, and
+    the barrier answers with the grouping of the photos and analyses of now."""
+    first = run(trip, Gateway(grouped(analysed)))
+    versions = in_force(trip)
+    look_started = threading.Event()
+    probe_finished = threading.Event()
+    probe = {"refused": False, "sqlstate": None}
+    real_find_accepted = grouping.find_accepted
+
+    def look_under_the_lock(*given, **named):
+        # The look announces itself before it waits: the probe is started
+        # only once the look holds the transaction, so the probe always sees
+        # the barrier's lock.
+        look_started.set()
+        assert probe_finished.wait(30), "the probe never tried the row of the trip"
+        return real_find_accepted(*given, **named)
+
+    monkeypatch.setattr(grouping, "find_accepted", look_under_the_lock)
+    found = {}
+    looker_done = threading.Event()
+
+    def look():
+        try:
+            found["grouping"] = grouping.barrier(trip, versions)
+        finally:
+            looker_done.set()
+
+    looker = threading.Thread(target=look)
+    looker.start()
+
+    def try_the_row():
+        # Another connection, of this thread's own: the row is taken without
+        # waiting -- refused while the barrier holds it.
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT id FROM trips_trip WHERE id = %s FOR UPDATE NOWAIT", [str(trip.id)]
+                )
+        except DatabaseError as error:
+            probe["refused"] = True
+            probe["sqlstate"] = sqlstate_of(error)
+        finally:
+            connection.close()
+            probe_finished.set()
+
+    prober = threading.Thread(target=try_the_row)
+    assert look_started.wait(30), "the barrier never looked for the grouping"
+    prober.start()
+    prober.join(30)
+    assert probe["refused"], (
+        "a third connection took the row of the trip while the barrier looked for the grouping"
+    )
+    assert probe["sqlstate"] == "55P03", probe
+    looker.join(30)
+    assert looker_done.is_set()
+    assert look_started.is_set()
+    grouping_found = found["grouping"]
+    assert not isinstance(grouping_found, BaseException), found
+    assert grouping_found.pk == uuid.UUID(first["grouping_id"])
+    # Once the looker is done the row is free again: the same probe now
+    # succeeds -- the barrier left no lock behind.
+    assert take_the_row(str(trip.id)) is None, "the barrier left the row of the trip locked"
+
+
+@runs_the_handler
 def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_grouped_again(
     analysed, trip, photos, world, private_media
 ):
@@ -672,7 +1161,10 @@ def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_group
     assert grouping.grouping_in_force(trip, versions) is None
     with pytest.raises(grouping.GroupingBlocked) as caught:
         grouping.barrier(trip, versions)
-    assert (caught.value.code, caught.value.details) == ("grouping_stale", {"reason": "stale"})
+    assert (caught.value.code, caught.value.details) == (
+        "grouping_stale",
+        {"reason": "stale", "photos": 3},
+    )
     # Grouped again, for the three photos this time: the grouping of two stays
     # on record and takes no part.
     third = run(trip, Gateway(cover([P01, P02, "asset:p03"])), revision=number)
@@ -683,6 +1175,7 @@ def test_after_a_photo_is_added_the_grouping_is_stale_until_the_photos_are_group
     assert [topic.retracted for topic in trip.topic_set.order_by("created_at")] == [True, False]
 
 
+@runs_the_handler
 def test_only_an_accepted_grouping_of_the_trip_is_put_in_force(analysed, trip):
     kept = apply_directly(trip, grouped(analysed)).grouping
     failed = grouping.record_failure(
@@ -698,6 +1191,7 @@ def test_only_an_accepted_grouping_of_the_trip_is_put_in_force(analysed, trip):
 
 
 @pytest.mark.django_db(transaction=True)
+@runs_the_handler
 def test_a_job_delivered_twice_after_the_model_answered_stores_one_grouping(world, trip, photos):
     """AC04: duplicate delivery, with both workers already back from the
     model with the same answer. One grouping is stored, once."""
@@ -784,6 +1278,7 @@ def test_the_database_refuses_to_change_or_remove_a_grouping(world, trip):
     assert Grouping.objects.get(pk=row.pk).status == ACCEPTED
 
 
+@runs_the_handler
 def test_groupings_leave_only_with_a_trip_that_was_deleted(analysed, trip):
     run(trip, Gateway(grouped(analysed)))
     assert counts(trip) == (1, 3, 0, 1, 1, 0)
@@ -791,6 +1286,51 @@ def test_groupings_leave_only_with_a_trip_that_was_deleted(analysed, trip):
         Trip.objects.filter(pk=trip.pk).delete()  # the trip still exists
     delete_trip(trip)
     assert Grouping.objects.count() == 0 and trip.topic_set.count() == 0
+
+
+@runs_the_handler
+def test_a_request_text_that_cannot_be_stored_is_refused_by_apply_and_not_by_the_database(
+    analysed, trip
+):
+    """The description of a request that holds a character no record can keep
+    -- a NUL byte would be refused by the database only when the answer was
+    already stored -- is named by the validators of the answer, and `apply`
+    refuses with the same problems, without reaching the database."""
+    shown = l2.shown_of(grouping.snapshot(trip, analysis.versions_in_force()).photos)
+    for character, code_point in (("\x1f", "U+001F"), ("\x00", "U+0000")):
+        response = grouped(analysed)
+        response["requests"][0]["description"] = f"Коллаж из двух исходных фото{character}"
+        problems = list(l2_job.make_validator(trip, 1, shown)(response))
+        assert [problem.as_json() for problem in problems] == [
+            {
+                "path": "$.requests[0].description",
+                "code": "text",
+                "message": f"description holds {code_point}, a character that cannot be stored",
+            }
+        ]
+        with pytest.raises(ApiError) as caught:
+            apply_directly(trip, response)
+        assert (caught.value.code, caught.value.status) == ("invalid_contract", 422)
+        assert caught.value.details["problems"] == [problem.as_json() for problem in problems]
+    assert Grouping.objects.filter(trip=trip, status=ACCEPTED).count() == 0
+
+
+@runs_the_handler
+def test_a_grouping_with_relations_and_memberships_in_force_leaves_with_the_trip(
+    world, trip, photos
+):
+    """The deletion of the trip takes the topics, their members, the relations
+    between them and the requests with it, whatever is in force."""
+    Corpus(world, trip, photos, 6)
+    with override_settings(L2_INPUT_TOKENS=budget_of(trip, parts=2)):
+        run(trip, Model(answering()))
+    assert counts(trip) == (3, 6, 1, 1, 1, 0)
+    delete_trip(trip)
+    assert Grouping.objects.count() == 0
+    assert trip.topic_set.count() == 0
+    assert trip.topicmembership_set.count() == 0
+    assert trip.relation_set.count() == 0
+    assert trip.component_requests.count() == 0
 
 
 def test_the_database_refuses_a_grouping_that_is_not_shaped(world, trip):

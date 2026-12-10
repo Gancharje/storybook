@@ -20,7 +20,8 @@ from django.test import override_settings
 from django.utils import timezone
 
 from tests.l1 import Gateway, Photos, codes, delete_trip, key_of
-from tests.l2 import Job, Model, in_threes
+from tests.l2 import Job, Model, in_threes, runs_the_handler
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import run as run_l2
 from tests.l3 import (
     MODEL,
@@ -45,7 +46,10 @@ from travelbook.knowledge.models import Grouping, PhotoAnalysis, Topic, TopicMem
 from travelbook.trips import services as trips_services
 from travelbook.trips.models import Asset, Trip
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L2 through the real
+# job's path, and the handler refuses a paid call inside a transaction: the
+# tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 ACCEPTED, FAILED = "accepted", "failed"
 BACK = "$.funnels[1].steps[2].variants[0].next_stage"
