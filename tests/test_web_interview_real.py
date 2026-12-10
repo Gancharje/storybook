@@ -24,17 +24,23 @@ from tests.l2 import runs_the_handler
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current
 from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_interview_kit import new_key as new_key
 from tests.test_interview_kit import spicy as spicy
 from tests.test_web_interview import (
+    PAGE_ROUTES,
     WORDS,
     Screen,
     csrf,
     first_choice,
     page_client,
     page_url,
+    route_of,
     screen,
     send,
 )
+from travelbook.core.errors import ApiError
+from travelbook.interview import services
+from travelbook.interview.models import Answer, Session
 from travelbook.trips import services as trips
 
 PHRASE = "a passphrase chosen for a test account"
@@ -90,14 +96,45 @@ def test_a_story_is_saved_on_a_trip_whose_questions_are_not_ready(en_trip):
     assert page.said(WORDS["en"]["waiting"], "h1")
 
 
+def test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session(en_trip):
+    """The page follows the SESSION's refusal and strips on its own: the
+    shared ``unstorable()`` (``travelbook/core/text.py``) keeps a soft hyphen
+    (U+00AD) and a zero-width space (U+200B) as typed, so the session refuses
+    them and names ``text``; the page removes them from a story before it is
+    sent, comes back to ``?after=saved&note=stripped``, and the story that is
+    kept holds neither character."""
+    raw = "A story\u00ad with\u200b a zero-width space and a soft hyphen."
+    client = page_client(en_trip.owner)
+    fields = screen_of(client, en_trip).fields("story")
+    posted = client.post(page_url(en_trip, "story"), {**fields, "text": raw})
+    assert posted.status_code == 302
+    assert posted.url == page_url(en_trip, "?after=saved&note=stripped")
+    followed = client.get(posted.url)
+    assert followed.status_code == 409
+    page = Screen(followed.content.decode("utf-8"))
+    assert page.notices() == [
+        WORDS["en"]["not_analysed"],
+        f"{WORDS['en']['saved']} {WORDS['en']['stripped']}",
+    ]
+    kept = Answer.objects.get(trip=en_trip, kind=Answer.Kind.STORY).text
+    assert "\u00ad" not in kept and "\u200b" not in kept
+    # The very same words, given straight to the session: 422, naming ``text``.
+    with pytest.raises(ApiError) as caught:
+        services.story(en_trip, text=raw, idempotency_key=new_key())
+    error = caught.value
+    assert (error.code, error.status) == ("invalid_input", 422)
+    assert "text" in (error.details or {})
+
+
 def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
     """The four commands posted on a trip whose questions are not ready, each
     with the hidden fields its form carries on a screen that has one: each is
-    answered with a redirect to a screen — the barrier, or the state it
-    brought about — never to a 500 page (ADR-0041)."""
+    answered with a redirect to the screen its command lands on
+    (`?after=not_analysed`, `?after=saved`, plain, `?after=cannot_now`) —
+    never to a 500 page (ADR-0041)."""
     client = page_client(en_trip.owner)
     token_ = csrf(client)
-    for command, body in (
+    for command, body, landed in (
         (
             "answer",
             {
@@ -107,6 +144,7 @@ def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
                 "nonce": "a-nonce-of-this-rendering",
                 "option_ids": "light",
             },
+            "?after=not_analysed",
         ),
         (
             "story",
@@ -115,12 +153,14 @@ def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
                 "revision": "1",
                 "nonce": "a-nonce-of-this-rendering",
             },
+            "?after=saved",
         ),
-        ("stop", {"revision": "1"}),
-        ("resume", {"revision": "1"}),
+        ("stop", {"revision": "1"}, ""),
+        ("resume", {"revision": "1"}, "?after=cannot_now"),
     ):
         posted = client.post(page_url(en_trip, command), body, HTTP_X_CSRFTOKEN=token_)
         assert posted.status_code == 302, command
+        assert posted.url == page_url(en_trip, landed), command
         followed = client.get(posted.url)
         assert followed.status_code in (200, 409), command
         assert b"could not complete the request" not in followed.content, command
@@ -128,13 +168,27 @@ def test_every_command_comes_back_to_a_screen_that_renders(en_trip):
 
 def test_a_trip_of_somebody_else_is_the_one_404_page_and_the_session_is_not_asked(en_trip):
     """The same word the page gives with the stand-in: for somebody else's
-    trip the same 404, down to the bytes, as for a trip that is not there."""
+    trip the same 404, down to the bytes, as for a trip that is not there —
+    on the page and on the four commands, and none of the requests opens a
+    session of the trip."""
     stranger = Client(enforce_csrf_checks=True)
     stranger.force_login(User.objects.create_user("peter", password=PHRASE))
+    token_ = csrf(stranger)
+    absent = "00000000-0000-4000-8000-0000000000ff"
     theirs = stranger.get(page_url(en_trip))
-    gone = stranger.get("/trips/00000000-0000-4000-8000-0000000000ff/interview/")
+    gone = stranger.get(route_of(absent))
     assert theirs.status_code == gone.status_code == 404
     assert theirs.content == gone.content
+    for command in PAGE_ROUTES[1:]:
+        posted = stranger.post(
+            page_url(en_trip, command), {"revision": "1"}, HTTP_X_CSRFTOKEN=token_
+        )
+        erased = stranger.post(
+            route_of(absent, command), {"revision": "1"}, HTTP_X_CSRFTOKEN=token_
+        )
+        assert posted.status_code == erased.status_code == 404, command
+        assert posted.content == erased.content
+    assert not Session.objects.filter(trip=en_trip).exists()
 
 
 # ---------------------------------------------------- the walk of a real plan --
@@ -147,6 +201,7 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
     screen is the complete one, with what was answered counted."""
     client = page_client(spicy.trip.owner)
     asked = []
+    hero = ""
     while True:
         page = screen(spicy.trip, client)
         if not page.asking():
@@ -154,16 +209,28 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
         fields = page.fields("answer")
         assert fields["interaction_id"] not in [step["interaction_id"] for step in asked]
         photos = page.controls("answer", "input", "asset")
+        shown = current(spicy)
+        # The chips and the images of the screen are the interaction's own:
+        # the options by their ids, and the images by their thumbnail and
+        # their alt text — and the references of the photos in the plan's
+        # order.
+        assert [chip["value"] for chip in page.controls("answer", "input", "option_ids")] == [
+            option["id"] for option in shown["options"]
+        ]
         if photos:
-            # The references of the photos are the plan's own, in its order.
-            shown = current(spicy)
             assert [radio["value"] for radio in photos] == [
                 photo["ref"] for photo in shown["photos"]
             ]
+            # The hero is answered with the second radio the stage shows.
+            hero = photos[1]["value"]
+        assert page.images() == [(photo["thumb_url"], photo["alt"]) for photo in shown["photos"]]
         asked.append(fields)
-        response = send(client, spicy.trip, "answer", **first_choice(page))
+        response = send(
+            client, spicy.trip, "answer", **({"asset": hero} if photos else first_choice(page))
+        )
         assert response.status_code == 302
-        client.get(response.url)
+        followed = client.get(response.url)
+        assert followed.status_code == 200
     assert len(asked) == 4
     final = screen(spicy.trip, client)
     # The kit's trip is a Russian one: the screen is written in its language.
@@ -171,6 +238,12 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
     assert final.said("Отвечено 4 · Осталось 0", "p", **{"class": "iv-progress"})
     assert not final.has("stop") and not final.has("resume")
     assert final.story() == "open"
+    # The hero the walk chose is read back: the reference of the second
+    # radio of the leading-photo stage is the one hero stored, and an answer
+    # to a stage that asked no photo carries none.
+    assert hero and [
+        row.hero_ref for row in Answer.objects.filter(trip=spicy.trip).order_by("created_at")
+    ] == ["", "", hero, ""]
 
 
 def test_a_trip_that_changed_is_the_waiting_screen_and_a_new_plan_takes_its_place(spicy):
