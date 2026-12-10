@@ -294,6 +294,35 @@ def test_no_reported_cost_keeps_the_estimate_held(settings, tmp_path, trip, guar
     assert [str(call.id) for call in held] == [str(artwork.model_call_id)]
 
 
+def test_a_figure_no_column_keeps_ends_the_call_unknown(settings, tmp_path, trip, guard):
+    """F5: the stretch between the transport's answer and the settlement is
+    guarded, as the completer's attempt is. A cost the gateway cannot keep
+    -- ``1E+30`` -- ends the row UNKNOWN with the estimate held, and what
+    the caller reads is the road's ``outcome_unknown``: never a raw fault
+    that leaves the row prepared and the guard untold."""
+    configure(settings, tmp_path)
+    response = gateway_transport.Response(
+        content=base64.b64encode(png_bytes(*FLUX_SIZE)).decode("ascii"),
+        finish_reason="stop",
+        usage=Usage(),
+        provider_request_id="img-synthetic-1",
+        cost_usd=D("1E+30"),
+        duration_ms=12,
+        seed=42,
+    )
+    scripted = ScriptedImages(response)
+    with pytest.raises(ApiError) as raised:
+        ask(road(scripted, guard=guard), trip=trip)
+    error = raised.value
+    assert (error.code, error.retryable) == ("outcome_unknown", False)
+    (call,) = ModelCall.objects.all()
+    assert (call.status, call.error_category) == (Status.UNKNOWN, "internal")
+    assert call.actual_cost_usd is None
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.unknown_usd == budget.reserved_amount(FLUX_CEILING) and ledger.spent_usd == 0
+    assert [str(row.id) for row in budget.unended()] == [str(call.id)]
+
+
 def test_a_refusal_before_the_queue_is_failed_at_no_cost(settings, tmp_path, trip, guard):
     configure(settings, tmp_path)
     scripted = ScriptedImages(refused("bad_request"))

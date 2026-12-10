@@ -56,7 +56,7 @@ import traceback
 import warnings
 from dataclasses import dataclass
 from datetime import timedelta
-from decimal import ROUND_CEILING, Decimal
+from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -118,9 +118,6 @@ TEXT_TO_IMAGE, EDIT = "text_to_image", "edit"
 # What names the way of this road, as ``photo@1`` names the local one: the
 # ``made_by`` and the ``style_version`` a component of it will carry.
 MADE_BY = "art@1"
-
-# Eight places: the precision of the cost of a call.
-CENTS = Decimal("0.00000001")
 
 # The PNG this build writes: the same fixed settings as the local encoder.
 PNG_LEVEL = 6
@@ -546,88 +543,105 @@ class _ArtRoad:
                 self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
                 raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from None
 
-            actual = (
-                None
-                if response.cost_usd is None
-                else response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
-            )
             try:
-                picture, facts = read_output(
-                    response.content, width=draft.width, height=draft.height
+                # The figures are read inside the guarded block: a fault here
+                # is a fault of the attempt, settled like one (F5, as the
+                # completer settles its own answers).
+                actual = (
+                    None
+                    if response.cost_usd is None
+                    else completer._figure(response.cost_usd, "cost the provider returned")
                 )
-            except _Refused as refused:
-                # The picture was made and billed; it is refused here, stored
-                # nowhere, and it is never the standing result of the call
-                # (ruling 6): failed, of an output this build cannot accept,
-                # at the cost the provider reported -- or, when the provider
-                # named none, of no known cost, its estimate held.
+                try:
+                    picture, facts = read_output(
+                        response.content, width=draft.width, height=draft.height
+                    )
+                except _Refused as refused:
+                    # The picture was made and billed; it is refused here, stored
+                    # nowhere, and it is never the standing result of the call
+                    # (ruling 6): failed, of an output this build cannot accept,
+                    # at the cost the provider reported -- or, when the provider
+                    # named none, of no known cost, its estimate held.
+                    self._end(
+                        call,
+                        started,
+                        Status.FAILED,
+                        ErrorCategory.INVALID_OUTPUT,
+                        actual,
+                        response.provider_request_id,
+                        duration=response.duration_ms,
+                    )
+                    raise _refuse(
+                        INVALID_OUTPUT,
+                        OUTPUT_MESSAGE.format(what=refused),
+                        details={
+                            "model_call_id": str(call.id),
+                            "task_uuid": str(call.task_uuid),
+                        },
+                    ) from None
                 self._end(
                     call,
                     started,
-                    Status.FAILED,
-                    ErrorCategory.INVALID_OUTPUT,
+                    Status.SUCCEEDED,
+                    "",
                     actual,
                     response.provider_request_id,
                     duration=response.duration_ms,
                 )
-                raise _refuse(
-                    INVALID_OUTPUT,
-                    OUTPUT_MESSAGE.format(what=refused),
-                    details={
-                        "model_call_id": str(call.id),
-                        "task_uuid": str(call.task_uuid),
-                    },
-                ) from None
-            self._end(
-                call,
-                started,
-                Status.SUCCEEDED,
-                "",
-                actual,
-                response.provider_request_id,
-                duration=response.duration_ms,
-            )
-            used_seed = response.seed if response.seed is not None else seed
-            provenance = {
-                "producer": "runware",
-                "model_call": str(call.id),
-                "input_hash": digest,
-                "prompt_version": version,
-                "model_id": model,
-                "attempt": str(attempt),
-            }
-            generator = {
-                "model_call": str(call.id),
-                "model_id": model,
-                "config_version": config_version,
-                "prompt_version": version,
-                "style_version": MADE_BY,
-            }
-            if used_seed is not None:
-                generator["seed"] = used_seed
-            return Artwork(
-                model_call_id=call.id,
-                task_uuid=call.task_uuid,
-                model=model,
-                attempt=attempt,
-                mode=EDIT if references else TEXT_TO_IMAGE,
-                label=LABEL,
-                png=picture,
-                content_hash=hashlib.sha256(picture).hexdigest(),
-                width=draft.width,
-                height=draft.height,
-                alpha_channel=facts["alpha_channel"],
-                transparent_pixels=facts["transparent_pixels"],
-                seed=used_seed,
-                cost_usd=actual,
-                cost_source="provider" if actual is not None else "unknown",
-                input_hash=digest,
-                reference_hashes=hashes,
-                prompt_version=version,
-                config_version=config_version,
-                provenance=provenance,
-                generator=generator,
-            )
+                used_seed = response.seed if response.seed is not None else seed
+                provenance = {
+                    "producer": "runware",
+                    "model_call": str(call.id),
+                    "input_hash": digest,
+                    "prompt_version": version,
+                    "model_id": model,
+                    "attempt": str(attempt),
+                }
+                generator = {
+                    "model_call": str(call.id),
+                    "model_id": model,
+                    "config_version": config_version,
+                    "prompt_version": version,
+                    "style_version": MADE_BY,
+                }
+                if used_seed is not None:
+                    generator["seed"] = used_seed
+                return Artwork(
+                    model_call_id=call.id,
+                    task_uuid=call.task_uuid,
+                    model=model,
+                    attempt=attempt,
+                    mode=EDIT if references else TEXT_TO_IMAGE,
+                    label=LABEL,
+                    png=picture,
+                    content_hash=hashlib.sha256(picture).hexdigest(),
+                    width=draft.width,
+                    height=draft.height,
+                    alpha_channel=facts["alpha_channel"],
+                    transparent_pixels=facts["transparent_pixels"],
+                    seed=used_seed,
+                    cost_usd=actual,
+                    cost_source="provider" if actual is not None else "unknown",
+                    input_hash=digest,
+                    reference_hashes=hashes,
+                    prompt_version=version,
+                    config_version=config_version,
+                    provenance=provenance,
+                    generator=generator,
+                )
+            except ApiError:
+                raise  # settled where it was raised
+            except BaseException as error:
+                # (F5) A fault between the transport's answer and the
+                # settlement, of any kind -- a figure no column of the
+                # gateway keeps among them: the row is ended where the fault
+                # left it prepared -- unknown: what the attempt did is not
+                # known -- and the guard is told once. Nothing of it is
+                # guessed at the row.
+                if ModelCall.objects.filter(pk=call.pk, status=Status.PREPARED).exists():
+                    self._end(call, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
+                self._fault(call, error)
+                raise api_error(ErrorCategory.INTERNAL, call, job_id=job_id) from error
 
     def _previous(
         self,
@@ -807,83 +821,96 @@ class _ArtRoad:
             self._fault(row, error)
             self._end(row, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
             raise api_error(ErrorCategory.INTERNAL, row, job_id=job_id) from None
-        actual = (
-            None
-            if response.cost_usd is None
-            else response.cost_usd.quantize(CENTS, rounding=ROUND_CEILING)
-        )
         try:
-            picture, facts = read_output(response.content, width=width, height=height)
-        except _Refused as refused:
-            # The picture was made and billed; it is refused here, stored
-            # nowhere, and it is never the standing result of the call
-            # (ruling 6): failed, of an output this build cannot accept, at
-            # the cost the provider reported -- or, when the provider named
-            # none, of no known cost, its estimate held.
+            # The figures are read inside the guarded block, as in __call__
+            # (F5): the recovery settles like any attempt, never hung.
+            actual = (
+                None
+                if response.cost_usd is None
+                else completer._figure(response.cost_usd, "cost the provider returned")
+            )
+            try:
+                picture, facts = read_output(response.content, width=width, height=height)
+            except _Refused as refused:
+                # The picture was made and billed; it is refused here, stored
+                # nowhere, and it is never the standing result of the call
+                # (ruling 6): failed, of an output this build cannot accept, at
+                # the cost the provider reported -- or, when the provider named
+                # none, of no known cost, its estimate held.
+                self._end(
+                    row,
+                    started,
+                    Status.FAILED,
+                    ErrorCategory.INVALID_OUTPUT,
+                    actual,
+                    response.provider_request_id,
+                    duration=response.duration_ms,
+                )
+                raise _refuse(
+                    INVALID_OUTPUT,
+                    OUTPUT_MESSAGE.format(what=refused),
+                    details={"model_call_id": str(row.id), "task_uuid": str(row.task_uuid)},
+                ) from None
             self._end(
                 row,
                 started,
-                Status.FAILED,
-                ErrorCategory.INVALID_OUTPUT,
+                Status.SUCCEEDED,
+                "",
                 actual,
                 response.provider_request_id,
                 duration=response.duration_ms,
             )
-            raise _refuse(
-                INVALID_OUTPUT,
-                OUTPUT_MESSAGE.format(what=refused),
-                details={"model_call_id": str(row.id), "task_uuid": str(row.task_uuid)},
-            ) from None
-        self._end(
-            row,
-            started,
-            Status.SUCCEEDED,
-            "",
-            actual,
-            response.provider_request_id,
-            duration=response.duration_ms,
-        )
-        used_seed = response.seed
-        provenance = {
-            "producer": "runware",
-            "model_call": str(row.id),
-            "input_hash": row.request_fingerprint,
-            "prompt_version": row.prompt_version,
-            "model_id": row.model,
-            "attempt": str(row.attempt),
-        }
-        generator = {
-            "model_call": str(row.id),
-            "model_id": row.model,
-            "config_version": row.config_version,
-            "prompt_version": row.prompt_version,
-            "style_version": MADE_BY,
-        }
-        if used_seed is not None:
-            generator["seed"] = used_seed
-        return Artwork(
-            model_call_id=row.id,
-            task_uuid=row.task_uuid,
-            model=row.model,
-            attempt=row.attempt,
-            mode=EDIT if references else TEXT_TO_IMAGE,
-            label=LABEL,
-            png=picture,
-            content_hash=hashlib.sha256(picture).hexdigest(),
-            width=width,
-            height=height,
-            alpha_channel=facts["alpha_channel"],
-            transparent_pixels=facts["transparent_pixels"],
-            seed=used_seed,
-            cost_usd=actual,
-            cost_source="provider" if actual is not None else "unknown",
-            input_hash=row.request_fingerprint,
-            reference_hashes=tuple(hashlib.sha256(image.data).hexdigest() for image in references),
-            prompt_version=row.prompt_version,
-            config_version=row.config_version,
-            provenance=provenance,
-            generator=generator,
-        )
+            used_seed = response.seed
+            provenance = {
+                "producer": "runware",
+                "model_call": str(row.id),
+                "input_hash": row.request_fingerprint,
+                "prompt_version": row.prompt_version,
+                "model_id": row.model,
+                "attempt": str(row.attempt),
+            }
+            generator = {
+                "model_call": str(row.id),
+                "model_id": row.model,
+                "config_version": row.config_version,
+                "prompt_version": row.prompt_version,
+                "style_version": MADE_BY,
+            }
+            if used_seed is not None:
+                generator["seed"] = used_seed
+            return Artwork(
+                model_call_id=row.id,
+                task_uuid=row.task_uuid,
+                model=row.model,
+                attempt=row.attempt,
+                mode=EDIT if references else TEXT_TO_IMAGE,
+                label=LABEL,
+                png=picture,
+                content_hash=hashlib.sha256(picture).hexdigest(),
+                width=width,
+                height=height,
+                alpha_channel=facts["alpha_channel"],
+                transparent_pixels=facts["transparent_pixels"],
+                seed=used_seed,
+                cost_usd=actual,
+                cost_source="provider" if actual is not None else "unknown",
+                input_hash=row.request_fingerprint,
+                reference_hashes=tuple(hashlib.sha256(image.data).hexdigest() for image in references),
+                prompt_version=row.prompt_version,
+                config_version=row.config_version,
+                provenance=provenance,
+                generator=generator,
+            )
+        except ApiError:
+            raise  # settled where it was raised
+        except BaseException as error:
+            # (F5) A fault between the poll's answer and the settlement, of
+            # any kind: the row is ended where the fault left it prepared --
+            # unknown -- and the guard is told once.
+            if ModelCall.objects.filter(pk=row.pk, status=Status.PREPARED).exists():
+                self._end(row, started, Status.UNKNOWN, ErrorCategory.INTERNAL, None, "")
+            self._fault(row, error)
+            raise api_error(ErrorCategory.INTERNAL, row, job_id=job_id) from error
 
     def _end(
         self,
