@@ -31,7 +31,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 from uuid import UUID
 
-from travelbook.core.errors import conflict, unprocessable
+from travelbook.core.errors import conflict
 from travelbook.editorial.assembly import INPUT_CHAR_BUDGET, build_input
 from travelbook.editorial.services import apply_plan, plan_for_job, plan_result
 from travelbook.editorial.snapshot import Snapshot
@@ -135,21 +135,19 @@ def plan_handler(
 def _kept_answer(job: Job, source) -> Mapping[str, Any] | None:
     """What an earlier attempt of this job kept of its paid call, when it was
     made for this input under this version of the prompt. A kept answer of
-    another version of the prompt is not kept (F4): the version rides in the
-    system message, not in the hash of the input, and the unit is asked
-    again. A kept answer of another input is not applied: the job is
-    refused, for a checkpoint that cannot be trusted is a bug."""
+    another version of the prompt, or of another input, is not kept (F4, F5):
+    the version rides in the system message, not in the hash of the input,
+    and a 422 for a moved input would repeat on every retry and dead-end the
+    job -- the model is asked again, from the input the job has now."""
     kept = (job.result or {}).get(KEPT)
     if kept is None:
         return None
-    if not isinstance(kept, Mapping) or kept.get("prompt_version") != source.prompt_version:
+    if (
+        not isinstance(kept, Mapping)
+        or kept.get("input_hash") != source.input_hash
+        or kept.get("prompt_version") != source.prompt_version
+    ):
         return None
-    if kept.get("input_hash") != source.input_hash:
-        raise unprocessable(
-            "invalid_input",
-            "The call this job kept was made for another input; nothing is applied.",
-            {"job_id": str(job.id)},
-        )
     return kept
 
 

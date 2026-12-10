@@ -1613,3 +1613,39 @@ def test_the_fence_before_the_call_holds_the_revision_too(trip, broker, handlers
     tasks.run(str(job.pk))
     assert asked == []  # the call was not paid: the fence refused it
     assert EditorialPlan.objects.count() == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_kept_answer_of_another_input_is_asked_again(trip, broker, handlers, monkeypatch):
+    """A kept answer whose input has moved is not kept (F5): the model is
+    asked again from the input the job has now. A 422 for the moved checkpoint
+    would repeat on every retry and dead-end the job, so nothing is refused
+    for what an earlier attempt merely kept."""
+    from travelbook.editorial import handlers as editorial_handlers
+
+    completer = EveryCallNew(handoff.example("l5_plan"))
+    current = {"snapshot": sparse()}
+    operation = handlers(plan_handler(completer, lambda *_: current["snapshot"]))
+    job = support.queued(trip, operation)
+
+    def die_before_the_write(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(editorial_handlers, "apply_plan", die_before_the_write)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    assert completer.made == 1
+
+    # The input has moved: another answer stands in the corpus of the trip.
+    moved = sparse()
+    moved["raw_answers"].append(
+        {"answer_ref": "answer:zz9", "status": "answered", "text": "Ещё один ответ."}
+    )
+    assert build_input(Snapshot(moved)).input_hash != build_input(Snapshot(sparse())).input_hash
+    current["snapshot"] = moved
+
+    monkeypatch.setattr(editorial_handlers, "apply_plan", services.apply_plan)
+    jobs_services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    assert completer.made == 2  # asked again, from the input it has now
+    (plan,) = EditorialPlan.objects.all()
+    assert plan.input_hash == build_input(Snapshot(moved)).input_hash
