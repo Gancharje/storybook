@@ -1923,7 +1923,7 @@ promised without one.
    their relations, and the montage and group requests, under the caps the
    contract sets. (The merge-gate round of 2026-12-10: the bound stays
    16 000 — `L2_OUTPUT_TOKENS` 16 000 and `OUTPUT_TOKENS["l2"]` 8 000 — one
-   call may carry the whole corpus (200 photos, about 5 000 estimated tokens
+   call may carry the whole corpus (200 photos, about 5 600 estimated tokens
    of the ids alone), so the reserve is sized for the largest answer, not
    for a chunk of thirty. The number is an estimate the live gate did not
    measure (two calls, no answer); PR-32 calibrates it, and an answer that
