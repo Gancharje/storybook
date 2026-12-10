@@ -71,11 +71,14 @@ person chose is stored through `knowledge.services` as before. Settled by the
 integration: the write-once plan rows (PR-10's `0002_plan_tables_written_once`)
 and the refusal of a `photo` variant that carries options (PR-10's validation).
 What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
-phase check of `resume` against `trips.move_phase` at the entry points of
-PR-12, and the one-record idempotency of the project at the integration of the
+phase check of `resume` against `trips.move_phase` — which PR-12 could NOT
+bind: no service on `main` moves a trip into the phase of the interview
+(`planning_interview`), so every interview runs in the phase `draft`; the
+check waits for the service that makes that move (PR-19, the lifecycle;
+ADR-0041) — and the one-record idempotency of the project at the integration of the
 runner.
 
-PR-12 (2026-12-08, fix round; integrated onto PR-11 on 2026-12-09): written
+PR-12 (2026-12-08, fix round; integrated onto PR-11 on 2026-12-09; its last round on 2026-12-10): written
 against the contract stub of PR-11, with the stand-in of
 `tests/interview_standin.py` held to that contract; the integration took the
 session of the base whole (`travelbook/interview/services.py`, migrations
@@ -87,6 +90,8 @@ session already mirrors of what the stub's round expected: a stage may carry
 `context_only: true` (said once on the page, in other words than the
 eyebrow's `stage_label`), and a replay is marked (`"replayed": true` on the
 result, answered by the endpoint as the `Idempotency-Key-Replayed` header,
-as the trips API marks one). The page strips what the session's text rules
-refuse of the characters a person cannot see (`Cf`, `Cc`); the shared
-`unstorable()` the second review expected is not on this base.
+as the trips API marks one). The page removes the characters a person cannot
+see (`Cf`, `Cc`) with a local rule that follows the session's text rule; the
+shared `unstorable()` (`travelbook/core/text.py`, on the base since PR-08)
+is not that rule — it keeps a soft hyphen and a zero-width space — so one
+rule of a storable text for the session and the page is owed (ADR-0041).
