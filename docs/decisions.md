@@ -2064,6 +2064,77 @@ message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
 of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
 
+The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
+authorized total of 5.00 USD, for the live gate of L2, under the owner's
+confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
+тебе потребуется на любом шаге" (I confirm the limit; use as much as you
+need at any step).
+
+**The final round (2026-12-10): the live run, the timeouts, the bound and
+the module map.**
+
+- The seconds one call of the gateway may take are the deployment's
+  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
+  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
+  read by `travelbook/gateway/transport.py` at the transport's start — the
+  live run of 2026-12-10 needed a diagnostic timeout an operator could not
+  set, because the constants of the transport were compiled in. A value that
+  is not a positive number is refused when Django starts, as the rest of what
+  the gateway reads is; a setting that is absent stands at the transport's
+  own constant, and what a caller passes counts over both (R2). The output
+  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
+  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
+  setting 16 000 (the reasons in Decision 1 above). One call held
+  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
+  tokens per answer.
+- What the live run showed and what it did not. The Lead's live gate of
+  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
+  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
+  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
+  4 by the one repair; the desert scene's photo refused twice and was
+  removed — those 6 refused calls were still paid and settled at the rows'
+  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
+  verified live: two calls, no answer. Job 1 paused at the barrier
+  `analysis_incomplete` (one photo had no accepted analysis at that moment);
+  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
+  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
+  call, whose row estimates 0.00404978: the hold adds the reserve of a
+  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
+  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
+  not charged (settled at 0.00000000); the attempts were exhausted, and a
+  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
+  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
+  as not verified; the follow-up is a new live gate of L2 once the timeouts
+  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
+  reserve against a verified context.
+- The probe of L2 reaches the trip through its own module: the command
+  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
+  `travelbook.trips.models` — `_corpus_of` takes the trip from
+  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
+  for a trip that has no analysis or does not exist), in the way
+  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
+  refused before anything is asked or written with the sentence "--trip names
+  a trip without an analysis of L1: give their photos their analyses first."
+  (R5; the module map of spec/09 keeps the models of a module reachable
+  through its own services only).
+
+**The merge-gate round (2026-12-10).**
+
+- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
+  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
+  the kept grouping's `model_call_ids` are this run's call rows — a row made
+  by this job or after it, never an older one; otherwise it says which state
+  the job ended in and exits 1 (M1).
+- A kept answer of L2 that cannot be read again is not kept and the call is
+  asked again (W4): a container that is not a mapping is empty, and the read
+  of an entry catches `AttributeError` too — the guard PR-10 built for L3.
+- A job queued again counts its waits anew: `waits = 0` where the job is
+  queued for a new series (L1).
+- The guard's "still with its worker" window is
+  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
+  read in ONE function (`gateway.budget.worker_window()`); the default
+  window is 120 s, was the constant 90 (L8).
+
 ## ADR-0039 — The plan of the interview: its shape, its budget, and what stands around it (PR-10)
 
 *Status: accepted (PR-10)*
@@ -2280,6 +2351,26 @@ range is sent within the budget of one call, and a trip that no rung
 brings within it is refused before the call, with nothing paid. The rules
 version makes a change of a host rule a new configuration, so plans made
 under the old rules are planned again rather than half-checked.
+
+**The final move (2026-12-10).**
+
+- N1's proof: the guard of the answers container at `l3_job.py:323-324`
+  (the numbers of the head that merges) is proved by the sibling of the twin,
+  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
+  which damages the job's `result` into an `l3_answers` that is a list
+  that is not empty — an empty one would be absorbed by the read's own
+  `or {}` at `:322` before the guard is reached. RED first with the guard
+  deleted (the second run FAILED with an `AttributeError`, the job was
+  FAILED), green with it (SUCCEEDED, two asks).
+- L5's exact sentence: `result_accepted` means a call of this job was
+  paid for and accepted already: the gateway refuses the second payment,
+  the job pauses for a person and keeps no failure row; the answer is
+  used only from the checkpoint, where the attempt that paid it wrote it.
+- The live truth: L3's contract is NOT verified live: no live gate of L3
+  has run; the module is tested offline against the contracts of PR-03
+  and stand-ins for the gateway; two tests write their own asset rows,
+  and the tests without stand-ins drive the real runner (PR-05) and the
+  real completer over a scripted transport.
 
 ## ADR-0040 — PR-11: the interview session, what is shown and what an answer makes
 
@@ -2708,96 +2799,189 @@ triggers are specific to PostgreSQL, the database of the project. The tests
 walk real photos through the real jobs of L1 and L2 and a plan of L3 against
 stand-ins of the gateway; no model is called, and nothing in the module calls
 one -- the scheduled boundary of L4 arrives with PR-13.
-The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
-authorized total of 5.00 USD, for the live gate of L2, under the owner's
-confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
-тебе потребуется на любом шаге" (I confirm the limit; use as much as you
-need at any step).
 
-**The final round (2026-12-10): the live run, the timeouts, the bound and
-the module map.**
+## ADR-0041 — The interview is one page: one template, a redirect after every change, the nonce as the key
 
-- The seconds one call of the gateway may take are the deployment's
-  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
-  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
-  read by `travelbook/gateway/transport.py` at the transport's start — the
-  live run of 2026-12-10 needed a diagnostic timeout an operator could not
-  set, because the constants of the transport were compiled in. A value that
-  is not a positive number is refused when Django starts, as the rest of what
-  the gateway reads is; a setting that is absent stands at the transport's
-  own constant, and what a caller passes counts over both (R2). The output
-  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
-  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
-  setting 16 000 (the reasons in Decision 1 above). One call held
-  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
-  tokens per answer.
-- What the live run showed and what it did not. The Lead's live gate of
-  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
-  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
-  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
-  4 by the one repair; the desert scene's photo refused twice and was
-  removed — those 6 refused calls were still paid and settled at the rows'
-  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
-  verified live: two calls, no answer. Job 1 paused at the barrier
-  `analysis_incomplete` (one photo had no accepted analysis at that moment);
-  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
-  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
-  call, whose row estimates 0.00404978: the hold adds the reserve of a
-  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
-  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
-  not charged (settled at 0.00000000); the attempts were exhausted, and a
-  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
-  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
-  as not verified; the follow-up is a new live gate of L2 once the timeouts
-  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
-  reserve against a verified context.
-- The probe of L2 reaches the trip through its own module: the command
-  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
-  `travelbook.trips.models` — `_corpus_of` takes the trip from
-  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
-  for a trip that has no analysis or does not exist), in the way
-  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
-  refused before anything is asked or written with the sentence "--trip names
-  a trip without an analysis of L1: give their photos their analyses first."
-  (R5; the module map of spec/09 keeps the models of a module reachable
-  through its own services only).
+*Status: accepted (PR-12; written against the session contract of PR-11, integrated with it)*
 
-**The merge-gate round (2026-12-10).**
+**Context.** The interview web interface (PR-12) shows one question at a
+time, with skip, stop, resume and the voluntary story, in the two languages
+the trips have, against a session that is another pull request's module
+(``travelbook.interview.services``). The screen has four states — a question,
+stopped, finished, and nothing to answer now — and every command can be
+refused, sent twice, or sent from a screen the trip has left behind.
 
-- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
-  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
-  the kept grouping's `model_call_ids` are this run's call rows — a row made
-  by this job or after it, never an older one; otherwise it says which state
-  the job ended in and exits 1 (M1).
-- A kept answer of L2 that cannot be read again is not kept and the call is
-  asked again (W4): a container that is not a mapping is empty, and the read
-  of an entry catches `AttributeError` too — the guard PR-10 built for L3.
-- A job queued again counts its waits anew: `waits = 0` where the job is
-  queued for a new series (L1).
-- The guard's "still with its worker" window is
-  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
-  read in ONE function (`gateway.budget.worker_window()`); the default
-  window is 120 s, was the constant 90 (L8).
+**Decision.**
 
-**The final move (2026-12-10).**
+1. One template for all four states (`web/interview/page.html`), with a
+   partial each for the question, the story, the notices and the progress.
+   What is shown is the session's word alone: the page adds, reorders and
+   rewrites no option, photo or label, and the photo chosen is sent by the
+   reference the plan gave it. What the session adds to its answers stays
+   with the session: page and endpoint hand out the contract's members alone
+   (`travelbook.interview.shape` holds the one list both read).
+2. Every state change is a POST with the CSRF token and ends in a redirect
+   back to the screen (post-redirect-get), so a reload answers nothing
+   twice. The hidden `nonce` of a form — a fresh `secrets.token_hex(16)` per
+   form per rendering — is the idempotency key of its command; `stop` and
+   `resume` take no key in the contract, and one that comes again finds the
+   interview stopped, or running, and changes nothing.
+3. What a form refuses itself is the length of a text — measured on the
+   words as they are sent, line breaks as LF and no invisible character, so
+   a text at the limit once they are put right is never refused for
+   characters that were not kept — against the revision
+   (`trips.limits_of(trip).max_story_chars`, the same snapshot the session
+   checks, on both text fields, with a bilingual hint): answered once,
+   directly, with the words still in their field and the refusal said on
+   the field. What else a command can do wrong is the session's refusal,
+   said in the page's words — an answer of two kinds, one with nothing in
+   it, a key that is not a key, an option the plan cannot store (the
+   sentence of `invalid`). The same direct render keeps the words of a
+   refused answer (the refusal's status) and a refused story — one the
+   session refuses as too long is said on the field with the limit; words
+   for a question that is gone, or that asks for no text, are shown once to
+   be copied, never dropped (ADR-0030). Invisible formatting
+   characters — Unicode category `Cf`, a soft hyphen, a zero-width space —
+   a person can neither see nor remove: the page takes them out before
+   anything is sent, stores the words as they look, and says so once — on
+   a stored answer and on a refused one; a text that is nothing but them
+   is an empty answer. The page holds that
+   character set locally: the shared `unstorable()` of `core.text` keeps
+   characters the session refuses (a soft hyphen, a zero-width space), and
+   one rule for the two is owed. A replayed
+   command is answered with the first result and named by the header
+   `Idempotency-Key-Replayed`, as the trips API names one.
+4. The barriers of the session — a read answered with any 4xx that is not
+   the caller's fault (the five codes of a plan not ready or gone stale, the
+   session's 429, anything else of the kind) — are the waiting screen: each
+   code its own truthful sentence, what happened and what the person can do
+   (the analysis and the grouping take time and run on their own — the
+   interview is opened again later; the plan is being made, or made anew
+   after the photos changed; the 429 says to wait a moment), in both
+   languages, with a link to the trip and a plain check again, and no form
+   of the interview. That screen is answered 409, with no line in the log:
+   the session's answer is the truth, and a 4xx is not a server fault. A
+   401, 403 or 404 is the 404 page; a 5xx is raised, for the 500 and its
+   line.
+5. The language of the trip is the language of the page, without a
+   catalogue: every label is written where it is used, in Russian and in
+   English, and one partial (`_t.html`) picks by the language of the trip.
+   This is PR-12's decision, recorded here because ADR-0030 left it to the
+   owner: the catalogue and its tests come with the pull request that takes
+   it, if the owner decides for one.
+6. What the session decides stays with the session: which question is
+   current, what it offers, what is stale, what is stopped, whether the
+   interview may be resumed, and what its commands refuse (400 a malformed
+   member, 409, 422). The page reads `interaction` once per screen and
+   `state` only when nothing is shown; it checks the shape of what a browser
+   sent (one kind of answer, short ids, a key per rendering) and never the
+   rights of a choice.
 
-- N1's proof: the guard of the answers container at `l3_job.py:323-324`
-  (the numbers of the head that merges) is proved by the sibling of the twin,
-  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
-  which damages the job's `result` into an `l3_answers` that is a list
-  that is not empty — an empty one would be absorbed by the read's own
-  `or {}` at `:322` before the guard is reached. RED first with the guard
-  deleted (the second run FAILED with an `AttributeError`, the job was
-  FAILED), green with it (SUCCEEDED, two asks).
-- L5's exact sentence: `result_accepted` means a call of this job was
-  paid for and accepted already: the gateway refuses the second payment,
-  the job pauses for a person and keeps no failure row; the answer is
-  used only from the checkpoint, where the attempt that paid it wrote it.
-- The live truth: L3's contract is NOT verified live: no live gate of L3
-  has run; the module is tested offline against the contracts of PR-03
-  and stand-ins for the gateway; two tests write their own asset rows,
-  and the tests without stand-ins drive the real runner (PR-05) and the
-  real completer over a scripted transport.
+**Consequences.** A screen is never a 500 because the session had nothing
+to show: the worst a barrier can do is say why there is no question. The
+page works without JavaScript; the script adds the once-per-form guard,
+holds a submission in the first 500 ms of a freshly loaded screen and takes
+no choice from a click on a chip or a photo tile in the same window (the
+second click of a real double click lands there; only a restoration from
+the back/forward cache releases the forms again), keeps unsaved words
+across the one navigation of "Save text" until they have a field of their
+own question to come back to — the story's words belong to the trip, not
+to the question: they come back on any screen, with the story opened — and
+says, in the words of the page, what "Save text" did instead of sending
+the pressed button — a notice that survives the load it was written on
+and is said only on a screen that holds the form that was not sent. The
+replay marker is part of what
+PR-12 expects of the session's `answer` and `story` results
+(`"replayed": true` on a replay); if the session answers a replay with 409
+instead — which the contract allows — the header is simply never set. The
+tests of the page and the endpoint run against a stand-in of the session
+(`tests/interview_standin.py`, its modes held to the real session: the
+barriers raise from `interaction`, wrong types are 400, any of the five
+skips is a way to leave any question, a stop of a finished interview
+changes nothing, a finished interview is refused as not stopped, a replay
+after a stop is 409 `stopped`); two integration modules walk the page and
+the API against the real service — until the integration onto PR-11
+(2026-12-09) they were skipped, by name. The browser pass — a pass by hand,
+the script in a real browser, at the two widths, in both languages — is
+recorded in `docs/evidence/pr-12/`; it is not an automated regression, for
+no test of the repository drives a browser.
+
+**Integration with the session (2026-12-09).** The lane's eleven own
+commits were rebased `--onto 40b84a9`, the head of PR-11's lane (PR-10's
+approved `fa24277` and PR-11's work on it; the last foreign commit here was
+`10e539a`), and the contract stub of `travelbook/interview/services.py`
+was replaced by the session itself — the base's file whole, as the reviews
+told. PR-12 brings no migration, so none was renumbered: the interview's
+migrations stay the base's `0001`–`0011`. The pages speak the session as it
+is: the stand-in patches the six functions of the contract (the module's
+`__all__` also names `planning`, the plan's records, and patches nothing);
+a refused stop or resume is said by its own truthful sentence — the
+session refuses the two with 409 `conflict` and tells a screen the trip
+has left behind (the details name the revisions) from a resume that may
+not happen now (`not_allowed_now`, said as "the questions are not ready
+now"), so "did not stop" is said of neither; the line next to the photos
+of a context-only stage says what the flag means, in other words than the
+eyebrow's `stage_label` (the session names the stage "Фото для
+контекста" itself, and the words are not said twice); the text a form
+sends is stripped of what the session's text rules refuse and a person
+cannot see or remove — the format characters and, now, the control
+characters as well. The shared `unstorable()` the second review named is
+on the base since PR-08 (`travelbook/core/text.py`) but keeps the soft
+hyphen and the zero-width space that the session refuses; the page keeps a
+local rule that follows the session, and one rule of a storable text for
+the session, the page and the shared helper is owed. The two real
+modules run unskipped, and the three tests the evidence file promised were
+written with PR-11's kit: the resume of a stopped interview with a plan in
+force answers 200 and the walk goes on, a stop across a real plan keeps
+every answer and a finished one stands, and the four stages of the page
+are walked against a real plan — with the waiting screen of a changed
+trip, and the counts of a replaced plan ("Отвечено 2 · Осталось 4": what
+was displayed stays counted, the new plan's stages are what remains), and
+the replay named by `Idempotency-Key-Replayed`. On the head of that day,
+`603102e` (2026-12-09): the six
+files of PR-12 → 256 passed (the two real modules 15 of them, none
+skipped), PR-10's seven files → 257 passed, PR-11's nine files and
+`test_migrations.py` → 233 passed, all exit 0, the test files of PR-10 and
+PR-11 byte-identical to the base.
+
+**The last round (2026-12-10), after three reviews at once — code, tests
+and records — on the head that merges.** The script no longer loses a
+story typed together with an answer: the story's words belong to the trip
+and come back on any screen, with the story opened. The guard of a freshly
+loaded screen is 500 ms, the double-click interval of Windows, and takes
+no choice from a click on a chip or a photo tile in that window. The note
+of a button that was not sent is said only on a screen that holds that
+form, and survives a restoration from the back/forward cache. The page and
+the endpoint keep no second copy of a rule the session decides: the five
+skips are the session's (`interview.rules.SKIPS`), and a key that is not a
+key is refused by the session, with the same 400. The words are measured
+and sent with line breaks as LF and no invisible character; a refused
+answer that shed some says so as a stored one does. The notices of the
+barriers say what is true on this base — the analysis and the grouping
+take time and run on their own; nothing sends the person to a control the
+trip page does not have — and a refusal of `invalid_contract` is said as
+`invalid`. The stand-in of the tests follows the real session in four
+points (the skip shown is always `skip` and is stored as `skipped`; a
+stale revision is refused before the barrier; `expected_revision=""` is no
+revision; the hero's step is no context-only step), and the tests that
+mirrored the old stand-in follow it. The real walk reads the hero the
+person chose back from the rows, and proves against the real session that
+the page strips what the session refuses. The checks of the script match
+whole statements (`tests/test_interview_script.py`), and CI parses the
+script (`node --check`). The Lead's pass in a browser found one thing more:
+under the note of a button that was not sent the guard's two buttons were
+drawn, and did nothing on that screen — they are hidden under the note now.
+
+Not done here, and owed. The check of the phase of the trip at the entry
+points of the interview (ADR-0040, item 16) cannot be bound on this base:
+no service moves a trip into the phase of the interview, so every interview
+runs in the phase `draft`; PR-19, the lifecycle, gives that move, and the
+check with it. One rule of a storable text for the session, the page and
+the shared `unstorable()`. The `lang` of the `<html>` of the base template
+(the content of the interview carries its own) and a link that skips to
+the question belong to a later pull request of the interface. No test
+drives a browser: the pass of the Lead's hand is the only one. The order
+of a stop and a resume sent from one screen is PR-30's (ADR-0040, item 19).
 
 ## ADR-0042 — The suite of CI in three processes, a database for each
 

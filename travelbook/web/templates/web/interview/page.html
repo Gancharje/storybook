@@ -1,0 +1,75 @@
+{% extends "web/base.html" %}
+{% load static %}
+{% comment %}
+The interview, in one template and four states: a question (``_question.html``);
+stopped, with the explicit resume; finished; and nothing to answer right now —
+not begun, or a barrier of the session, whose notice says which (ADR-0041).
+Which one is shown is the session's word alone.
+
+The strip at the top holds the stage and the way to stop, and stays in view:
+stop is within reach on every screen that has a question. The story is under
+everything, on every screen. Focus lands on a notice, or else on the heading
+of the screen — not on the header of the site.
+{% endcomment %}
+
+{% block title %}{% include "web/interview/_t.html" with ru="Интервью" en="Interview" %} · TravelBook{% endblock %}
+{% block stylesheet %}{{ block.super }}<link rel="stylesheet" href="{% static 'web/interview.css' %}">{% endblock %}
+
+{% block content %}
+<div class="iv" lang="{% if lang == 'ru' %}ru{% else %}en{% endif %}" data-iv{% if interaction %} data-iv-interaction="{{ interaction.interaction_id }}"{% endif %} data-iv-unsaved="{% if lang == 'ru' %}Текст в поле «{label}» ещё не сохранён.{% else %}Your text in “{label}” is not saved yet.{% endif %}" data-iv-dropped="{% if lang == 'ru' %}Кнопка «{label}» отправлена не была — нажмите её ещё раз.{% else %}The button “{label}” was not sent — press it again.{% endif %}">
+  <div class="iv-strip">
+    <div class="iv-strip-row">
+      <p class="iv-strip-stage">{% if interaction %}{{ interaction.progress.stage }}{% elif state.stopped %}{% include "web/interview/_t.html" with ru="Остановлено" en="Stopped" %}{% elif state.finished %}{% include "web/interview/_t.html" with ru="Завершено" en="Complete" %}{% else %}{% include "web/interview/_t.html" with ru="Интервью" en="Interview" %}{% endif %}</p>
+      {% if stop %}
+      <form method="post" action="{% url 'interview_stop' trip_id=trip.id %}" class="iv-stop" data-iv-once>
+        <div class="iv-hidden">{% csrf_token %}{{ stop.revision }}<input type="hidden" data-iv-action></div>
+        <button type="submit" class="iv-btn iv-btn-quiet">{% include "web/interview/_t.html" with ru="Остановить интервью" en="Stop the interview" %}</button>
+      </form>
+      {% endif %}
+    </div>
+    <div class="iv-keep" id="iv-keep" hidden>
+      <p id="iv-keep-text" role="status" tabindex="-1"></p>
+      <div class="iv-keep-actions">
+        <button type="button" class="iv-btn" id="iv-keep-save">{% include "web/interview/_t.html" with ru="Сохранить текст" en="Save text" %}</button>
+        <button type="button" class="iv-btn iv-btn-quiet" id="iv-keep-leave">{% include "web/interview/_t.html" with ru="Продолжить без сохранения" en="Continue without saving" %}</button>
+      </div>
+    </div>
+  </div>
+
+  {% include "web/interview/_notice.html" %}
+
+  <p class="iv-nav"><a href="{% url 'trip' trip_id=trip.id %}">{% include "web/interview/_t.html" with ru="Вернуться к путешествию" en="Back to the trip" %}</a></p>
+
+  {% if interaction %}
+    {% include "web/interview/_question.html" %}
+  {% elif state.stopped %}
+    <header class="iv-head">
+      {% include "web/interview/_progress.html" with progress=state.progress %}
+      <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{% include "web/interview/_t.html" with ru="Интервью остановлено" en="The interview is stopped" %}</h1>
+      <p class="iv-lead">{% include "web/interview/_t.html" with ru="Всё, что вы ответили, сохранено." en="Everything you answered is kept." %}{% if resume %}{% include "web/interview/_t.html" with ru=" Можно продолжить в любой момент." en=" You can resume whenever you like." %}{% else %}{% include "web/interview/_t.html" with ru=" Продолжить отсюда сейчас нельзя." en=" It cannot be resumed from here now." %}{% endif %}</p>
+    </header>
+    {% if resume %}
+    <form method="post" action="{% url 'interview_resume' trip_id=trip.id %}" class="iv-form" data-iv-once>
+      <div class="iv-hidden">{% csrf_token %}{{ resume.revision }}<input type="hidden" data-iv-action></div>
+      <button type="submit" class="iv-btn">{% include "web/interview/_t.html" with ru="Продолжить интервью" en="Resume the interview" %}</button>
+    </form>
+    {% endif %}
+  {% elif state.finished %}
+    <header class="iv-head">
+      {% include "web/interview/_progress.html" with progress=state.progress %}
+      <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{% include "web/interview/_t.html" with ru="Интервью завершено" en="The interview is complete" %}</h1>
+      <p class="iv-lead">{% include "web/interview/_t.html" with ru="Вопросов больше нет. Историю всё ещё можно добавить." en="There are no more questions. You can still add a story." %}</p>
+    </header>
+  {% else %}
+    <header class="iv-head">
+      {% if state %}{% include "web/interview/_progress.html" with progress=state.progress %}{% endif %}
+      <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{% include "web/interview/_t.html" with ru="Сейчас отвечать не на что" en="There is no question to answer right now" %}</h1>
+      {% if state %}<p class="iv-lead">{% include "web/interview/_t.html" with ru="Интервью ещё не началось, или его следующий шаг ещё готовится." en="The interview has not started yet, or its next step is still being prepared." %}</p>{% endif %}
+    </header>
+    <p class="iv-actions"><a class="iv-btn" href="{% url 'interview' trip_id=trip.id %}">{% include "web/interview/_t.html" with ru="Проверить снова" en="Check again" %}</a></p>
+  {% endif %}
+
+  {% include "web/interview/_story.html" %}
+</div>
+<script src="{% static 'web/interview.js' %}" defer></script>
+{% endblock %}
