@@ -2673,6 +2673,21 @@ parallel; L4 and the adaptive branches come later.
     again on the final head (section 9 of the evidence README).
     Left open: what item 17 left open -- the replan payment of PR-14, the
     phase check of a resume and the one-record idempotency (item 16).
+19. The final move (2026-12-10), on the merged head `de98b42f` — PR-11's own
+    code and tests stand on PR-10's final head `1523004a` by the Lead's merge
+    (the conflicts in `travelbook/interview/apps.py`, `tests/l3.py` and
+    `tests/test_architecture.py` resolved by hand) — recorded, no code: the
+    rulings of item 18 hold on the moved head unchanged, each verified with
+    its test green; L1's order (the place of the funnel is asked before the
+    session changes) and L8's pin (an explicit `initial = True` only where no
+    dependency names its own app, read from the migration files) were proved
+    red first again on this head under the named mutations, restored
+    byte-for-byte. The move's check of the eight files ran 199 passed, exit 0,
+    before anything was considered changed; the final proof of the round —
+    the eight files of PR-11 plus the shared ones, one command — 567 passed,
+    exit 0. Live truth: the interview session makes no model call — everything
+    here is offline, against the plans the tests write; nothing of PR-11 needs
+    a live gate.
 
 **Consequences.** The six functions are the whole surface PR-12 calls; the
 pages stay free of the interview's rules. Duplicate clicks and reloads charge

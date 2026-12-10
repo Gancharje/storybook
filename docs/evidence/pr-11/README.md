@@ -420,3 +420,110 @@ The adaptation is committed as `cf69caf` ("PR-11: the session's tests pay the
 stand-ins outside a transaction, and the readers' bound counts reads") and its
 transitions part as `55affee`; the records of the move are this section. No
 production code changed in the round.
+
+## 11. The final move (2026-12-10)
+
+The merge onto PR-10's final head `1523004a` stands at `de98b42f` — the Lead's
+merge, whose three conflicts were resolved by hand:
+`travelbook/interview/apps.py` (the app config registers the reference
+resolvers of this PR AND the plan of L3, as PR-10 does), `tests/l3.py` (the
+docstring) and `tests/test_architecture.py` (the L2 module test of PR-09/10
+and this PR's own test, both kept). What the move changed for the tests:
+nothing of PR-11's own files — the stand-ins adaptation of section 10
+(`runs_the_handler`, `paid_calls_outside_a_transaction`, the base's
+three-line comment, the `pytestmark`) holds file by file on the moved head,
+where the app config's `ready()` registers the reference resolvers and the L3
+handler at the same start. The eight files of PR-11 ran green in one command
+before any change was considered: 199 passed in 248.38s, exit 0 — the red
+setup errors and the adaptation commit of section 10 were not needed again; no
+test file changed in this move. The code head of this round is `de98b42f`
+("the head before the records commit"); the Lead's merge of main follows and
+is named in the pull request.
+
+Step 0's check, ruling by ruling. Each ruling was already built by the lows
+round — the commit that built it is named — and verified on this head with its
+test green; L1 and L8 were proved red first again on this head, under the
+named mutation, restored byte-for-byte (`git -C lanes/B3 diff` prints nothing
+for the two files):
+
+- L1 (`ea4151b2`) — `start_funnel` asks `_place` for the funnel's place before
+  the first mutation of the session, its docstring names the 409
+  `funnel_not_active`, and the wording of the test and of ADR-0040 item 17 says
+  what is true: the session is saved only with `_display`, so a refused start
+  reserves nothing in the database.
+  `test_a_refused_start_leaves_the_session_row_exactly_as_it_was` (with
+  `test_a_funnel_outside_the_active_order_is_refused_named_and_nothing_is_displayed`):
+  red under the old order restored as a temporary mutation —
+  `AssertionError: assert ('street', 2, 7) == ('f01', 1, 3)`,
+  `tests/test_interview_budget.py:508` — the reservation the start had made in
+  memory persisted through the caller's save — green, 2 passed.
+- L2 and L3 (`0790d167`) — the resume proofs pin their premise:
+  `assert services.planning.in_force(spicy.trip) is not None` after the limits
+  are tightened (`tests/test_interview_stop.py:212` and `:251`), and the
+  budget-spent resume runs at `max_system_steps: 5` (`:207`), where the plan
+  holds its one funnel and the refusal is the room test's, not the cap's (with
+  the cap at two the plan was out of force by the cap — the pin was red first,
+  section 9). Green: the two tests, 2 passed.
+- L4 (`ab6a4814`) — the both-photos refusal is matched by the name of the
+  constraint itself: `pytest.raises(IntegrityError,
+  match="interview_answer_one_photo")`, `tests/test_interview_records.py:432`;
+  no other refusal of the database passes for it. Green:
+  `test_one_photo_in_one_answer_and_none_on_a_story_or_a_skip`, 1 passed.
+- L5 (`f14e95ca`) — the test of the walk's own cap says what its plan is — the
+  trip's plan, written by hand in `hand_written`, not a replacement — and
+  asserts `planning.stale_cause(book.trip, plan) == "cap"` before the walk
+  (`tests/test_interview_budget.py:366`): the premise the hand-driven walk
+  bypasses, pinned. Green:
+  `test_a_plan_whose_next_funnel_would_pass_the_cap_starts_no_funnel`, 1 passed.
+- L8 (`c09858f2`) — a test reads the migration files (`makemigrations --check`
+  does not read `initial`): an explicit `initial = True` appears only where no
+  dependency names the migration's own app, so `--fake-initial` cannot skip
+  what a dependency follows. Red under a scratch mutation — an `initial = True`
+  line added to
+  `travelbook/interview/migrations/0006_answer_status_keeps_its_option.py`,
+  never committed, restored byte-for-byte — `AssertionError: assert
+  ['interview:0006_answer_status_keeps_its_option.py marks initial and depends
+  on its own app'] == []`, `tests/test_migrations.py:210`. Green:
+  `test_an_explicit_initial_is_true_only_where_no_dependency_names_its_own_app`,
+  1 passed.
+- L6 and L7 (`9aa4333f`) — the pointers: the replan item is pointed at its
+  record — ADR-0040 item 17, not 16 — in section 8 above, and named in the
+  Integrate column of PR-14 in `docs/dependencies.md`, where the row said none
+  (the clause "a replan whose replacement starts no funnel is not paid for").
+  Verified on this head.
+- M1 (records) — the round the fourth review saw was NINE commits on
+  `40b84a9`: `a920d3c`, `8ef8793`, `ee0bef1`, `eef570f`, `ca87a27`, `c7c6527`,
+  `64ecb70`, `af52c129` (the records) and `be6c189` — the ninth, the imports
+  of `tests/test_interview_session.py` in the shape ruff keeps, written after
+  the records (verified from `git -C lanes/B3 log`). Section 8 records the
+  battery: 257 passed on the tree of that round (252 before it); the session
+  file's seventeen tests re-ran with the file on the final heads — section 9's
+  259 and the proof below.
+
+The commits of this round: one — the records of the final move. The rulings
+themselves were built by the lows round (`ea4151b` … `9aa4333`) and stand
+unchanged on the moved head: step 0's check produced nothing to commit.
+
+THE LIVE TRUTH: the interview session makes no model call — everything here is
+offline, against the plans the tests write; nothing of PR-11 needs a live
+gate.
+
+The proof, one command line, on the head before this section — the eight files
+of PR-11 plus the shared ones (`tests/test_l3_architecture.py`,
+`tests/test_architecture.py`, `tests/test_contracts.py`,
+`tests/test_core_refs.py`, `tests/test_migrations.py`, `tests/test_l3_job.py`):
+
+```
+bash lanes/t2.sh B3 tests/test_interview_budget.py tests/test_interview_contract.py \
+  tests/test_interview_effects.py tests/test_interview_kit.py \
+  tests/test_interview_records.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_transitions.py \
+  tests/test_l3_architecture.py tests/test_architecture.py tests/test_contracts.py \
+  tests/test_core_refs.py tests/test_migrations.py tests/test_l3_job.py -q
+567 passed in 314.16s (0:05:14)                           exit 0
+```
+
+The five static commands of rule 10 ran once on the same head, each exit 0:
+`ruff check .` — all checks passed; `ruff format --check .` — 305 files already
+formatted; `makemigrations --check --dry-run` — no changes detected; the two
+engineering-kit checks — OK / PASS. Full suite: not run locally, for CI.
