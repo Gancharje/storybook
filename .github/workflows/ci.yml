@@ -177,7 +177,8 @@ jobs:
           done
           server --command "SELECT pg_reload_conf()"
           for setting in fsync synchronous_commit full_page_writes; do
-            value="$(server --tuples-only --command "SHOW $setting")"
+            # psql prints a space before a value even with --tuples-only: it is not part of it.
+            value="$(server --tuples-only --command "SHOW $setting" | tr -d "[:space:]")"
             echo "$setting: $value"
             if [ "$value" != off ]; then
               echo "::warning::$setting stayed $value: the tests run on a server with durability"
