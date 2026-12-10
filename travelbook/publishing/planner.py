@@ -46,10 +46,12 @@ book continues without it. In both cases no production is scheduled: the
 caller reads ``blocked`` and schedules nothing (check first, pay second).
 
 What is produced: only what a chosen placement asks for and no component
-fills yet -- one order per placement, with the target pixels computed from
-the slot's rect at its ``min_dpi`` (the "generate with aspect and
-resolution" of spec/04 line 37; "jobs only for the chosen components", the
-card). A ready placement asks for nothing.
+fills yet -- one order per candidate per layout, with the target pixels
+computed from the slot's rect at its ``min_dpi`` and, through a
+``source_window``, the whole source the slot's window cuts it from (the
+"generate with aspect and resolution" of spec/04 line 37; "jobs only for
+the chosen components", the card). A ready placement asks for nothing, and
+so does a text or vector one: only a raster is produced.
 
 The omissions say what the layout left out and why: the candidates no
 choice took, the optional units no layout fit, the choices the book's
@@ -482,12 +484,18 @@ def plan_book(
         layouts.append(layout)
         state.history.append(layout.template_id)
         state.pages.extend(_pages_of(layout, planned.unit.id, len(state.pages)))
+        ordered: set[str] = set()
         for placement in layout.placements:
             candidate = _candidate_of(planned, placement.candidate_id)
             if candidate is not None and exact_key(candidate) in planned.exact_keys:
                 state.used_exact.add(exact_key(candidate))
-            if not placement.ready and candidate is not None:
-                produce.append(_order_for(planned, layout, placement, candidate))
+            if not placement.ready and candidate is not None and candidate.id not in ordered:
+                # One component through several windows of one layout is ONE
+                # production (P05's panorama is one source the windows cut),
+                # and a text or vector placement is never produced at all.
+                ordered.add(candidate.id)
+                if library.slot_kind(candidate.type) == "raster":
+                    produce.append(_order_for(planned, layout, placement, candidate))
         for candidate_id in layout.unused:
             omissions.append(Omission(candidate_id, "unused:no_choice_took_it"))
 
@@ -680,12 +688,23 @@ def _order_for(
     placement: matcher.Placement,
     candidate: matcher.Candidate,
 ) -> ProduceOrder:
-    """The production order of one not-ready placement: the slot's rect at
-    its ``min_dpi``, in whole pixels."""
+    """The production order of one not-ready raster placement: the slot's
+    rect at its ``min_dpi``, in whole pixels. A slot that shows a
+    ``source_window`` of the source asks for the WHOLE source: the slot's
+    pixels divided by the window's shares (two windows on one panorama are
+    cut from one file, never two)."""
     record = library.templates()[layout.template_id]
     slot = record.find_slot(placement.slot_id)
     assert slot is not None  # the matcher only places slots the template has
     dpi = slot.min_dpi if slot.min_dpi is not None else DEFAULT_DPI
+    width = int(-(-slot.rect.w * dpi / _MM_PER_INCH // 1))
+    height = int(-(-slot.rect.h * dpi / _MM_PER_INCH // 1))
+    if slot.source_window is not None:
+        _, _, window_w, window_h = slot.source_window
+        if window_w and window_w != 1:
+            width = int(-(-width / window_w // 1))
+        if window_h and window_h != 1:
+            height = int(-(-height / window_h // 1))
     return ProduceOrder(
         unit_id=planned.unit.id,
         template_id=layout.template_id,
@@ -694,8 +713,8 @@ def _order_for(
         page_index=layout.page_index + _page_of_slot(record, placement.slot_id),
         candidate_id=candidate.id,
         component_type=candidate.type,
-        width_px=int(-(-slot.rect.w * dpi / _MM_PER_INCH // 1)),
-        height_px=int(-(-slot.rect.h * dpi / _MM_PER_INCH // 1)),
+        width_px=width,
+        height_px=height,
     )
 
 

@@ -350,6 +350,37 @@ def test_the_manifest_carries_the_pages_slots_and_orders():
     assert order.height_px == int(-(-slot.rect.h * dpi / 25.4 // 1))
 
 
+def test_one_panorama_is_one_order_at_the_size_its_window_implies():
+    """One order per candidate per layout, not one per placement: the
+    not-ready panorama of P05 is ONE component seen through two windows
+    (``same_asset_as``), and the layout asks for it once, at the size of
+    the whole source the window implies -- the slot's pixels at its dpi
+    divided by the window's shares, a place the V07 type takes (a page's
+    own share would be refused). A text fill asks for no production."""
+    from travelbook.artwork import photos
+
+    story = episode("m2")
+    panorama = matcher.Candidate(id="ep-m2-photo", type="V07", role="scene")
+    wide = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-m2", kind="episode", preference=("P05",)),
+        candidates=(
+            *story.candidates,
+            matcher.Candidate(id="ep-m2-cap", type="T03", role="caption"),
+            panorama,
+        ),
+    )
+    units = [the_book()[0], wide, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    orders = [order for order in book.produce if order.candidate_id == "ep-m2-photo"]
+    assert len(orders) == 1, "one component through two windows is one order"
+    order = orders[0]
+    photos.place_of("V07", (order.width_px, order.height_px))
+    # the whole source the window implies, never one window's share of a page
+    assert order.width_px > 2 * order.height_px
+    assert not [order for order in book.produce if order.candidate_id == "ep-m2-cap"]
+
+
 def test_a_book_without_opening_or_closing_is_refused():
     """The opening and the closing are included exactly once: a plan of
     topics alone is blocked with the missing kind named."""
