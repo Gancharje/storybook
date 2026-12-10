@@ -509,10 +509,10 @@ def test_a_retracted_claim_cannot_be_linked_again(world):
         run(world, response)
     claim.refresh_from_db()
     memory.refresh_from_db()
-    # (T13(a) of the fix round) The refusal wrote nothing: the memory stands
-    # as the first run stored it -- its summary unchanged -- and the
-    # retracted claim is still linked to it by the one predicate it was
-    # stored with. Nothing linked it again.
+    # The refusal wrote nothing: the memory stands as the first run stored
+    # it -- its summary unchanged -- and the retracted claim is still
+    # linked to it by the one predicate it was stored with. Nothing linked
+    # it again.
     assert memory.summary == "Вечер у воды, свет и тишина."
     assert [item.predicate for item in memory.claims.all()] == ["led_to_quiet"]
 

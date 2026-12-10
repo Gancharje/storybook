@@ -18,10 +18,13 @@ The lease of a job, the attempts ending and the ends the runner writes are
 the runner's on ``main``; the tests of the runner hold them
 (``tests.test_jobs_services``, ``tests.test_jobs_worker``) and this file
 does not rewrite them. One road of the extraction for a trip is this file's
-own, said in its last section: a job of the trip waits only for another
-job of its trip and operation that STARTED BEFORE it did and runs under a
-lease that has not run out, so the job that started first never waits, two
-jobs never wait on each other, and of two delivered at once the one claimed
+own, said in its last section: a job of the trip waits only when ANOTHER
+job of its trip and operation that started before it did -- ``started_at``
+earlier, or the same moment with a smaller id, as the workers' clocks
+wrote into the claims -- is running under a lease that has not run out. A
+job that is no row of the database, or one not yet claimed, holds nothing
+and is held by nothing. So the job that started first never waits, two jobs
+never wait on each other, and of two jobs delivered at once the one claimed
 later waits -- one wait costs ten to eighty seconds (the runner asks at the
 wait the job named, at the reconciler's own period), and past the runner's
 bound of waits the job pauses with the runner's own reason, which names
@@ -275,7 +278,7 @@ def test_a_boundary_names_its_answers_and_a_structured_click_names_none(book):
 
 
 def test_a_story_is_a_boundary_while_the_interview_stands_stopped(book):
-    """(T11 of the fix round) A story given while the interview stands
+    """A story given while the interview stands
     stopped is still a boundary: the extraction the story names is asked
     for -- exactly one job of ``l4`` stands on the trip, and it carries the
     stopped state in its own payload, not merely a ``pending`` count the
@@ -413,12 +416,11 @@ def test_the_handler_uses_the_completer_it_was_given_and_keeps_the_call(book):
 
 
 def test_the_handler_refuses_to_run_inside_a_transaction(book):
-    """(T-F4 of the fix round; the twin of the plan's
+    """(The twin of the plan's
     ``test_the_handler_refuses_to_pay_inside_a_transaction``) The paid call
     is made outside any transaction (spec/01): entered from inside one, the
     handler says so before any call, whoever entered it. The transaction of
-    the caller is broken by the refusal, not used. (RED on this head: the
-    call is paid inside the transaction -- no error is raised.)"""
+    the caller is broken by the refusal, not used."""
     mine.walked(book)
     gateway = Gateway(mine.response())
     with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
@@ -428,14 +430,14 @@ def test_the_handler_refuses_to_run_inside_a_transaction(book):
 
 
 def test_a_blank_model_is_refused_when_the_handler_is_made(book, settings):
-    """(T-F5 of the fix round; the twins of the plan's
+    """(The twins of the plan's
     ``test_without_a_model_configured_the_handler_is_refused_when_it_is_made``
     and ``test_a_blank_model_id_is_refused_when_the_maker_is_made``) A blank
     ``RUNWARE_MODEL_L4`` is resolved when the handler is made, where the
     runner registers the handlers -- the deployment is refused at start,
     before any job, never a per-job retry of a start-up mistake; and an
     explicitly blank id is no model either. The stand-in was asked nothing,
-    and nothing was kept. (RED on this head: no error.)"""
+    and nothing was kept."""
     gateway = Gateway(mine.response())
     settings.RUNWARE_MODEL_L4 = "  "
     with pytest.raises(ValueError, match="RUNWARE_MODEL_L4"):
@@ -589,7 +591,7 @@ def test_two_rows_of_one_moment_the_id_breaks_the_tie(book):
 def test_a_two_funnel_walk_names_each_funnel_s_answers_and_the_state_reads_the_newest(
     trip,
 ):
-    """(T9 of the fix round) The state of the extractions is read under the
+    """The state of the extractions is read under the
     NEWEST boundary's job, one row: what waits is what the newest boundary
     named, never every answer the store holds. Two funnels asked for in one
     plan: the kitchen funnel's answers end it and its boundary names them
@@ -614,14 +616,13 @@ def test_a_two_funnel_walk_names_each_funnel_s_answers_and_the_state_reads_the_n
 def test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry(
     book, registered, handed_over
 ):
-    """(T10 of the fix round) The gateway's retryable refusal -- a 503, the
+    """The gateway's retryable refusal -- a 503, the
     provider is overloaded -- is a failure of the run: the job ends failed
     and retryable with the retry on the clock, and a failure row stands for
     it. The state keeps the answers merely waiting while the retry is
     scheduled (``failed == 0``), and counts the four of them failed once
     nothing is scheduled: the retry in the past with its attempt spent
-    leaves the answers behind a failure. (The test shows no red on this
-    head: it pins what the runner already does -- say so in the report.)"""
+    leaves the answers behind a failure."""
     gateway = Gateway(
         ApiError(
             "provider_unavailable",
@@ -761,7 +762,7 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
     pauses the job with its reason, and nothing is kept for it -- no row of a
     failure, and the answers wait for the resume. The pause happened on the
     one call the budget refused: the stand-in was asked exactly once, and
-    never again (low (a) of the fix round)."""
+    never again."""
     budget_refusing = Gateway(
         ApiError(
             "budget_exhausted",
@@ -830,8 +831,8 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     """A message delivered twice is one job, claimed once (the twin of the
     plan's delivered-twice test): the second delivery runs nothing and asks
     nothing -- the extraction the first stored is the only one. The message
-    delivered is the one of the LAST boundary (low (b) of the fix round):
-    the story names every answer, so the run covered all five of them."""
+    delivered is the one of the LAST boundary: the story names every
+    answer, so the run covered all five of them."""
     gateway = Gateway(mine.response())
     registered(gateway)
     mine.walked(book)
@@ -858,7 +859,7 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
 
 
 def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
-    """(M2 of the review, the twin of L3's checkpoint test) The answer of the
+    """(The twin of L3's checkpoint test) The answer of the
     call is kept with the job (``checkpoint``) the moment it is paid for --
     before the extraction is applied. A worker that dies there is followed by
     a redelivery that reads the checkpoint and applies it -- one paid call,
@@ -969,15 +970,14 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L4="deepseek:v4@flash")
 def test_the_output_format_is_asked_of_every_attempt_of_a_call(book):
-    """(T-F1 of the fix round; the twin of the plan's
+    """(The twin of the plan's
     ``test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt``,
     the live probe of 2026-12-09) The provider answers bare JSON only when
     the request carries the JSON output format; without it the answer comes
     back inside a Markdown fence, the parser refuses it, and every paid
     attempt is spent for nothing. The handler asks the logical call inside
     the gateway's own frame, so the first attempt AND the repair carry the
-    format -- it is part of what the logical call is. (RED on this head: the
-    request carries no format.)"""
+    format -- it is part of what the logical call is."""
     from tests.test_gateway_transport import Scripted, answer
     from travelbook.gateway.completer import make_completer
     from travelbook.gateway.transport import Usage
@@ -1009,16 +1009,14 @@ def test_the_output_format_is_asked_of_every_attempt_of_a_call(book):
 
 @override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L4="deepseek:v4@flash")
 def test_a_moved_revision_pays_for_no_repair(book):
-    """(T-F2 of the fix round; the twin of the plan's
+    """(The twin of the plan's
     ``test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt``)
     The ``still_held`` the handler hands the real completer is the same read
     of the revision in force as the one the call is opened with, run before
     every paid attempt -- the repair included. The first answer is not one
     JSON object; while the repair is prepared the revision moves on: the
     repair asks nothing -- one request, one row of the call, 409, and no
-    extraction stored. (RED on this head: no ``still_held`` is handed over
-    and the repair is paid even though the revision moved -- the repair is
-    not refused.)"""
+    extraction stored."""
     from tests.test_gateway_transport import Scripted, answer
     from travelbook.gateway.completer import make_completer
     from travelbook.gateway.models import ModelCall
@@ -1062,7 +1060,7 @@ def test_a_moved_revision_pays_for_no_repair(book):
 
 
 def test_an_answer_kept_under_other_versions_is_asked_again(book, monkeypatch):
-    """(T-F3 of the fix round; the twin of the plan's
+    """(The twin of the plan's
     ``test_an_answer_kept_under_another_model_is_not_kept``) The checkpoint
     of a paid call is bound to the versions it was asked under -- the model,
     the prompt version and the configuration. The model changed between two
@@ -1070,8 +1068,7 @@ def test_an_answer_kept_under_other_versions_is_asked_again(book, monkeypatch):
     for the second, which asks again under model B: the chunk is asked once
     more, and the checkpoint that follows holds the new answer under the
     run's versions -- the extraction is never built over an answer model A
-    gave. (RED on this head: the kept answer is used by its hash alone and
-    the second run asks nothing.)"""
+    gave."""
     from travelbook.jobs import services as jobs
 
     mine.walked(book)
@@ -1119,7 +1116,7 @@ def test_an_answer_kept_under_other_versions_is_asked_again(book, monkeypatch):
 
 @override_settings(LLM_MODE="offline")
 def test_the_checkpoint_is_proved_on_the_road_the_runner_runs(book, monkeypatch, handed_over):
-    """(T8 of the fix round; the twin of the plan's
+    """(The twin of the plan's
     ``test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs``)
     The answer of a paid call is kept with the job by the runner's own
     checkpoint service, wired into the handler at the START
@@ -1128,9 +1125,7 @@ def test_the_checkpoint_is_proved_on_the_road_the_runner_runs(book, monkeypatch,
     The boundary walks the funnel, the worker receives the job's message and
     dies between the call and the write; the redelivered message runs the
     same registered handler, reads the kept answer and applies it -- one
-    call, one extraction, nothing asked twice. (GREEN on this head: it pins
-    what the start does today. Under the mutation "the start passes no
-    checkpoint" the redelivery asks again.)"""
+    call, one extraction, nothing asked twice."""
     from django.apps import apps
 
     from travelbook.gateway import runtime
@@ -1217,7 +1212,7 @@ def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_a
 
 
 def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
-    """One read decides what holds the road (T-F7a of the fix round):
+    """One read decides what holds the road:
     ``another_extraction_in_flight`` is True only for ANOTHER job of the trip
     and of the operation ``l4`` that STARTED BEFORE the job asked about and
     runs under a lease that has not run out. A job that ended, one whose
@@ -1227,9 +1222,7 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
     earlier-started job is held by nothing -- the later-started one started
     after it and cannot hold the road of the job whose road it holds -- and
     the later-started job is held by the earlier (True). An id that is no
-    row is held by nothing. (RED on this head for the two: today ANY other
-    running job holds the road, so the earlier-started job and the stand-in
-    id are held.)"""
+    row is held by nothing."""
     now = timezone.now()
     lease = now + timezone.timedelta(seconds=60)
 
@@ -1282,7 +1275,7 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
 def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_the_real_runner(
     book, registered
 ):
-    """Through the real runner (T-F7b of the fix round): two boundaries of
+    """Through the real runner: two boundaries of
     one trip leave two queued jobs of ``l4``. The first is claimed and not
     run -- it is in flight and started before the second. The second is
     executed and raises the runner's ``busy`` wait: it ends failed and
@@ -1293,9 +1286,7 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     ``waits == 2``, an attempt was still not spent. Then the FIRST's lease
     runs out (written in the past, nobody finishes it), the second is asked
     again and runs once for everything both boundaries named -- one paid
-    call, one applied extraction. (The test shows no red on this head: the
-    head holds the road for any running job, and the first always started
-    before the second -- say so in the report.)"""
+    call, one applied extraction."""
     gateway = Gateway(mine.response(act=mine.action(reason="Эпизод сохранён; дальше не нужно.")))
     registered(gateway)
     mine.walk(book)
@@ -1335,7 +1326,7 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
 
 
 def test_a_job_that_waits_past_the_bound_is_paused_with_the_reason_of_the_runner(book, registered):
-    """(T-F7c of the fix round, driven as the runner's own
+    """(Driven as the runner's own
     ``test_a_job_that_waits_past_the_bound_is_paused_with_a_reason``) A job
     whose road is held is asked twenty-one times: the first claimed, its
     lease written anew in the future before each ask so that it never runs

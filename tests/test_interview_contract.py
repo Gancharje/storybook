@@ -300,9 +300,9 @@ def test_an_expected_revision_of_the_empty_text_names_no_revision(spicy):
 def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy):
     """A command sent again answers as the first one did: where the first
     answer asked for an extraction, the replay carries the state of the
-    extractions as it stands now (PR-13); where it was a click, None.
-    (T12 of the fix round) The state the replay carries is read under the
-    NEWEST boundary's job: a story told after the cue is a boundary of its
+    extractions as it stands now (PR-13); where it was a click, None. The
+    state the replay carries is read under the NEWEST boundary's job: a
+    story told after the cue is a boundary of its
     own that names every answer, so the replay of the cue carries the
     story's five pending answers, not the cue's four."""
     shown = current(spicy)
