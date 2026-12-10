@@ -1128,8 +1128,11 @@ def test_a_rate_limited_call_waits_and_then_succeeds_untouched(trip, broker, fro
     the job its attempts: the fourth attempt of the grouping ended
     ``rate_limited`` and the job FAILED with its attempts used up. A rate
     limit of the provider is a wait, not a spent attempt: the job waits, is
-    asked again at the wait named, succeeds -- and the count of its attempts
-    never moved."""
+    asked again at the wait named, then succeeds -- and the wait spent
+    nothing of it. The row reads 2 at the end because every delivery counts
+    one attempt; a wait on a job's first delivery leaves the row reading 1
+    (the count the claim made is given back, never below 1:
+    ``jobs_job_attempts`` forbids 0, models.py)."""
     asked = []
 
     def fourth_answers(job):

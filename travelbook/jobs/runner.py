@@ -330,7 +330,10 @@ def _failed(message: object, code: object, now: datetime) -> dict:
 
 
 def _verdict(job: Job, outcome: object, now: datetime) -> dict:
-    """The fields the job is written with at the end of an attempt."""
+    """The fields the job is written with at the end of an attempt. A wait
+    gives back the attempt the claim counted -- and never 0: a wait on a
+    job's very first delivery leaves the row reading 1, because
+    ``jobs_job_attempts`` forbids 0 (models.py)."""
     end = {
         "lease_owner": "",
         "lease_expires_at": None,
