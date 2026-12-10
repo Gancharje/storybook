@@ -2,8 +2,11 @@
 
 The pages ask the session for everything (``travelbook.interview.services``):
 which question is current, what it offers, what is left of the plan, whether
-the interview is stopped. Nothing of that is decided here. The options and the
-photos of a question are rendered as the plan holds them — the page adds,
+the interview is stopped. Nothing of that is decided here — not even the start
+of the interview: the first GET of a trip's interview creates the session of
+the trip and shows its first prompt (``services.interaction``). The options
+and the photos of a question are rendered as the plan holds them — the page
+adds,
 reorders and rewrites none — and the photo chosen is sent by the reference the
 plan gave it. What the session adds to its answers stays with the session: a
 page is given the contract's members alone (``travelbook.interview.shape``).
@@ -58,14 +61,15 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
 from travelbook.core.errors import UNPROCESSABLE, ApiError
-from travelbook.interview import services, shape
+from travelbook.interview import rules, services, shape
 from travelbook.trips import services as trips
 
 TEMPLATE = "web/interview/page.html"
 
-# The five ways to leave a question unanswered (spec/01). Each is distinct
-# from the others and from an answer; a screen offers one only when the plan does.
-SKIPS = ("skip", "unknown", "declined", "not_tried", "not_applicable")
+# The five ways to leave a question unanswered (spec/01), and the status each
+# is stored as (spec/02): the session's own rules, read and drawn, never a
+# second copy. A screen offers one only when the session names one.
+SKIPS = rules.SKIPS
 
 # The notices a redirect may bring back, and what the screen says of a
 # refusal of the session, by its code. Each barrier code has its own truthful
@@ -80,6 +84,10 @@ NOTICES = {
     "stopped": "stopped",
     "conflict": "conflict",
     "invalid_input": "invalid",
+    # An option that cannot be stored as the plan wrote it: of the message one
+    # refusal says, the page says the sentence of the other — nothing was
+    # stored, and the choice is to be made again, among what is offered.
+    "invalid_contract": "invalid",
     "analysis_incomplete": "not_analysed",
     "not_grouped": "not_grouped",
     "grouping_stale": "regrouping",
@@ -151,6 +159,20 @@ def _visible(text: str) -> str:
     )
 
 
+def _words_for_sending(text: str) -> tuple[str, bool]:
+    """The words as they are sent: line breaks as LF — a line break the
+    browser types as CRLF is two characters of what was typed, one of what is
+    kept — and nothing a person can neither see nor remove. The second value
+    says whether anything was taken out (the invisible characters, never the
+    LF of a CRLF). The limit of the revision is the limit of this text: the
+    length is checked on what is sent, so a text that is at the limit once
+    the line breaks and the invisible characters are put right is never
+    refused for characters that were not kept."""
+    text = text.replace("\r\n", "\n")
+    visible = _visible(text)
+    return visible, visible != text
+
+
 def _story_limit(trip) -> int:
     """The limit of one text, as the revision the trip is in was made under:
     the page shows it and enforces it, and the session checks against the
@@ -160,15 +182,18 @@ def _story_limit(trip) -> int:
 
 class AnswerForm(forms.Form):
     """What one answer sends. The form checks the shape of what the browser
-    sent — one kind of answer, and no more words than the revision keeps;
-    whether the interaction is current and the choice is offered is the
-    session's decision (409, 422)."""
+    sent — no more words than the revision keeps; whether the interaction is
+    current, and what it offers, is the session's decision (409, 422): an
+    answer of two kinds, or one with nothing in it, is refused and said
+    there, in the page's words."""
 
     interaction_id = forms.CharField(max_length=64, widget=forms.HiddenInput)
     question_version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    # The idempotency key of this one rendering of the form.
-    nonce = forms.CharField(min_length=16, max_length=64, widget=forms.HiddenInput)
+    # The idempotency key of this one rendering of the form. Its rule of shape
+    # is the session's (1 to 128 visible ASCII); a key that does not hold to
+    # it is refused there, and said by the page's generic sentence.
+    nonce = forms.CharField(widget=forms.HiddenInput)
     option_ids = IdsField(required=False)
     # The reference of the photo chosen, exactly as the plan wrote it.
     asset = forms.CharField(
@@ -182,46 +207,40 @@ class AnswerForm(forms.Form):
 
     def __init__(self, *args, limit, **kwargs):
         super().__init__(*args, auto_id="iv-answer-%s", **kwargs)
+        self.limit = limit
         # The text: not stripped — spaces and line breaks belong to the words
-        # as typed — and no longer than the revision the trip is in, said by
-        # the browser (maxlength) and checked before the session is asked.
+        # as typed — and no longer than the revision the trip is in: the
+        # browser says the limit (maxlength), and the length is checked on
+        # what is sent — line breaks as LF and no invisible characters —
+        # before the session is asked.
         self.fields["text"] = forms.CharField(
             required=False,
             strip=False,
-            max_length=limit,
             widget=forms.Textarea(
-                attrs={"rows": 5, "class": "iv-area", "aria-describedby": "iv-answer-hint"}
+                attrs={
+                    "rows": 5,
+                    "class": "iv-area",
+                    "aria-describedby": "iv-answer-hint",
+                    "maxlength": limit,
+                }
             ),
         )
 
     def clean_text(self):
-        text = self.cleaned_data["text"]
-        visible = _visible(text)
-        self.removed = visible != text
+        visible, removed = _words_for_sending(self.cleaned_data["text"])
+        self.removed = removed
+        if len(visible) > self.limit:
+            # Longer than the session keeps, said by the page's own words:
+            # the text stays in its field, and the limit is on it.
+            raise ValidationError("No more than the revision keeps.", code="max_length")
         return visible
 
-    def clean(self):
-        cleaned = super().clean()
-        kinds = (
-            bool(cleaned.get("option_ids")),
-            bool(cleaned.get("asset")),
-            bool(cleaned.get("text")),
-            bool(cleaned.get("status")),
-        )
-        if sum(kinds) > 1:
-            # One kind per answer (spec/01): the options, one photo, the
-            # pressed skip or the words — never two of them at once.
-            raise ValidationError("Send one kind of answer.", code="mixed")
-        if not any(kinds):
-            raise ValidationError("Choose one of the answers shown.", code="empty")
-        return cleaned
-
     def notice(self) -> str:
-        """What the screen says of what the form itself refused."""
-        codes = _codes(self.non_field_errors())
-        if "mixed" in codes:
-            return MIXED
-        return NOTICES["invalid_input"] if "empty" in codes else REFUSED
+        """What the screen says of what the form itself refused: the shape of
+        the request — a status it does not know, a field that does not
+        parse. One kind per answer, and enough in it to store, is the
+        session's own refusal, said in the page's words."""
+        return REFUSED
 
     def command(self) -> dict:
         """The command for the session, under the names of its signature."""
@@ -244,30 +263,41 @@ class StoryForm(forms.Form):
     than the revision keeps, and the browser may not type past that."""
 
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    nonce = forms.CharField(min_length=16, max_length=64, widget=forms.HiddenInput)
+    # The idempotency key, as on the answer form: its rule of shape is the
+    # session's (1 to 128 visible ASCII), refused and said there.
+    nonce = forms.CharField(widget=forms.HiddenInput)
     # Whether the words the browser sent held invisible formatting characters.
     removed = False
 
     def __init__(self, *args, limit, **kwargs):
         super().__init__(*args, auto_id="iv-story-%s", **kwargs)
+        self.limit = limit
         # The text: not stripped, and no longer than the revision the trip is
-        # in, said by the browser and checked before the session is asked.
+        # in: the browser says the limit (maxlength), and the length is
+        # checked on what is sent — line breaks as LF and no invisible
+        # characters — before the session is asked.
         self.fields["text"] = forms.CharField(
             required=False,
             strip=False,
-            max_length=limit,
             widget=forms.Textarea(
-                attrs={"rows": 7, "class": "iv-area", "aria-describedby": "iv-story-hint"}
+                attrs={
+                    "rows": 7,
+                    "class": "iv-area",
+                    "aria-describedby": "iv-story-hint",
+                    "maxlength": limit,
+                }
             ),
         )
 
     def clean_text(self):
-        text = self.cleaned_data["text"]
-        visible = _visible(text)
-        self.removed = visible != text
+        visible, removed = _words_for_sending(self.cleaned_data["text"])
+        self.removed = removed
         if not visible.strip():
             # Characters nobody can see are no story either.
             raise ValidationError("The story is empty.", code="empty")
+        if len(visible) > self.limit:
+            # Longer than the session keeps, said on the field with the limit.
+            raise ValidationError("No more than the revision keeps.", code="max_length")
         return visible
 
     def notice(self) -> str:
@@ -523,19 +553,18 @@ def page(request, trip_id):
 
 def _answer_refused(request, trip, form):
     """What the screen says when the form itself refused an answer. Words are
-    not thrown away: an answer of two kinds, or one longer than the session
-    keeps, comes back once — directly, with the words in their field and a
-    notice on it. Everything else is a redirect: nothing was typed to keep."""
-    codes = _codes(form.non_field_errors())
+    not thrown away: one longer than the session keeps comes back once —
+    directly, with the words in their field and a notice on it. Everything
+    else is a redirect: nothing was typed to keep, and the choice itself is
+    the session's word."""
     refused_text = form.errors.get("text")
     field_codes = _codes(refused_text) if refused_text else []
     typed = form.data.get("text") or ""
-    if typed and ("mixed" in codes or "max_length" in field_codes):
+    if typed and "max_length" in field_codes:
         context, status = _screen(
             trip,
-            notice=MIXED if "mixed" in codes else None,
             draft=("answer", typed),
-            field="answer_too_long" if "max_length" in field_codes else None,
+            field="answer_too_long",
             sent=(form.data.get("interaction_id"), form.data.get("question_version")),
             status=UNPROCESSABLE,
         )
@@ -567,6 +596,11 @@ def answer(request, trip_id):
             field="answer_refused" if "text" in (error.details or {}) else None,
             status=error.status,
         )
+        if form.removed:
+            # The words that came back had the invisible characters taken out
+            # of them: the screen says so with the refusal, as it does when
+            # the answer was stored.
+            context["stripped"] = True
         return render(request, TEMPLATE, context, status=status)
     if form.removed:
         return _back(trip.id, note=STRIPPED)
@@ -597,11 +631,20 @@ def story(request, trip_id):
         services.story(trip, **form.command())
     except ApiError as error:
         _notice(error, REFUSED)
+        named = "text" in (error.details or {})
         context, status = _screen(
             trip,
             story_notice=STORY_NOT_SAVED,
             draft=("story", form.cleaned_data["text"]),
-            field="story_refused" if "text" in (error.details or {}) else None,
+            # A story refused as too long is said on the field with the limit,
+            # as the page's own refusal says it — never as "check it and try
+            # again". The text is the person's as the browser sent it: the
+            # sentence of the limit is about what was typed.
+            field=(
+                "story_too_long"
+                if named and len(form.data.get("text") or "") > _story_limit(trip)
+                else ("story_refused" if named else None)
+            ),
             status=error.status,
         )
         return render(request, TEMPLATE, context, status=status)

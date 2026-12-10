@@ -4,8 +4,9 @@ message of the service is written for a caller of the API. Drawn above
 everything, and it is where focus lands when the screen opens. The notices of
 the story form are drawn inside the story, by ``_story.html``. Each barrier
 code has its own truthful sentence: what happened, and what the person can
-do — the analysis and the grouping are run again from the trip page; the
-plan is being made again.
+do — the analysis and the grouping take time and run on their own, and the
+interview is to be opened again later; the planning is begun anew on its
+own.
 
 ``unsent`` is text a refused answer carried whose question is gone: it is not
 lost with it. ``stripped`` says that invisible characters were removed from
@@ -29,15 +30,15 @@ what was sent, whether or not there is a refusal to say.
   {% elif notice == "running" %}
     <p>{% include "web/interview/_t.html" with ru="Интервью уже идёт — продолжать было нечего. Вот оно как есть сейчас." en="The interview is already running — there was nothing to resume. Here is where it is now." %}</p>
   {% elif notice == "not_analysed" %}
-    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки ещё не разобраны, поэтому отвечать пока не на что. Разбор запускается со страницы поездки." en="The photos of this trip have not been analysed yet, so there is no question to answer. The analysis is run from the trip page." %}</p>
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки ещё разбираются — это занимает время. Откройте интервью ещё раз чуть позже." en="The photos of this trip are still being analysed — it takes time. Open the interview again in a moment." %}</p>
   {% elif notice == "not_grouped" %}
-    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки разобраны, но ещё не сгруппированы, поэтому отвечать пока не на что. Группировка запускается со страницы поездки." en="The photos of this trip have been analysed but not grouped yet, so there is no question to answer. The grouping is run from the trip page." %}</p>
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки уже разобраны, но ещё группируются — это занимает время. Откройте интервью ещё раз чуть позже." en="The photos of this trip are analysed, and the grouping is still running — it takes time. Open the interview again in a moment." %}</p>
   {% elif notice == "regrouping" %}
-    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки изменились после группировки, поэтому вопросы готовятся заново: группировка запускается со страницы поездки." en="The photos of this trip changed after they were grouped, so the questions are prepared again: the grouping is run from the trip page." %}</p>
+    <p>{% include "web/interview/_t.html" with ru="Фотографии этой поездки изменились после группировки, поэтому они группируются заново — это занимает время. Откройте интервью ещё раз чуть позже." en="The photos of this trip changed after they were grouped, so the grouping is being run again — it takes time. Open the interview again in a moment." %}</p>
   {% elif notice == "not_planned" %}
     <p>{% include "web/interview/_t.html" with ru="План вопросов составляется — проверьте ещё раз чуть позже." en="The plan of the questions is being made — check again in a moment." %}</p>
   {% elif notice == "replanning" %}
-    <p>{% include "web/interview/_t.html" with ru="Поездка изменилась после того, как вопросы были спланированы, поэтому план составляется заново: проверьте ещё раз чуть позже." en="The trip changed after the questions were planned, so the plan is made again: check again in a moment." %}</p>
+    <p>{% include "web/interview/_t.html" with ru="Фотографии изменились после того, как были спланированы вопросы, поэтому интервью ждёт новый план — проверьте ещё раз чуть позже." en="The photos changed after the questions were planned, so the interview is waiting for a new plan — check again in a moment." %}</p>
   {% elif notice == "busy" %}
     <p>{% include "web/interview/_t.html" with ru="Слишком много запросов подряд — попробуйте ещё раз чуть позже." en="Too many requests in a row — try again in a moment." %}</p>
   {% elif notice == "mixed" %}
