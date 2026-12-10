@@ -888,9 +888,7 @@ def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, ow
 
 
 @pytest.mark.parametrize("language", ["en", "ru"])
-def test_an_answer_at_the_limit_once_the_invisible_characters_are_out(
-    session, owner, language
-):
+def test_an_answer_at_the_limit_once_the_invisible_characters_are_out(session, owner, language):
     """Length is the length of what is sent, not of what the browser typed: an
     answer one character over the limit only because of a soft hyphen is at
     the limit once the page takes the invisible characters out — it is
@@ -1516,9 +1514,7 @@ def test_a_screen_with_nothing_chosen_is_refused_by_the_session(session, en_trip
     ],
     ids=["skip+text", "chip+skip", "chip+text", "photo+text", "chip+photo", "skip+photo"],
 )
-def test_an_answer_of_two_kinds_is_refused_by_the_session(
-    session, en_trip, walked, extra, where
-):
+def test_an_answer_of_two_kinds_is_refused_by_the_session(session, en_trip, walked, extra, where):
     """One kind per answer (spec/01) is the session's own rule, not the
     form's: a second kind sent beside the one that was chosen reaches the
     session, which refuses it, naming what was sent besides — and the page
@@ -1805,9 +1801,7 @@ def test_a_thumbnail_is_loaded_lazily_with_its_size(session, en_trip):
         assert img.get("width") and img.get("height")
 
 
-def test_what_the_session_adds_to_its_answers_never_reaches_the_page(
-    monkeypatch, session, en_trip
-):
+def test_what_the_session_adds_to_its_answers_never_reaches_the_page(monkeypatch, session, en_trip):
     """The page is given the contract's members alone: what the session adds —
     an internal key, a cost — stays with the session. The state is read on
     the waiting screen alone, so the interview is stopped to bring it out, and
@@ -2124,8 +2118,6 @@ def test_the_screen_holds_the_deferred_script(monkeypatch, owner, language):
     (script,) = [attrs for tag, attrs in page.tags if tag == "script"]
     assert script["src"].endswith("/web/interview.js")
     assert "defer" in script
-
-
 
 
 def test_every_guarded_form_carries_the_input_that_holds_the_pressed_action(
