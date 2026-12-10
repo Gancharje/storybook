@@ -23,10 +23,13 @@ made (ADR-0048, ADR-0052, ADR-0053, ADR-0056):
   the crop keeps every subject box the candidate carries -- a crop that loses
   a subject is no fit, never a smaller image, and a text that does not fit is
   no fit at the slot's one size, never a shrunken one ("overflow no shrink",
-  the ruling R1 of PR-25). A ready callout (I05) carries its text, and the
-  text is judged by the renderer's own estimate at the slot's size -- two
-  lines of 22 characters at the authored 100 x 24 -- because the renderer
-  checks its slot, not its box (the review's K7 6);
+  the ruling R1 of PR-25). A ready callout (I05) carries its text -- a
+  textless one is refused at the candidate gate -- and the text is judged by
+  the renderer's own estimate at the slot's size, two lines of 22 characters
+  at the authored 100 x 24, and by the renderer's word rule beside it: a
+  word longer than a line never fits (the renderer refuses a word it cannot
+  lay, ``does_not_fit`` -- it checks its box since PR-25's catch-up,
+  superseding the review's K7 6 there);
 * links -- slots bound by ``same_subject_as`` carry one subject, one scope and
   one story (the comparison the specification asks of a caption: subject AND
   scope/story), ``same_scope_as`` one scope, ``same_memory_as`` one story, and
@@ -205,6 +208,10 @@ class Candidate:
             )
         if self.ready and rule.production == "text" and self.text is None:
             raise MatcherError(f"the ready text candidate {self.id!r} carries no text")
+        if self.ready and self.type == "I05" and self.text is None:
+            # The callout is drawn from its note: the renderer lays the text
+            # in its box, and the catalogue's contract has no textless callout.
+            raise MatcherError(f"the ready callout candidate {self.id!r} carries no text")
         if (
             self.ready
             and rule.production in library.RASTER_PRODUCTIONS
@@ -417,13 +424,14 @@ def text_fits(slot: library.Slot, token: str, text: str) -> tuple[bool, str | No
 
 # The callout renderer of PR-21 lays its text in a box on the right of its
 # slot; ``artwork.graphics.callout_budget`` is that renderer's own estimate
-# of what the box holds, and the matcher takes it whole -- no second copy of
-# the renderer's numbers stands here (the ruling of PR-21's review v2,
-# item 2). It is consulted before a ready callout is scheduled: the renderer
-# checks its slot, not its box, and three drawn lines at the authored
-# 100 x 24 size run outside the box without a refusal (K7 6 of the third
-# review of PR-25). The matcher's tests pin the taken numbers against the
-# renderer's drawing itself.
+# of what the box holds, and the matcher takes it whole -- no second copy
+# of the renderer's numbers stands here (the ruling of PR-21's review v2,
+# item 2). It is consulted before a ready callout is scheduled, with the
+# renderer's own word rule beside it: a word longer than a line stands alone
+# on its line and is refused there (``does_not_fit`` -- the final renderer
+# checks its box; the K7 6 finding is superseded by PR-25's catch-up), so a
+# text the matcher accepts is a text the renderer lays. The matcher's tests
+# pin the taken numbers against the renderer's drawing itself.
 
 
 def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
@@ -438,10 +446,12 @@ def callout_text_budget(slot: library.Slot) -> tuple[int, int]:
     return budget.chars // budget.lines, budget.lines
 
 
-def _callout_lines(text: str, per_line: int) -> int:
+def _callout_lines(text: str, per_line: int) -> int | None:
     """The lines the renderer's wrap makes for ``text``: its own discipline --
-    whole words counted in characters, a word longer than a line cut hard,
-    every paragraph at least one line."""
+    whole words counted in characters, every paragraph at least one line. A
+    word longer than a line stands alone on it and cannot be placed there:
+    the renderer refuses what it cannot lay (``does_not_fit``), so None --
+    never a fit."""
     lines = 0
     for paragraph in text.split("\n"):
         current = ""
@@ -452,9 +462,8 @@ def _callout_lines(text: str, per_line: int) -> int:
                 continue
             if current:
                 lines += 1
-            while len(word) > per_line:
-                lines += 1
-                word = word[per_line:]
+            if len(word) > per_line:
+                return None
             current = word
         lines += 1
     return lines
@@ -463,11 +472,13 @@ def _callout_lines(text: str, per_line: int) -> int:
 def callout_fits(slot: library.Slot, text: str) -> bool:
     """Whether a ready callout's text lays inside the renderer's box: two
     lines of 22 characters at the authored 100 x 24 size -- the bound the
-    review recorded for this module."""
+    review recorded for this module -- and no word longer than a line (the
+    renderer refuses a word it cannot lay)."""
     per_line, max_lines = callout_text_budget(slot)
     if max_lines <= 0:
         return False
-    return _callout_lines(text, per_line) <= max_lines
+    lines = _callout_lines(text, per_line)
+    return lines is not None and lines <= max_lines
 
 
 # ---------------------------------------------------------------------------

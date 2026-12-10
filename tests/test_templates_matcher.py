@@ -88,7 +88,8 @@ SAMPLE_TEXTS = {
 
 def a_candidate(candidate_id, component_type, role, **fields):
     """One ready candidate of the type: pixels for a raster production, the
-    sample text for a text one, bare for a vector."""
+    sample text for a text one, bare for a vector -- the callout carries its
+    note, which the gate refuses a ready I05 without."""
     rule = library.slot_kind(component_type)
     if rule == "text":
         return matcher.Candidate(
@@ -107,6 +108,15 @@ def a_candidate(candidate_id, component_type, role, **fields):
             ready=True,
             width_px=RASTER_PX.get(component_type, DEFAULT_PX)[0],
             height_px=RASTER_PX.get(component_type, DEFAULT_PX)[1],
+            **fields,
+        )
+    if component_type == "I05":
+        return matcher.Candidate(
+            id=candidate_id,
+            type=component_type,
+            role=role,
+            ready=True,
+            text="Вода была холоднее всякого воображения.",
             **fields,
         )
     return matcher.Candidate(id=candidate_id, type=component_type, role=role, ready=True, **fields)
@@ -213,12 +223,23 @@ def test_the_pinned_face_is_measured_without_the_name_registry(monkeypatch):
 
 def test_the_callout_budget_is_the_fact_the_reviews_recorded():
     """I05 at 100 x 24 takes two lines, 44 characters -- the renderer's own
-    estimate, which the matcher takes from ``callout_budget``."""
+    estimate, which the matcher takes from ``callout_budget``. The renderer's
+    word rule travels with it: a word longer than a line stands alone on its
+    line and is refused there (``does_not_fit``), so a run of 44 ``a``s --
+    one word -- is no fit."""
     slot = library.template("I03P").find_slot("callout")
     assert (slot.rect.w, slot.rect.h) == (100.0, 24.0)
     assert matcher.callout_text_budget(slot) == (22, 2)
-    assert matcher.callout_fits(slot, "a" * 44) is True
+    assert matcher.callout_fits(slot, "a" * 44) is False
     assert matcher.callout_fits(slot, "a" * 45) is False
+
+
+def test_a_ready_callout_without_text_is_refused_at_the_gate():
+    """A ready I05 carries its text: the renderer lays the note in its box,
+    and the catalogue's contract has no textless callout -- the candidate
+    gate refuses it before any slot is asked."""
+    with pytest.raises(matcher.MatcherError):
+        matcher.Candidate(id="call", type="I05", role="callout", ready=True)
 
 
 def test_the_callout_budget_is_pinned_against_the_renderer_itself():
@@ -279,7 +300,12 @@ def test_a_ready_callout_with_a_text_past_the_budget_is_no_fit():
     )
     assert not matcher._feasible(slot, too_long, unit=unit, profile=profile)
     within = matcher.Candidate(
-        id="call", type="I05", role="callout", ready=True, text="a" * 44, subject="asset:a1"
+        id="call",
+        type="I05",
+        role="callout",
+        ready=True,
+        text="Вода была холоднее всякого воображения.",
+        subject="asset:a1",
     )
     assert matcher._feasible(slot, within, unit=unit, profile=profile)
     pool = (
