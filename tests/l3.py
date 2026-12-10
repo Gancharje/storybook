@@ -1,9 +1,12 @@
 """Helpers of the tests of L3 (PR-10).
 
 The photos, their analyses, the groupings, the memories and the outputs are
-synthetic, made here or under ``fixtures/handoff/l3``. The assets service and
-the gateway do not exist on this lane: ``tests.l1`` and ``tests.l2`` stand in
-for them, and no model is called.
+synthetic, made here or under ``fixtures/handoff/l3``. The gateway exists on
+this lane and is exercised through its real completer and limiter over a
+scripted or fixture transport (``gateway.completer.make_completer``): no
+model is called, ``tests.l1`` stands in for the assets service where a test
+does not build real rows, and ``Grouped`` makes the analysed and grouped trip
+L3 is given.
 
 * ``source`` -- the typed input of a call on the trip of the handoff's
   example, without a database: two topics (``topic:food`` with the photos

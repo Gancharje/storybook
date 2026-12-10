@@ -2,13 +2,17 @@
 
 A layer never enqueues, claims or retries (``jobs.interface``): the runner
 does. ``make_handler`` is what the runner registers for the job that plans a
-trip -- under the name ``l3`` (``OPERATION``), and ``register`` is the one
-call it takes once the registry of PR-05 and the completer of PR-06 exist.
+trip -- under the name ``l3`` (``OPERATION``). ``register`` is called at the
+application's start (the interview app's ``ready``), as L1's and L2's are:
+it hands the handler the runner's registry, the completer of the mode and
+the runner's own checkpoint, and the start builds the completer offline or
+leaves one to be resolved at the first job live.
 It waits for the barrier of L1 and the barrier of L2 -- every active photo
 analysed, and the photos grouped as they are now --, reads the input in force
-(``interview.planning.snapshot``), asks the model through the completer it was
-given (``gateway.complete`` in production, a stand-in in a test) and commits
-the answer through ``interview.planning`` with the revision in force.
+(``interview.planning.snapshot``), asks the model through the completer it
+was given (the gateway's real completer in production, a stand-in in a test)
+and commits the answer through ``interview.planning`` with the revision in
+force.
 
 One call, no image. The paid call is made outside any transaction. Nothing is
 paid for a result that could not be written: a job for a revision that is not
@@ -22,8 +26,10 @@ The branch of an interview (``l3_targeted``, PR-14) answers under the same
 contract; nothing here runs it.
 
 Nothing here imports a service of the gateway or of the runner, or Celery:
-registration, enqueueing, leases, pauses and retries are wired when the runner
-and the gateway exist. What a failure means for a job is theirs; what the
+enqueueing, leases, pauses and retries stay the runner's, and so does what a
+failure means for a job -- the runner's own refusals are known here by their
+codes only (``PAUSE_CODES``, ``WAIT_CODES``). Registration and the
+checkpoint of a paid call are wired at the start (``apps.ready``). What the
 layer keeps is the reason, for the person to see.
 """
 
