@@ -17,12 +17,13 @@ from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import DatabaseError
+from django.db import DatabaseError, IntegrityError
 from django.test import override_settings
 from django.utils import timezone
 
@@ -1072,6 +1073,57 @@ def test_the_gate_stops_cleanly_when_a_record_is_refused(caps, tmp_path, monkeyp
     assert Job.objects.count() == 1  # the record made by hand alone stands
 
 
+def test_the_gate_stops_cleanly_when_the_database_refuses_a_record_any_other_way(
+    caps, tmp_path, monkeypatch, trip
+):
+    """(fix round) A record the database refuses for a reason that is not
+    the taken key stops the gate all the same: a document that says
+    ``record_refused_other_integrity`` and names the constraint the driver
+    gave -- ``unknown`` when it names none -- the exit 1, and the transport
+    is asked nothing. Never a traceback."""
+    no_network(monkeypatch)
+    live_settings(caps, tmp_path)
+
+    class DriverError(Exception):
+        """The shape of an error of the driver: a ``diag`` with the name."""
+
+        diag = SimpleNamespace(constraint_name="jobs_job_input_hash")
+
+    named = IntegrityError("the database refused: not the key of a record")
+    named.__cause__ = DriverError()
+    nameless = IntegrityError("the database refused, and named no constraint")
+    first = {"call": True}
+
+    def refused(trip_id, *, input_hash):
+        if first["call"]:
+            first["call"] = False  # the first run: the driver names the constraint
+            raise named
+        raise nameless  # the second: no cause at all -- unknown
+
+    monkeypatch.setattr(jobs_services, "record", refused)
+    script = gate_over(monkeypatch, paid=True)  # nothing scripted: nothing may be asked
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"] == "record_refused_other_integrity (jobs_job_input_hash)"
+    (entry,) = document["models"]
+    assert entry["calls"] == []  # the refusal came before the call: no line of it
+
+    out, code = the_gate_printed(
+        "--live", "--stage", "PR-07", "--trip", str(trip.id), "--model", GEMMA
+    )
+
+    assert code == 1
+    document = json.loads(out)
+    assert document["stopped"] == "record_refused_other_integrity (unknown)"
+    assert script.requests == []  # neither run asked the transport anything
+    assert Job.objects.count() == 0  # no record of either run stands
+
+
 def test_the_gate_reports_a_refused_json_mode_and_goes_on(caps, tmp_path, monkeypatch, trip):
     """A parameter the provider refuses is a finding, not an end."""
     no_network(monkeypatch)
@@ -1125,6 +1177,35 @@ def test_the_offline_rehearsal_prints_the_same_shape_and_keeps_nothing(caps, tri
     }
     assert ModelCall.objects.count() == 0  # the rehearsal keeps nothing...
     assert not BudgetLedger.objects.exists()  # ...and the ledger is not touched
+
+
+def test_the_rehearsal_keeps_nothing_through_a_real_refusal(caps, trip, tmp_path):
+    """(fix round) The rehearsal's rollback holds against a refusal that is
+    real, not stubbed: with no fixture answer to be had the transport refuses
+    the first call -- after the record of that call and the failed attempt's
+    own row stand -- and the rehearsal stops with the refusal in its document
+    and its exit, while its atomic block wipes what was begun: no row of a
+    call, of the ledger, or of a job."""
+    caps.PROJECT_BUDGET_USD = None
+    caps.LLM_MODE = "offline"
+    caps.RUNWARE_API_KEY = ""
+    answers = tmp_path / "answers"
+    answers.mkdir()  # a directory of no answers: the start check passes
+
+    out, code = the_gate_printed(
+        "--offline", "--trip", str(trip.id), "--model", GEMMA, "--fixtures", str(answers)
+    )
+
+    document = json.loads(out)
+    assert code == 1
+    assert document["stopped"] == "no_fixture (no_fixture)"
+    (model,) = document["models"]
+    (only,) = model["calls"]
+    assert only["observed"] == "no_fixture (no_fixture)"
+    assert Job.objects.count() == 0  # even the record of the first call is gone
+    assert ModelCall.objects.count() == 0  # the failed attempt's row went with it
+    assert not BudgetLedger.objects.exists()
+    assert not BudgetDecision.objects.exists()
 
 
 def test_a_candidate_the_snapshot_lists_without_prices_is_named_and_not_called(caps, trip):
