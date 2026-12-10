@@ -1058,3 +1058,45 @@ def test_the_one_rule_of_a_storable_text(text, refused):
         assert checks.named(refused) == f"U+{ord(refused):04X}"
         assert len(checks.named(refused)) == 6
         assert checks.named(refused).startswith("U+")
+
+
+# PR-13: the one rule of a storable text, shared across the lanes (A20 of the
+# review). The classes: surrogates, control characters but the line breaks,
+# the bidirectional controls; everything else -- the format characters of a
+# family emoji first of all -- is kept as typed.
+@pytest.mark.parametrize(
+    ("text", "character"),
+    [
+        ("a\ud800b", "\ud800"),
+        ("a\x00b", "\x00"),
+        ("a\x07b", "\x07"),
+        ("a\x1fb", "\x1f"),
+        ("a\u202ab", "\u202a"),
+        ("a\u202ebb", "\u202e"),
+        ("a\u2066b", "\u2066"),
+        ("a\u2069b", "\u2069"),
+    ],
+)
+def test_unstorable_l4_refuses_the_classes_it_names(text, character):
+    assert checks.unstorable(text) == character
+    assert checks.named(character) == f"U+{ord(character):04X}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Строка\nтаб\tвозврат\r",
+        "семья 👨‍👩‍👧 у воды",  # the zero-width joiner, U+200D
+        "тишина\u200b",  # zero-width space
+        "конец\u00ad",  # soft hyphen
+        "слева\u200e направо\u200f",  # the marks, U+200E and U+200F
+        "не\u2064",  # another format character
+    ],
+)
+def test_unstorable_l4_keeps_every_other_format_character_as_typed(text):
+    assert checks.unstorable(text) is None
+
+
+def test_unstorable_l4_of_what_is_not_text_is_none():
+    assert checks.unstorable(None) is None
+    assert checks.unstorable(5) is None

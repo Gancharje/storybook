@@ -47,7 +47,8 @@ def registry():
     refs._resolvers.update(before)
 
 
-# Lane A — PR-04
+# Lane A — PR-04; PR-09 gave ``topic`` its model, PR-11 gave ``answer`` its
+# owner, both at start-up (the full suite of this lane had not run since).
 def kinds_resolved_by_this_pull_request():
     # The census of this branch: knowledge answers for the records it writes
     # (the topic with PR-09, the claim and the memory with PR-10), the

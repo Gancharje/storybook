@@ -21,10 +21,10 @@ from __future__ import annotations
 
 import json
 import math
-import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import F
 
 from travelbook.catalog import services as catalog
 from travelbook.catalog.refs import request_ref
@@ -174,8 +174,12 @@ def _evidence(
     if original_text is not None:
         if not isinstance(original_text, str) or not original_text:
             problems.add("$.original_text", "text", "the original is empty")
-        elif any(unicodedata.category(char) == "Cs" for char in original_text):
-            problems.add("$.original_text", "text", "the original cannot be stored as text")
+        elif (character := unstorable(original_text)) is not None:
+            problems.add(
+                "$.original_text",
+                "text",
+                f"the original holds {named(character)}, which cannot be stored",
+            )
     if original_text is None and original_data is None:
         problems.add("$", "original", "an evidence row holds the original, or structured data")
     if original_data is not None:
@@ -610,6 +614,129 @@ def record_memory(
         return memory
 
 
+def merge_memory(
+    trip,
+    memory: Memory,
+    *,
+    answer_refs: list,
+    claims: list,
+    topic_refs: list,
+    event_asset_ids: list,
+    context_asset_ids: list,
+    provenance_value: dict,
+    summary: str | None = None,
+    priority: str | None = None,
+    visual_constraints: list | None = None,
+    original_text: Expected | None = None,
+    expected_revision: int | None = None,
+) -> Memory:
+    """Extend a memory that was made before with what an answer added to it
+    (PR-13). The answers, the claims, the topics and the photos given are
+    added to what the memory holds, and nothing of what it holds is taken
+    away: the original answer refs keep their place and order, the claims it
+    linked stay linked, and a photo that was an event photo stays one. The
+    summary, the priority and the visual constraints are the newest word of
+    the person about the episode: a non-empty one replaces what stood, and an
+    empty one -- or a field left out -- keeps what the memory holds.
+
+    Every reference given must exist, be in force and belong to the trip, as
+    ``record_memory`` reads them; the original of every answer given must be
+    readable, and its text is kept as evidence with the memory as its target
+    -- an answer the memory was made from already has its evidence row, and
+    no second one is written for it. Event photos and context photos do not
+    overlap -- over what the memory holds now and what is added to it
+    together. 422 ``invalid_contract`` names every problem; 409 when the trip
+    is not at ``expected_revision``.
+    """
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        problems = Problems()
+        reader = Reader(trip.id, revision.number, None, False, problems)
+        kept = Memory.objects.filter(pk=memory.pk, trip_id=trip.id)
+        if not kept.exists():
+            problems.add("$.memory", "ref", "is not a memory of this trip")
+        elif not kept.filter(active=True).exists():
+            problems.add("$.memory", "ref", "is a memory that was excluded")
+        answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
+        topics = reader.listed(topic_refs, ("topic",), "$.topic_refs")
+        events = reader.listed(event_asset_ids, ("asset",), "$.event_asset_ids")
+        contexts = reader.listed(context_asset_ids, ("asset",), "$.context_asset_ids")
+        held_events = set(memory.event_asset_ids)
+        held_contexts = set(memory.context_asset_ids)
+        added_events = [str(ref) for ref in events if str(ref) not in held_events]
+        added_contexts = [str(ref) for ref in contexts if str(ref) not in held_contexts]
+        if set(held_events | {str(ref) for ref in events}) & set(
+            held_contexts | {str(ref) for ref in contexts}
+        ):
+            problems.add(
+                "$.event_asset_ids",
+                "overlap",
+                "a photo is not both an event photo and a context photo",
+            )
+        _check_claims(trip, claims, problems, "$.claims")
+        # The newest word replaces what stood -- and only when there is a
+        # word: an empty one, or a field left out, keeps what the memory
+        # holds.
+        if summary:
+            _text(summary, "$.summary", "summary", MEMORY_SUMMARY_MAX_LENGTH, problems)
+        if priority and priority not in Priority.values:
+            problems.add("$.priority", "value", "priority is one of: " + ", ".join(Priority.values))
+        if visual_constraints:
+            _texts(
+                visual_constraints,
+                "$.visual_constraints",
+                "visual_constraints",
+                CONSTRAINTS_MAX,
+                CONSTRAINT_MAX_LENGTH,
+                problems,
+            )
+        _provenance(provenance_value, problems)
+
+        read = _original_text(trip.id, revision.number, original_text)
+        originals = {ref: read(ref) for ref in answers}
+        for ref, text in originals.items():
+            if not isinstance(text, str) or not text:
+                problems.add(
+                    "$.original_answer_refs", "source", f"the original of {ref} cannot be read"
+                )
+        if problems:
+            raise refusal(problems)
+
+        # What the memory was made from already stands in its answers; their
+        # evidence rows stand too, and a second one is written only for what
+        # is new to the memory.
+        held = set(memory.original_answer_refs)
+        memory.original_answer_refs = list(
+            dict.fromkeys([*memory.original_answer_refs, *(str(ref) for ref in answers)])
+        )
+        memory.topic_refs = list(dict.fromkeys([*memory.topic_refs, *(str(ref) for ref in topics)]))
+        memory.event_asset_ids = [*memory.event_asset_ids, *added_events]
+        memory.context_asset_ids = [*memory.context_asset_ids, *added_contexts]
+        # The newest word of the person replaces what stood -- and only when
+        # there is a word: an empty one keeps what the memory holds.
+        if visual_constraints:
+            memory.visual_constraints = list(visual_constraints)
+        if summary:
+            memory.summary = summary
+        if priority:
+            memory.priority = priority
+        memory.save()
+        memory.claims.add(*claims)
+        for answer, text in originals.items():
+            if str(answer) in held:
+                continue
+            _evidence(
+                trip,
+                revision,
+                Problems(),
+                source_ref=answer,
+                target_ref=refs.memory_ref(memory),
+                provenance_value=provenance_value,
+                original_text=text,
+            )
+        return memory
+
+
 def add_claims(
     trip, memory: Memory, *claims: Claim, expected_revision: int | None = None
 ) -> Memory:
@@ -942,12 +1069,65 @@ def object_inputs(trip, analyses) -> dict[str, list[dict]]:
     return found
 
 
+# The reads an extraction (PR-13) is given: the claims and the memories that
+# stand, with the links between them. The rows come ordered as they were
+# made; what they mean is decided by the caller. The objects of the photos
+# are ``object_inputs``, the read the planner uses.
+
+
+def claims_standing(trip) -> list[Claim]:
+    """The claims of the trip that still stand, oldest first: every claim the
+    run may cite or count a repeat against, whatever its scope."""
+    return list(
+        Claim.objects.filter(trip_id=trip.id)
+        .exclude(status=Claim.Status.RETRACTED)
+        .order_by("created_at", "pk")
+    )
+
+
+def claims_of_subject(trip, *, subject_ref: str, scope_ref: str, predicate: str) -> list[Claim]:
+    """The claims that still stand for one subject under one scope and one
+    predicate, oldest first: what a run of L4 counts a repeat against, and
+    what its correction supersedes."""
+    return list(
+        Claim.objects.filter(
+            trip_id=trip.id,
+            subject_ref=subject_ref,
+            scope_ref=scope_ref,
+            predicate=predicate,
+        )
+        .exclude(status=Claim.Status.RETRACTED)
+        .order_by("created_at", "id")
+    )
+
+
+def memories_standing(trip) -> list[tuple[Memory, list[Claim]]]:
+    """The active memories of the trip, oldest first, each with the claims
+    linked to it, oldest first -- the links read in one query, a row per
+    (memory, claim) of the through table. The claims are this trip's: the
+    link table carries no trip of its own."""
+    held = list(Memory.objects.filter(trip_id=trip.id, active=True).order_by("created_at", "pk"))
+    linked = (
+        Claim.objects.filter(trip_id=trip.id, memories__in=[memory.pk for memory in held])
+        .annotate(memory_pk=F("memories"))
+        .order_by("memory_pk", "created_at", "pk")
+    )
+    by_memory: dict[Any, list[Claim]] = {}
+    for claim in linked:
+        by_memory.setdefault(claim.memory_pk, []).append(claim)
+    return [(memory, by_memory.get(memory.pk, [])) for memory in held]
+
+
 __all__ = [
     "add_claims",
     "append_evidence",
     "claim_inputs",
+    "claims_of_subject",
+    "claims_standing",
     "create_request",
+    "memories_standing",
     "memory_refs",
+    "merge_memory",
     "object_inputs",
     "observation_inputs",
     "record_claim",

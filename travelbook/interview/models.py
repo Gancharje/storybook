@@ -22,6 +22,11 @@ afterwards -- the model refuses, and the database refuses again (migration
 row of evidence is. It is its own receipt: the idempotency key of the command
 that stored it is on the row, one key being one command for one trip.
 
+``Extraction`` is one run of L4 (PR-13): the answers it covered, the calls it
+made, the counts of what it applied, and the action it proposes -- kept, not
+executed (PR-14 reads it). ``interview.l4`` writes it, through the services
+of ``knowledge`` for what the trip knows.
+
 The limits of the text fields are those of the wire contract of L3, so that
 nothing that passes the contract is refused by a column. The column lengths
 of the versions and of the status are this app's own copies of the shapes the
@@ -716,3 +721,116 @@ class Answer(Stamped):
             if option["id"] in self.option_ids
         ]
         return "\n".join(labels) or None
+
+
+# --- The extraction of a boundary (PR-13) ---------------------------------------
+
+EXTRACTION_STATUS_MAX_LENGTH = 8
+
+
+class Extraction(Stamped):
+    """One run of L4 at a boundary of the interview: what it covered, what it
+    asked, what it made, and what it proposes next.
+
+    A run covers every answer of the trip that no applied extraction lists
+    (``answer_refs``, canonical references of ``Answer`` rows of this app). It
+    is known by the hash of those references -- ``input_hash`` -- together
+    with the versions it was made under (the prompt, and the configuration of
+    the contract, the catalog and the model): the database allows one applied
+    extraction for each of these together, so a run that is asked twice finds
+    the one that answered before and asks nothing. ``model_call_ids`` names
+    the calls the run took (one per chunk). ``counts`` says what the run
+    applied: claims stored, claims left out as duplicates of a stored
+    selection, memories created and updated, requests stored. ``action`` and
+    ``fallback_actions`` are the next step the model proposes, kept exactly as
+    the validated response gave them: they are checked for their shape only
+    here, and PR-14 validates and dispatches them -- nothing is executed by
+    the run that proposes them.
+
+    A row is written once and never changed: the model refuses, and the
+    database refuses again (migration ``0012``). A failed attempt is a row of
+    its own with ``failure`` saying why in words that are safe to show: a
+    refused answer with its problems and the attempt that was refused, a group
+    that fits no call with its code alone. What was sent stands in
+    ``input_hash`` with the calls that sent it -- the chunk an earlier attempt
+    paid for included; a group refused before anything was sent carries no
+    call, and its ``input_hash`` is the identity of the group, which the run
+    reads to find the refusal again. An extraction leaves with its trip.
+    """
+
+    class Status(models.TextChoices):
+        APPLIED = "applied", "Applied"
+        FAILED = "failed", "Failed"
+
+    input_hash = models.CharField(max_length=HASH_MAX_LENGTH, blank=True)
+    status = models.CharField(max_length=EXTRACTION_STATUS_MAX_LENGTH, choices=Status.choices)
+    answer_refs = models.JSONField(default=list)
+    model_call_ids = models.JSONField(default=list)
+    model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
+    prompt_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    config_version = models.CharField(max_length=HASH_MAX_LENGTH)
+    counts = models.JSONField(default=dict)
+    # The proposed action and its fallbacks, as the response gave them: kept
+    # for PR-14, never executed here.
+    action = models.JSONField(null=True, blank=True)
+    fallback_actions = models.JSONField(default=list)
+    # None for an applied extraction.
+    failure = models.JSONField(null=True, blank=True)
+
+    objects = _AppendOnly.as_manager()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "input_hash", "prompt_version", "config_version"],
+                # The value, not ``Status``: a nested class is not in scope in ``Meta``.
+                condition=Q(status="applied"),
+                name="interview_extraction_applied",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=("applied", "failed")), name="interview_extraction_status"
+            ),
+            models.CheckConstraint(condition=~Q(model_id=""), name="interview_extraction_model"),
+            models.CheckConstraint(
+                condition=Q(prompt_version__regex=_HEX)
+                & Q(config_version__regex=_HEX)
+                & (Q(input_hash="") | Q(input_hash__regex=_HEX)),
+                name="interview_extraction_hashes",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("answer_refs", "array")
+                & db.json_is("model_call_ids", "array")
+                & db.json_is("counts", "object")
+                & db.json_is("action", "object", "null")
+                & db.json_is("fallback_actions", "array")
+                & db.json_is("failure", "object", "null"),
+                name="interview_extraction_json",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    status="applied",
+                    failure__isnull=True,
+                )
+                & ~Q(input_hash="")
+                & db.json_has_at_least("answer_refs", 1)
+                & db.json_has_at_least("model_call_ids", 1)
+                | Q(status="failed", failure__isnull=False),
+                name="interview_extraction_shape",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["trip", "status", "-created_at"], name="interview_extraction_latest"
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Extraction of {self.trip} ({self.status})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An extraction is written once and is not changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("An extraction is not removed on its own: it goes with a deleted trip.")

@@ -9,7 +9,7 @@ Reads the source of the three modules; needs neither the database nor a model.
 import ast
 import re
 
-from tests.test_architecture import _file_of, imports_of
+from tests.test_architecture import CELERY_ROOTS, ImportCollector, _file_of, imports_of
 
 MODULES = (
     "travelbook.interview.l3",
@@ -44,21 +44,72 @@ def source_of(module: str) -> str:
     return _file_of(module).read_text(encoding="utf-8")
 
 
+# The seam is said on pairs, not on bases: ``imports_of`` returns the base of
+# a ``from`` import as written, so ``from travelbook.jobs import services``
+# stands in the bases as ``travelbook.jobs`` and a check of bases lets it
+# pass -- and the bases drop the world outside the project, where ``celery``
+# and ``kombu`` live. The pairs say it exactly: no ``from travelbook import
+# jobs``, no ``from travelbook import gateway``, nothing under
+# ``travelbook.jobs`` or ``travelbook.gateway`` beyond the two interfaces,
+# and nothing of Celery. What a module will ask of the runner's services at
+# the jobs sync (the fence, ``jobs.services``) is deferred, and the deferral
+# list of ``docs/evidence/pr-13/README.md`` section 7 records it.
+THE_INTERFACES = {"travelbook.jobs.interface", "travelbook.gateway.interface"}
+THE_BASES_OF_THE_WORLD_OUTSIDE = {("travelbook", "jobs"), ("travelbook", "gateway")}
+
+
+def pairs_of(module: str) -> list[tuple[str, str | None]]:
+    """Every ``(base, imported name)`` pair the source imports, the world
+    outside the project included: ``imports_of`` keeps ``travelbook`` only."""
+    collector = ImportCollector(module)
+    collector.visit(ast.parse(source_of(module)))
+    return sorted({(base, name) for _, base, name, _ in collector.found})
+
+
+def assert_the_seam(module: str) -> None:
+    """No service of the runner and no service of the gateway beyond the two
+    interfaces, no import of the runner or the gateway as a whole, nothing
+    of Celery -- said on the pairs the module imports."""
+    imported = pairs_of(module)
+    forbidden = sorted(
+        (base, name)
+        for base, name in imported
+        if base.split(".")[0] in CELERY_ROOTS
+        or (base, name) in THE_BASES_OF_THE_WORLD_OUTSIDE
+        or (
+            base.startswith(("travelbook.jobs", "travelbook.gateway"))
+            and base not in THE_INTERFACES
+        )
+    )
+    assert forbidden == [], (module, forbidden)
+
+
 def test_the_module_of_l3_reaches_the_model_only_through_the_interfaces():
     """``interview.l3``, ``interview.planning`` and ``interview.l3_job`` import
     no service of the gateway and no service of the runner: the completer is
     an argument, a registry is an argument, and a job is what
-    ``jobs.interface`` hands over."""
+    ``jobs.interface`` hands over. The seam is said on pairs, so
+    ``from travelbook.jobs import services`` is read for what it is."""
     for module in MODULES:
-        imported = imports_of(source_of(module), module)
-        bases = {base for base, _name in imported}
-        assert not [
-            base
-            for base in bases
-            if base.startswith("travelbook.gateway") and base != "travelbook.gateway.interface"
-        ], module
-        assert not bases & {"travelbook.jobs.services", "travelbook.jobs.registry"}, module
-        assert not [base for base in bases if "celery" in base.lower()], module
+        assert_the_seam(module)
+
+
+def test_the_modules_of_l4_keep_the_same_seam():
+    """``interview.l4`` and ``interview.l4_job`` stand to the runner and the
+    gateway as the plan's modules do: no service of the gateway and no
+    service of the runner -- the completer is an argument
+    (``register_maker`` builds it where the first job needs it), a registry
+    is an argument, and a job is what ``jobs.interface`` hands over. The
+    generic map permits ``interview`` the runner and the gateway wholesale,
+    so the seam is said here, on pairs like the plan's: ``from travelbook
+    import jobs`` and ``from travelbook.jobs import services`` are read for
+    what they are, and ``celery`` and ``kombu`` are seen with them. What the
+    module docstring of ``l4_job`` promises of the jobs -- their public
+    services, the fence of the boundary's job, the checkpoint of a paid call
+    -- the jobs sync brings, and the test is narrowed to exactly that take
+    then (the deferral list of the evidence README, section 7)."""
+    for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
+        assert_the_seam(module)
 
 
 def test_knowledge_never_reaches_the_interview():

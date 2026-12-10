@@ -334,6 +334,9 @@ def test_valid_configuration_has_no_problems():
         # number below one.
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": "many"}),
         ("MAX_PROJECT_TOKENS: must be an integer", {"MAX_PROJECT_TOKENS": True}),
+        # The context budget of one call of L4: nothing to hold the input
+        # with is a deployment refused before it starts (A11, PR-13).
+        ("L4_INPUT_TOKENS", {"L4_INPUT_TOKENS": 0}),
         # The budget of one call of L2, the reserve its answer keeps and the
         # chunks its corpus may be split into (PR-09).
         ("L2_INPUT_TOKENS", {"L2_INPUT_TOKENS": 0}),
