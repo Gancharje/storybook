@@ -20,7 +20,8 @@ in force, or for a trip that already has its plan for the grouping it holds
 now under the versions in force, makes none -- and neither does a job whose
 input no rung of the compaction brings within the budget of one call. A late
 answer -- the revision moved on during the call -- is refused and nothing is
-stored; the reason is kept for the trip and the error goes on to the runner.
+kept for it: a conflict is no failure of the plan, and the error goes on to
+the runner.
 
 The branch of an interview (``l3_targeted``, PR-14) answers under the same
 contract; nothing here runs it.
