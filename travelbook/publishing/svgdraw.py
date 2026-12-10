@@ -15,7 +15,10 @@ base64 PNG the writer itself embedded, decoded locally. Nothing is fetched,
 nothing is rasterized through a foreign engine, and a document that carries
 anything outside the whitelist is refused with a named code
 (``svg_element``, ``svg_attribute``, ``svg_path``, ``svg_image`` ...), never
-skipped.
+skipped. A text run whose anchored extent leaves the viewBox is refused too
+(``svg_text_overflow``, before anything of the document is drawn): the
+project's own rule that overflow is never fixed by clipping holds for the
+vector drawings as it holds for the text slots.
 
 Coordinates: the document speaks millimetres, y growing downwards. The
 canvas state the caller gives is a rectangle whose local coordinates grow
@@ -63,6 +66,14 @@ _DATA_IMAGE = "data:image/png;base64,"
 # into before the draw is refused: the graphic is authored at the slot's
 # geometry; a real drift means the wrong component is in the slot.
 _SIZE_TOLERANCE = 0.02
+
+# How far a text run may leave the viewBox before the draw is refused
+# (``svg_text_overflow``): the writer's own allowance for the rounding of
+# its width estimate (the ``_AT_EDGE`` of ``artwork.graphics.svg``), whose
+# numbers come from the same pinned faces. Overflow is never fixed by
+# clipping (spec/04: "no clipping"), so the interpreter refuses before
+# anything of the document is drawn.
+_TEXT_EDGE_MM = 0.2
 
 
 class SvgRefused(ValueError):
@@ -557,6 +568,7 @@ def draw(
             if len(clip.children) != 1 or clip.children[0].tag != f"{{{NAMESPACE}}}rect":
                 raise SvgRefused("svg_element", "a clip path holds one rect")
             clips[clip.attrs.get("id", "")] = clip.children[0]
+    _check_text_extents(root, geometry, fonts, width, height, prefix)
     canvas.saveState()
     canvas.translate(x * PT_PER_MM, y * PT_PER_MM)
     collected = texts if texts is not None else []
@@ -932,6 +944,57 @@ def _curve(path, upper, group, current, last_control, relative, matrix, geometry
     lx, ly = _local(x, y, matrix, geometry)
     path.curveTo(lx1, ly1, lx2, ly2, lx, ly)
     return (x, y), control
+
+
+def _check_text_extents(root, geometry, fonts, width_mm, height_mm, prefix) -> None:
+    """Every text run of the document, before anything is drawn: a run whose
+    anchored extent leaves the viewBox is refused by name -- overflow is
+    never fixed by clipping (F9). The box of a run is the writer's own model
+    of where a line of glyphs lives: eight tenths of a size above the
+    baseline to two tenths below (``artwork.graphics.svg``), measured in the
+    face the run draws in."""
+    space = f"{{{NAMESPACE}}}"
+
+    def visit(element, matrix) -> None:
+        name = element.tag[len(space) :] if element.tag.startswith(space) else None
+        if name == "text":
+            _run_extent(element, matrix, geometry, fonts, width_mm, height_mm, prefix)
+        inner = matrix
+        if "transform" in element.attrs:
+            inner = matrix.then(_transform(element.attrs["transform"]))
+        for child in element.children:
+            visit(child, inner)
+
+    visit(root, _IDENTITY)
+
+
+def _run_extent(element, matrix, geometry, fonts, width_mm, height_mm, prefix) -> None:
+    content = element.text
+    if not content:
+        return
+    size = _length(element.attrs["font-size"])
+    family = element.attrs.get("font-family", "")
+    weight = element.attrs.get("font-weight", "normal")
+    style = element.attrs.get("font-style", "normal")
+    anchor = element.attrs.get("text-anchor", "start")
+    if anchor not in ("start", "middle", "end"):
+        raise SvgRefused("svg_attribute", f"{anchor!r} is no anchor the writer emits")
+    font_name, _font_file = fonts.face(family, weight, style)
+    size_pt = size * geometry[2]  # the document's millimetres to local points
+    width_pt = pdfmetrics.stringWidth(content, font_name, size_pt)
+    lx, ly = _local(_length(element.attrs["x"]), _length(element.attrs["y"]), matrix, geometry)
+    shift = {"start": 0.0, "middle": -width_pt / 2, "end": -width_pt}[anchor]
+    left, right = lx + shift, lx + shift + width_pt
+    top, bottom = ly - 0.8 * size_pt, ly + 0.2 * size_pt
+    box_w, box_h = width_mm * PT_PER_MM, height_mm * PT_PER_MM
+    edge = _TEXT_EDGE_MM * PT_PER_MM
+    if left < -edge or top < -edge or right > box_w + edge or bottom > box_h + edge:
+        raise SvgRefused(
+            "svg_text_overflow",
+            f"a text run of {prefix} draws outside its viewBox: "
+            f"{content[:40]!r} spans {left:.1f}..{right:.1f} of {box_w:.1f} pt "
+            f"and {top:.1f}..{bottom:.1f} of {box_h:.1f} pt",
+        )
 
 
 def _text(canvas, element, matrix, paint, alpha, fonts, texts, geometry) -> None:

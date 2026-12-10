@@ -129,6 +129,19 @@ truthing of ADR-0059 and PROGRESS is the lane's final move.
   renderer's document (I01-I09, V11, the whole icon vocabulary) and every
   decor placement of the library draws with no text extent outside its
   viewBox -- no writer refused, no stop.
+- F9: `svgdraw.draw` refuses a text run whose anchored extent leaves the
+  viewBox with `svg_text_overflow` BEFORE anything of the document is drawn
+  (a pre-pass over the tree; the run's box is the writer's own model, eight
+  tenths of a size above the baseline to two tenths below, measured in the
+  face the run draws in, with the writer's own 0.2 mm edge for the rounding
+  of its estimate). Red: `test_a_text_run_past_the_viewbox_is_refused_not_clipped`
+  (DID NOT RAISE -- the run drew, clipped by the slot). Green: renderer file
+  34 + pages 65 + services 13 + storage 42 + web 45, all passing; the
+  writers pass it (the F1(e) probe, and the whole-library renders: the two
+  reds the rule raised were the pages test's own synthetic "proben" label at
+  a fixed 6 mm inside an 11 mm slot -- the fixture now sizes its label to
+  the slot, the way the writers measure; no project writer clipped or
+  refused).
 
 ## Golden geometry: what the golden set is here
 

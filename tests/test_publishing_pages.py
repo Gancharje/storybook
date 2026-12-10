@@ -111,6 +111,18 @@ def single_choice_plan(template_id: str, variant_id: str) -> planner.BookPlan:
     )
 
 
+def _label_size_mm(width_mm: float) -> float:
+    """The size the fixture's label is set at so it fits its slot: the
+    interpreter refuses a text run that leaves the viewBox
+    (``svg_text_overflow``), so the fixture measures its own label the way
+    the writers measure theirs (the pinned face, ReportLab's metrics)."""
+    from reportlab.pdfbase import pdfmetrics
+
+    name = render._registered("lato/Lato-Regular.ttf")
+    at_six = pdfmetrics.stringWidth("proben", name, 6.0 * render.PT_PER_MM) / render.PT_PER_MM
+    return min(6.0, max(1.5, (width_mm - 2.0) * 6.0 / at_six))
+
+
 def fills_of(plan: planner.BookPlan) -> dict[str, render.Fill]:
     """One synthetic fill per placed candidate, of the slot's own kind: the
     sample words for text, a plain 3000 x 2000 picture for a raster, a
@@ -135,7 +147,8 @@ def fills_of(plan: planner.BookPlan) -> dict[str, render.Fill]:
                     f'<rect x="1" y="1" width="{max(w - 2, 1):g}" height="{max(h - 2, 1):g}" '
                     'fill="#f7f4ee" stroke="#32302c" stroke-width="0.4"/>'
                     f'<text x="{w / 2:g}" y="{h / 2:g}" '
-                    'font-family="Lato, Noto Serif, sans-serif" font-size="6" '
+                    'font-family="Lato, Noto Serif, sans-serif" '
+                    f'font-size="{_label_size_mm(w):g}" '
                     'text-anchor="middle" fill="#32302c">proben</text></svg>'
                 )
                 fills[placement.candidate_id] = render.Fill(kind="vector", svg=document)

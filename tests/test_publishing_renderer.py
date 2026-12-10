@@ -562,6 +562,21 @@ def test_every_vector_renderer_s_drawing_draws_through_the_interpreter(component
         assert 0.92 in _alpha_states(pdf, "/ca")
 
 
+def test_a_text_run_past_the_viewbox_is_refused_not_clipped():
+    """A text run whose anchored extent leaves the viewBox is refused by
+    name before anything of the document is drawn -- overflow is never
+    fixed by clipping, the owner's rule the slots already keep (F9)."""
+    overflowing = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="30mm" viewBox="0 0 60 30">'
+        '<rect x="1" y="1" width="58" height="28" fill="#f7f4ee"/>'
+        '<text x="5" y="20" font-family="Lato, Noto Serif, sans-serif" font-size="6" '
+        'text-anchor="start" fill="#32302c">' + "proben" * 30 + "</text></svg>"
+    )
+    with pytest.raises(svgdraw.SvgRefused) as caught:
+        _draw(document=overflowing)
+    assert caught.value.code == "svg_text_overflow"
+
+
 # -- the ACTUAL pages --------------------------------------------------------
 
 
