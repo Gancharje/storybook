@@ -216,7 +216,7 @@
       "purpose": "the follow-up gate of the ninth round's records, run B (01:08) on head 1fc8c86, the one repair: six objects in 734 output tokens, but the first key written as )asset_id -- a stray leading character on the first key of an object, the same class as the -asset_id of the ninth round's run 1",
       "model": "google:gemma@4-31b",
       "run": 7, "head": "1fc8c86", "snapshot_version": "1.1-candidate-2026-12-05",
-      "observed": "invalid_output; the job refused invalid_contract -- the stray leading character is PR-32's calibration item (2 of the 15 recorded answers of the live runs)",
+      "observed": "invalid_output; the job refused invalid_contract -- the stray leading character is PR-32's calibration item (3 of the 15 recorded answers of the live runs)",
       "evidence": ["docs/evidence/pr-08/README.md"]
     }
   ]

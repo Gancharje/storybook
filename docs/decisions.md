@@ -1567,7 +1567,10 @@ the integration has a contract to be checked against.
    evidence row each (the `original_text` or `original_data` as the model
    gave it), and the component requests the answer asked for, all written
    once in the revision in force. The result a job keeps holds identifiers
-   and the mapping of the response's local IDs, no text of the analysis.
+   and the mapping of the response's local IDs, no text of the analysis —
+   item 3's checkpoint is the one exception: the whole answer, not a digest
+   of it, held until the job succeeds, and for good on a job that never
+   commits.
 2. The reuse key is `(trip, asset_ref, content_hash, prompt_version,
    config_version)`; the prompt version is the SHA-256 of the copied runtime
    prompts, the config version digests the schema, the component registry,
@@ -1839,10 +1842,13 @@ photo and its analysis (the run-by-run table and the evidence:
     the 15 — run 1's two (as `-asset_id` and as `-local_id`) and run B's
     repair (as `)asset_id`); calibration on real photographs (G2) waits for
     the owner's set. The consequence for PR-32's calibration: on the
-    snapshot's default L1 model, 2 of the 7 calls of the ninth round's gate
-    ended FAILED `invalid_contract`, and a retry cannot re-ask — the job
+    snapshot's default L1 model, 2 of the 4 jobs that called ended FAILED
+    `invalid_contract` (5 of the 7 paid attempts were refused — the four of
+    the two failed jobs, and run 5's first, mended by its repair), and a
+    retry cannot re-ask — the job
     ends `attempts_exhausted` (`gateway/completer.py`, the 422 branch) —
     such a photo stays unanalysed until a new revision analyses it again.
+    With runs A and B, 3 of the 6 jobs that called.
 
 *Amended in the tenth round.* The stage `PR-08` (cap 0.10) was created by
 the Lead on 2026-12-09 inside the owner-authorized total of 5.00 USD — the

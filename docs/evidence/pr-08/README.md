@@ -290,11 +290,13 @@ on `70354c6` (as `-asset_id` and as `-local_id`; the first element of
 `observations` and of `objects` was not an object either, and the raw text
 was not kept: the gate keeps nothing of an answer) and run B's repair on
 `1fc8c86` (as `)asset_id`); calibration on real photographs (G2), none of
-this drawn set being one. On the snapshot's default L1 model, 2 of the 7
-calls of the ninth round's gate ended FAILED `invalid_contract`, and a
-retry cannot re-ask (`attempts_exhausted`, the 422 branch of
-`gateway/completer.py`) — such a photo stays unanalysed until a new
-revision analyses it again.
+this drawn set being one. On the snapshot's default L1 model, 2 of the 4
+jobs that called ended FAILED `invalid_contract` (5 of the 7 paid attempts
+were refused — the four of the two failed jobs, and run 5's first, mended
+by its repair), and a retry cannot re-ask (`attempts_exhausted`, the 422
+branch of `gateway/completer.py`) — such a photo stays unanalysed until a
+new revision analyses it again. With runs A and B, 3 of the 6 jobs that
+called.
 
 The money of the ninth round and its follow-up: eleven settled calls —
 0.00205148 USD on `70354c6` (entries `L-0013` … `L-0019`; run 2 made no
