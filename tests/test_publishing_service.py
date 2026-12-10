@@ -347,9 +347,7 @@ def test_a_ready_raster_request_plans_with_the_pixels_of_its_asset(world, trip, 
     assert (candidate.width_px, candidate.height_px) == (3000, 2000)
 
 
-def test_a_ready_raster_candidate_is_sized_by_the_components_own_geometry(
-    world, trip, layout_book
-):
+def test_a_ready_raster_candidate_is_sized_by_the_components_own_geometry(world, trip, layout_book):
     """A ready candidate's pixels are its component's own geometry -- the
     produced file, as the catalog measured it, never the source photo's
     size: the crop of a 3000 × 2000 source is 1800 × 1200, and that is

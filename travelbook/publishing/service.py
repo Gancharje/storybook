@@ -292,9 +292,7 @@ def _schedule_produce(trip, plan, book: planner.BookPlan) -> tuple[planner.Block
     from travelbook.artwork import production
     from travelbook.catalog import lifecycle
 
-    rows = {
-        str(row.id): row for row in catalog.requests_of_revision(trip.pk, plan.revision_id)
-    }
+    rows = {str(row.id): row for row in catalog.requests_of_revision(trip.pk, plan.revision_id)}
     blocks: list[planner.Block] = []
     for order in book.produce:
         row = rows.get(_ident_of(order.candidate_id))
