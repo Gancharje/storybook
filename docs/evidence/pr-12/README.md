@@ -308,6 +308,62 @@ The screenshots are in `browser/` beside this file:
 | `en-360-chip-selected.png` | a checked chip: the thicker edge and the bold words |
 | `en-1280-start.png` | the first stage at 1280 px, English |
 | `ru-360-barrier.png` | the barrier screen at 360 px |
+| `final-ru-1280-start.png` | the first stage at 1280 px on `d8192bef`, Russian: the heading focused, three chips, one skip button, the story's disclosure |
+| `final-ru-1280-guard.png` | the guard asking about the story's words, with its two buttons; a chip selected |
+| `final-ru-1280-hero.png` | the third stage at 1280 px with the second photo chosen |
+| `final-en-360-start.png` | the first stage at 360 px on `3faa84eb`, English |
+| `final-en-360-dropped-note.png` | "Your story is saved." and, above it, the note of the button that was not sent — without buttons |
+| `final-en-360-hero.png` | the third stage at 360 px, the second photo chosen |
+| `final-en-360-finished-story-kept.png` | the finished screen holding the story's words, the story open |
+
+The pass of the final head (2026-12-10, 20:54–21:04 MSK), by the Lead: the
+Russian page at 1280 px on `d8192bef`, then — after a fix the pass found —
+the English page at 360 px on `3faa84eb`, the head that merges; each on a
+server started afresh (the scripted session is one object); the POSTs are
+read in the server's log, and where focus lands is read from the page.
+
+- **A story typed together with an answer is not lost.** On the last stage
+  (a cue and the story both on the screen) words were typed in the answer's
+  field and in the story, then "Save story" was pressed. The guard asked
+  about the answer's words; "Save text" sent the answer — the interview was
+  complete, "Answered 4 · Remaining 0" — and the finished screen holds the
+  story's words in the story's field, the story open
+  (`final-en-360-finished-story-kept.png`; the same was seen in Russian at
+  1280 px on `d8192bef`).
+- **The guard and its note.** Words typed in the story, then "Continue":
+  the guard "Your text in “Your story” is not saved yet." appears with its
+  text focused and its two buttons; "Save text" makes one POST to the
+  story, and the next screen says "Your story is saved." (focused) and "The
+  button “Continue” was not sent — press it again."
+  (`final-ru-1280-guard.png`, `final-en-360-dropped-note.png`.) Found on
+  `d8192bef`: under that note the two buttons of the guard were still
+  drawn, and did nothing there. Hidden since `3faa84eb`, and seen hidden on
+  `3faa84eb` (`display: none`; the visible buttons of that screen: Sign
+  out, Stop the interview, Continue, Skip this question, Save story).
+- **Two clicks in one task: one POST, one stage.** "Skip this question"
+  pressed twice from one task on the second stage: one POST in the log and
+  the third stage on the screen — in both passes.
+- **Stop and resume.** "Stop the interview": one POST, the stopped screen
+  with "The interview is stopped" focused; "Resume the interview": one
+  POST, the question returns with its heading focused.
+- **The hero.** The second photo chosen on the third stage, then
+  "Continue": one POST, the fourth stage (`final-ru-1280-hero.png`,
+  `final-en-360-hero.png`; three tiles of 142 × 107 at 360 px).
+- **No horizontal overflow at 360 px** on the first stage, the hero stage
+  and the finished screen, nor at 1280 px: the document is as wide as the
+  viewport. The script is loaded with `defer`. The focusable elements of the
+  second stage at 360 px stand in this order: the link of the site, Sign
+  out, Stop the interview, Back to the trip, the four chips, Continue, Skip
+  this question, the story's summary, Save story. Not done in this pass: a
+  walk with Tab and Enter (the earlier passes did it).
+- The requests of each pass in the server's log, each followed by one GET:
+  Russian — story, answer, answer, answer, answer (five POSTs); English —
+  stop, resume, story, answer, answer, answer, answer (seven).
+
+Recorded, not changed here: the `<html>` of the English page carries
+`lang="en"` (read once; the content of the interview carries its own `lang`
+— a known low, ADR-0041); no favicon is served — the only error of the
+browser's console in the whole pass is a 404 of `favicon.ico`.
 
 To repeat: serve a detached working copy of the head with the stand-in in
 place of `interview.services`, sign in, and read the POSTs in the server's
@@ -378,6 +434,13 @@ base `f546b3c5` with `main` `62685bf0` (the change of CI) merged first:
 - By the Lead, `94701ebc`: the notice of a mixed answer, which no code set
   any more, is gone with its branch and its words; the comment of the
   notices says what the barriers say.
+- By the Lead, `3faa84eb`, found in the browser pass (the section above):
+  the note of a button that was not sent came with the guard's two buttons,
+  which have an errand only on the screen that asked about unsaved words —
+  on the screen that follows they did nothing. They are hidden under that
+  note now; a ninth check of the script holds it
+  (`test_the_dropped_note_shows_no_buttons_that_do_nothing`: RED before the
+  change — one failed, eight passed — green after).
 
 On the head after the merges, `d1d8c730` (20:46):
 
@@ -388,14 +451,14 @@ bash lanes/t2.sh E tests/test_web_interview.py tests/test_api_interview.py
      → 285 passed in 36.14 s                                       exit 0
 ```
 
-(256 on `603102e`.) `ruff check .` and `ruff format --check .` → clean (317
+(256 on `603102e`.) With `94701ebc` and `3faa84eb`, on the head that merges:
+the same seven files → 286 passed in 34.53 s, exit 0. `ruff check .` and `ruff format --check .` → clean (317
 files); `makemigrations --check --dry-run` → no changes;
 `python -I tools/test_check_engineering_kit.py` → OK;
 `python -I tools/check_engineering_kit.py .` → PASS; `node --check
 travelbook/web/static/web/interview.js` → exit 0; `python tools/check_pins.py`
-→ OK — all exit 0. After `94701ebc` the three files of the page and the
-script → 148 passed, exit 0. The full suite: in CI, on the head that is
-pushed.
+→ OK — all exit 0 (run on `d1d8c730`, and ruff and the script's parse again
+after `3faa84eb`). The full suite: in CI, on the head that is pushed.
 
 No model call and no paid call: the page and the endpoint make none, the
 tests run against the stand-in and the real session offline, and the money

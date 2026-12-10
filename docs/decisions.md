@@ -2968,7 +2968,9 @@ mirrored the old stand-in follow it. The real walk reads the hero the
 person chose back from the rows, and proves against the real session that
 the page strips what the session refuses. The checks of the script match
 whole statements (`tests/test_interview_script.py`), and CI parses the
-script (`node --check`).
+script (`node --check`). The Lead's pass in a browser found one thing more:
+under the note of a button that was not sent the guard's two buttons were
+drawn, and did nothing on that screen — they are hidden under the note now.
 
 Not done here, and owed. The check of the phase of the trip at the entry
 points of the interview (ADR-0040, item 16) cannot be bound on this base:
