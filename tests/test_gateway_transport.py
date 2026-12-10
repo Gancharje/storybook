@@ -46,6 +46,10 @@ ANSWERS = Path(__file__).resolve().parent / "fixtures" / "gateway" / "answers"
 # A stand-in for the provider credential in tests: constant, uniform, not a key.
 STAND_IN_KEY = "stand-in-" + "x" * 24
 BASE = "https://provider.invalid/v1"
+# The address the HTTP step of the image road may post to (F3): the host of
+# the snapshot's api_base. The step is exercised directly, with its opener
+# replaced, so nothing opens a socket to it.
+ROAD_BASE = "https://api.runware.ai/v1"
 # What the provider's error body says: it must never reach an error's text.
 BODY = "PROVIDER-BODY-SECRET do not show"
 
@@ -458,18 +462,26 @@ def test_a_redirect_is_an_answer_not_a_hop(monkeypatch):
     pin, which held that a redirect to a foreign host is followed."""
     opener, road = _redirect_opener("https://mirror.provider.invalid/v1")
     monkeypatch.setattr(transport, "_opener", opener)
-    status, body = transport._urllib_post(BASE, {}, b"{}", 7.0)
+    status, body = transport._urllib_post(ROAD_BASE, {}, b"{}", 7.0)
     assert (status, body) == (302, b"")
-    assert road.asked == [BASE]  # one request only; no hop was built
+    assert road.asked == [ROAD_BASE]  # one request only; no hop was built
     with pytest.raises(TransportError) as ended:
         transport._document(status, body)
     assert ended.value.category == "protocol"
 
 
 def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monkeypatch):
-    """The step that posts opens with the module's own opener -- the one
-    whose redirect handler checks every hop -- and never with the global
-    ``urllib.request.urlopen``, which would follow a redirect unchecked."""
+    """The step that posts opens with the module's own opener -- and the
+    pin is on the REAL one: the opener the module built itself carries the
+    checked redirect handler, whose every 3xx is an answer and never a hop.
+    The step never opens with the global ``urllib.request.urlopen``."""
+    # (made exact) The module's own opener, as it stands before any swap.
+    handlers = [
+        handler
+        for handler in transport._opener.handlers
+        if isinstance(handler, transport._CheckedRedirect)
+    ]
+    assert handlers, "the module's own opener must hold the checked redirect handler"
 
     class Answer:
         status = 200
@@ -495,9 +507,9 @@ def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monk
 
     monkeypatch.setattr(transport, "_opener", Opener())
     monkeypatch.setattr(urllib.request, "urlopen", no_global_urlopen)
-    status, body = transport._urllib_post(BASE, {}, b"{}", 7.0)
+    status, body = transport._urllib_post(ROAD_BASE, {}, b"{}", 7.0)
     assert (status, body) == (200, b"{}")
-    assert asked == [(BASE, 7.0)]  # the opener was the one asked, with the timeout
+    assert asked == [(ROAD_BASE, 7.0)]  # the opener was the one asked, with the timeout
 
 
 # --- How what comes back is classified -----------------------------------------------------

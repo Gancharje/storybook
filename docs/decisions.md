@@ -1975,8 +1975,9 @@ may have queued a task, so a retry is never safe on its own.
    class can pay (`PAID`) is not wrapped by `make_art_caller` without a
    budget guard: the wrapping itself is refused (`ConfigError`), as
    `make_completer` refuses it. The guard is told nothing of an attempt it
-   refused — it reserved nothing. Tests prove it with `urlopen` and
-   `socket.socket` replaced by alarms.
+   refused — it reserved nothing. Tests prove it with `socket.socket`
+   replaced by an alarm; the road's HTTP step is the module's own opener,
+   so patching the global `urlopen` would stand guard over nothing.
 9. **The gate.** `manage.py art_probe --live --stage PR-22` makes the four
    smokes of the card — FLUX text, FLUX edit, Qwen text, Qwen edit, the
    Qwen ones only with the route confirmed — every call reserved and

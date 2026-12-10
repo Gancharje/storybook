@@ -13,8 +13,6 @@ import importlib
 import io
 import json
 import struct
-import urllib.error
-import urllib.request
 import uuid
 import zlib
 from contextlib import nullcontext
@@ -26,6 +24,7 @@ import pytest
 from django.db import transaction
 from django.utils import timezone
 from PIL import Image as PillowImage
+from PIL import PngImagePlugin
 
 from travelbook.core import provenance
 from travelbook.core.errors import UNPROCESSABLE, ApiError
@@ -809,7 +808,9 @@ def test_a_task_that_was_submitted_never_ends_not_run(settings, tmp_path, trip, 
     """H2, through the road: the provider accepted the submit, then every
     poll is refused with a 429. The attempt ends of unknown fate -- the
     estimate stays held, the row is never settled at zero, and no second
-    task is made for it."""
+    task is made for it. The category is driven directly: the deadline is
+    one the three failures cannot outlive, so what maps the refusal to the
+    deadline's unknown is the conversion itself, on any machine."""
     configure(settings, tmp_path)
     settings.RUNWARE_API_KEY = SENTINEL
 
@@ -824,7 +825,7 @@ def test_a_task_that_was_submitted_never_ends_not_run(settings, tmp_path, trip, 
         http=http,
         submit_timeout=2.0,
         poll_timeout=1.0,
-        poll_deadline=0.05,
+        poll_deadline=10.0,
         poll_interval=0.01,
     )
     monkeypatch.setattr("time.sleep", lambda seconds: None)
@@ -934,6 +935,12 @@ def test_a_picture_that_is_not_a_png_is_refused_and_stored_nowhere(settings, tmp
     (call,) = ModelCall.objects.all()
     assert (call.status, call.error_category) == (Status.FAILED, "invalid_output")
     assert D(call.actual_cost_usd) == D("0.00400000")  # made and billed all the same
+    # (made exact) The money moved and the refused output is not an accepted
+    # one: the ledger's spend and the report's count say so.
+    ledger = BudgetLedger.objects.get(singleton=1)
+    assert ledger.spent_usd == D("0.00400000") and ledger.unknown_usd == 0
+    (group,) = budget.report()["by_operation_and_model"]
+    assert group["accepted_outputs"] == 0
     assert budget.accepted("art_edit", digest_of(), job_id=None) is None
     assert budget.unended() == []  # the cost is known; no person must end it
     stored = [item for item in Path(settings.MEDIA_ROOT_PRIVATE).rglob("*") if item.is_file()]
@@ -986,6 +993,9 @@ def test_a_decompression_bomb_is_refused(settings, tmp_path, trip, guard):
     with pytest.raises(ApiError) as raised:
         ask(road(scripted, guard=guard), trip=trip)
     assert raised.value.code == art.INVALID_OUTPUT
+    # (made exact) The bomb's own refusal, and not the size rule the declared
+    # 30000 x 30000 would trip anyway: the picture never decoded at all.
+    assert "does not decode" in raised.value.message
 
 
 @pytest.mark.parametrize(
@@ -1011,9 +1021,17 @@ def test_what_the_road_returns_is_pixels_without_the_provider_s_metadata(
 ):
     """Ruling 5: the gateway stores nothing. The road hands the validated
     bytes back, and the caller stores them under the trip's prefix; the
-    bytes are the pixels alone, nothing the provider put around them."""
+    bytes are the pixels alone, nothing the provider put around them. (Made
+    exact: the provider's answer itself carries text chunks and a profile,
+    so the empty info of the returned bytes is the stripping, not an
+    answer that had none.)"""
     configure(settings, tmp_path)
-    scripted = ScriptedImages(answer(png_bytes(*FLUX_SIZE)))
+    marked = PillowImage.new("RGB", FLUX_SIZE)
+    notes = PngImagePlugin.PngInfo()
+    notes.add_text("Comment", "the provider put this here")
+    buffer = io.BytesIO()
+    marked.save(buffer, "PNG", pnginfo=notes, icc_profile=b"the profile the provider sent")
+    scripted = ScriptedImages(answer(buffer.getvalue()))
     artwork = ask(road(scripted, guard=guard), trip=trip)
     assert hashlib.sha256(artwork.png).hexdigest() == artwork.content_hash
     with PillowImage.open(io.BytesIO(artwork.png)) as read:
@@ -1115,7 +1133,9 @@ def test_the_disabled_mode_makes_no_transport_and_no_socket(settings, tmp_path, 
 
     monkeypatch.setattr(gateway_transport, "RunwareTransport", no_transport)
     monkeypatch.setattr(budget, "BudgetGuard", no_transport)
-    monkeypatch.setattr(urllib.request, "urlopen", no_socket)
+    # The road's HTTP step is the module's own opener -- patching the global
+    # ``urlopen`` would stand guard over nothing (made exact): the socket
+    # alarm is the one that can fire.
     monkeypatch.setattr("socket.socket", no_socket)
     with pytest.raises(ApiError) as raised:
         art.make_art_caller()

@@ -403,12 +403,25 @@ def test_a_url_instead_of_the_asked_bytes_is_refused(live_settings):
 # --- How a failure is categorised ----------------------------------------------------------
 
 
-@pytest.mark.parametrize("status", [400, 401, 403, 429, 500, 503])
-def test_a_status_of_the_submit_is_one_category(live_settings, status):
+@pytest.mark.parametrize(
+    ("status", "category"),
+    [
+        (400, "bad_request"),
+        (401, "refused"),
+        (403, "refused"),
+        (429, "rate_limited"),
+        (500, "server_error"),
+        (503, "overloaded"),
+    ],
+)
+def test_a_status_of_the_submit_is_one_category(live_settings, status, category):
+    """The exact category a submit's status ends the attempt with, named
+    here and not compared with the function that produces it: the pin is on
+    the rule, never on the spelling of the code that holds it."""
     http = FakeHttp((status, b'{"errors": [{"code": "whatever"}]}'))
     with pytest.raises(TransportError) as ended:
         made(http).infer_image(flux_request())
-    assert ended.value.category == transport._category(status)
+    assert ended.value.category == category
 
 
 def test_the_provider_s_body_never_reaches_the_error(live_settings):
@@ -562,10 +575,13 @@ def test_the_deadline_ends_the_polling_even_when_the_polls_keep_failing(live_set
 def test_after_a_submit_nothing_not_run_escapes_the_poll(live_settings, steps):
     """H2: the task was accepted -- the submit answered. A poll that cannot
     finish, whatever it answers with, leaves the fate of the task unknown:
-    it never comes out as a rate limit or a refusal that ran nothing."""
+    it never comes out as a rate limit or a refusal that ran nothing. The
+    categories are driven directly -- the deadline here is one the three
+    failures cannot outlive, so what maps them to the deadline's unknown is
+    the conversion itself, on any machine."""
     http = FakeHttp(ok(acknowledged()), *steps)
     with pytest.raises(TransportError) as ended:
-        made(http).infer_image(flux_request())
+        made(http, poll_deadline=10.0).infer_image(flux_request())
     assert ended.value.category == "timeout"
     # The polls were the only requests after the submit: never a second one.
     assert all(
