@@ -22,16 +22,18 @@ reads. What is pinned here:
 """
 
 import copy
+import threading
 import uuid
 
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import connection, transaction
 
 from tests import handoff, jobs_standin
 from tests import test_editorial_written as written
 from tests.test_editorial_review import write_the
+from travelbook.core.errors import ApiError
 from travelbook.editorial import services as editorial
 from travelbook.jobs import registry as job_registry
 from travelbook.publishing import service
@@ -610,3 +612,85 @@ def test_the_profile_of_the_layout_is_not_the_segmentation_cache(written_book, m
     monkeypatch.setattr(segmentation, "available", lambda: asks.append(1) or True)
     row = service.prepare_layout(written_book.trip)
     assert asks == [], "the layout's profile must not read the machine's cache"
+
+
+def test_a_job_for_a_revision_that_is_no_longer_in_force_is_refused(world, trip):
+    """M5: the handler checks the job's revision FIRST. A job made for the
+    revision the trip already left is refused with the conflict -- nothing
+    of a late delivery is planned against the plan in force, whether or not
+    a row of the trip's new revision could be stored (M5)."""
+    the_capped_revision(trip, 80)
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    job = jobs_standin.Job(trip, "prepare_layout", {"script": "latin"}, 1, key={})
+    with pytest.raises(ApiError) as caught:
+        service.handle(job)
+    assert caught.value.status == 409
+    assert BookPlan.objects.count() == 0
+
+
+def test_an_incomplete_manuscript_is_refused_the_layout(world, trip):
+    """M5: a layout is refused unless the manuscript in force is complete
+    -- every unit with text specs has a write in force, or the conflict is
+    named and nothing is planned and nothing is stored."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    book.write(written.the_first(), "u01")
+    with pytest.raises(ApiError) as caught:
+        service.prepare_layout(trip)
+    assert caught.value.status == 409
+    assert BookPlan.objects.count() == 0
+
+
+def test_two_deliveries_of_the_layout_at_once_make_one_row(written_book):
+    """M5: a double delivery of the prepare-layout job is one row. The
+    delivery that loses the race is answered from the row in force --
+    ``IntegrityError`` handled as ``editorial.services.apply_plan`` does --
+    never an unhandled collision."""
+    trip = written_book.trip
+    job = jobs_standin.Job(
+        trip, "prepare_layout", {"script": "latin"}, trip.current_revision, key={}
+    )
+    both_here = threading.Barrier(2)
+    outcome = {}
+
+    def deliver(name):
+        try:
+            both_here.wait(timeout=30)
+            outcome[name] = service.handle(job)
+        except Exception as error:  # reported by the assertions below
+            outcome[name] = repr(error)
+        finally:
+            # Each thread has its own connection; the teardown needs them closed.
+            connection.close()
+
+    first = threading.Thread(target=deliver, args=("first",))
+    second = threading.Thread(target=deliver, args=("second",))
+    first.start()
+    second.start()
+    first.join(60)
+    second.join(60)
+    assert not first.is_alive() and not second.is_alive()
+
+    assert BookPlan.objects.count() == 1, outcome
+    manifests = [value for value in outcome.values() if isinstance(value, dict)]
+    assert len(manifests) == 2, outcome
+    assert manifests[0]["manifest_hash"] == manifests[1]["manifest_hash"]
+
+
+def test_a_repair_of_the_manuscript_plans_the_layout_again_into_a_new_row(world, trip):
+    """M5: the identity of a layout is the manuscript it was built from. A
+    repair of the manuscript in force -- a new write superseding the old
+    one, the same plan -- plans the layout again into a NEW row: the new
+    row names the one it replaces as superseded, the row that is in force
+    is the new one, and the old manifest never answers again."""
+    book = written.Book(world, trip, written.sparse_plan(), written.a_sparse_snapshot())
+    write_the(book)
+    first = service.prepare_layout(trip)
+    assert len(first.manuscript_ids) == 2  # the two writes in force
+    book.write(written.the_second(), "u02")
+    second = service.prepare_layout(trip)
+    assert second.pk != first.pk
+    assert second.supersedes_id == first.pk
+    assert second.manuscript_ids != first.manuscript_ids
+    in_force = BookPlan.objects.filter(plan=first.plan, superseded_by__isnull=True).first()
+    assert in_force == second

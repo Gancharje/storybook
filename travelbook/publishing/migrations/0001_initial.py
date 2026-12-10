@@ -30,6 +30,17 @@ class Migration(migrations.Migration):
                 ("input_hash", models.CharField(max_length=64)),
                 ("manifest_hash", models.CharField(max_length=64)),
                 ("manifest", models.JSONField()),
+                ("manuscript_ids", models.JSONField(default=list)),
+                (
+                    "supersedes",
+                    models.ForeignKey(
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="superseded_by",
+                        to="publishing.bookplan",
+                    ),
+                ),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 (
                     "plan",
@@ -78,7 +89,16 @@ class Migration(migrations.Migration):
                         ),
                         name="publishing_book_plan_hashes",
                     ),
-                    models.UniqueConstraint(fields=("plan",), name="publishing_book_plan_plan"),
+                    models.UniqueConstraint(
+                        fields=("plan",),
+                        condition=models.Q(("supersedes__isnull", True)),
+                        name="publishing_book_plan_plan",
+                    ),
+                    models.UniqueConstraint(
+                        fields=("supersedes",),
+                        condition=models.Q(("supersedes__isnull", False)),
+                        name="publishing_book_plan_supersedes",
+                    ),
                 ],
             },
         ),

@@ -5,9 +5,10 @@ units from the records that exist -- the visual requests of the catalog
 (``catalog.ComponentRequest`` rows of this revision), the written texts of
 the manuscript (ready components), the protected references of the plan --
 runs the pure planner (``travelbook.publishing.planner``) and stores the
-manifest (``publishing.BookPlan``). One editorial plan is laid out once: a
-redelivered job, or a second ask, is answered from the stored row without
-planning again.
+manifest (``publishing.BookPlan``). One editorial plan and one manuscript
+in force are laid out once: a redelivered job, or a second ask on the same
+manuscript, is answered from the stored row without planning again; a
+repair of the manuscript plans a new row, the one it supersedes named.
 
 What is produced is decided here and only here: for every placement the
 chosen layout asks for and no component fills, the production of the
@@ -41,7 +42,7 @@ from dataclasses import replace
 from typing import Any
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
 from travelbook.artwork import capabilities
 from travelbook.catalog import lifecycle
@@ -49,7 +50,7 @@ from travelbook.catalog import refs as catalog_refs
 from travelbook.catalog import services as catalog
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import Ref
-from travelbook.editorial import services as editorial
+from travelbook.editorial import manuscript, services as editorial
 from travelbook.jobs.interface import Job
 from travelbook.trips import services as trips
 from travelbook.publishing import matcher, planner
@@ -246,10 +247,20 @@ def prepare_layout(
     job_id=None,
     profile: capabilities.Profile | None = None,
 ) -> BookPlan:
-    """The layout of the plan in force, stored once. The production of the
-    not-ready placements is asked for in the same transaction, before the
-    row is written: the manifest records what was chosen and what the door
-    refused, and the jobs go out at the commit that made them.
+    """The layout of the plan and the manuscript in force, stored once.
+    The production of the not-ready placements is asked for in the same
+    transaction, before the row is written: the manifest records what was
+    chosen and what the door refused, and the jobs go out at the commit
+    that made them.
+
+    The revision is read from the database (never from a stale instance of
+    the caller), and the layout is refused while the manuscript in force is
+    not complete: nothing is laid out that does not show the whole book
+    that was written. A layout is the fact of the manuscript it was built
+    from -- ``manuscript_ids`` names the writes in force, in the order of
+    the plan -- and the row answers exactly while the manuscript in force
+    is the one it was built for: a repair of the manuscript plans again
+    into a new row, the row that was in force so far superseded.
 
     The cap of the book is the revision's own limit -- the snapshot the
     revision was made under (``trips.limits_of``), never whatever the
@@ -265,6 +276,7 @@ def prepare_layout(
             422,
             retryable=False,
         )
+    trip.refresh_from_db()
     revision_number = trip.current_revision
     if plan.revision.number != revision_number:
         raise conflict(
@@ -279,9 +291,23 @@ def prepare_layout(
             "The replan budget of the revision is used up; the layout is not planned again.",
             {"plan_number": plan.number, "max_replans": settings.L5_MAX_REPLANS},
         )
-    earlier = BookPlan.objects.filter(plan=plan).first()
-    if earlier is not None:
-        return earlier
+    manuscript_view = manuscript.manuscript_view_of(trip, plan)
+    if not manuscript_view["complete"]:
+        # Nothing is laid out that the manuscript in force does not stand
+        # for: every unit with text specs has a write in force, or the
+        # layout is refused with the conflict named (M5).
+        raise conflict(
+            "The manuscript in force is not complete; the layout cannot be planned.",
+            {"revision": revision_number},
+        )
+    manuscript_ids = [
+        entry["manuscript_id"]
+        for entry in manuscript_view["units"]
+        if entry["manuscript_id"] is not None
+    ]
+    in_force_row = BookPlan.objects.filter(plan=plan, superseded_by__isnull=True).first()
+    if in_force_row is not None and in_force_row.manuscript_ids == manuscript_ids:
+        return in_force_row
     units = planned_units(plan, script=script)
     book = planner.plan_book(
         units,
@@ -297,18 +323,35 @@ def prepare_layout(
         if refusals:
             book = replace(book, blocks=(*book.blocks, *refusals))
     manifest = book.as_manifest()
-    row = BookPlan.objects.create(
-        trip=trip,
-        revision=plan.revision,
-        plan=plan,
-        job_id=job_id,
-        page_count=book.page_count,
-        blocked=book.blocked,
-        input_hash=book.input_hash,
-        manifest_hash=manifest["manifest_hash"],
-        manifest=manifest,
-    )
-    return row
+    try:
+        # The row is written in its own atomic block: when the insert
+        # collides, the collision rolls back to this block's savepoint and
+        # the transaction of the caller stays usable for the answer below.
+        with transaction.atomic():
+            row = BookPlan.objects.create(
+                trip=trip,
+                revision=plan.revision,
+                plan=plan,
+                job_id=job_id,
+                page_count=book.page_count,
+                blocked=book.blocked,
+                input_hash=book.input_hash,
+                manifest_hash=manifest["manifest_hash"],
+                manifest=manifest,
+                manuscript_ids=manuscript_ids,
+                supersedes=in_force_row,
+            )
+        return row
+    except IntegrityError:
+        # Two deliveries of one prepare-layout job raced: one of them
+        # stored the row, and the delivery that lost the race is answered
+        # from the row in force, whatever its input says now -- the pattern
+        # of ``editorial.services.apply_plan``. If no row answers, the
+        # collision is something else, and it is raised.
+        earlier = BookPlan.objects.filter(plan=plan, superseded_by__isnull=True).first()
+        if earlier is not None:
+            return earlier
+        raise
 
 
 def _schedule_produce(trip, plan, book: planner.BookPlan) -> tuple[planner.Block, ...]:
@@ -357,8 +400,13 @@ def _schedule_produce(trip, plan, book: planner.BookPlan) -> tuple[planner.Block
 
 def handle(job: Job) -> dict[str, Any]:
     """The handler of the ``prepare_layout`` operation: one job lays out one
-    plan. A job delivered twice is answered from the stored row (its
+    plan for the revision the job was made in. The revision of the job is
+    checked FIRST against the revision in force -- the trip is locked and
+    refreshed, and a late delivery of a job of an older revision is refused
+    with the conflict, whether or not a row of that revision is stored --
+    and a job delivered twice is answered from the stored row (its
     manifest), without planning again."""
+    trips.revision_in_force(job.trip, expected_revision=job.revision)
     payload = job.payload if isinstance(job.payload, Mapping) else {}
     script = payload.get("script") or "latin"
     row = prepare_layout(job.trip, script=script, job_id=job.id)

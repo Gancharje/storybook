@@ -18,7 +18,8 @@ HASH_LENGTH = 64
 
 
 class BookPlan(models.Model):
-    """One planning of one revision of a trip, by the plan that was in force.
+    """One planning of one revision of a trip, of the plan and the
+    manuscripts that were in force when it was made.
 
     ``manifest`` is ``planner.BookPlan.as_manifest()`` -- page indices,
     template and variant of every page, the exact slots with the candidate
@@ -32,6 +33,16 @@ class BookPlan(models.Model):
     ``job_id`` names the prepare-layout job that made the row: one job
     makes one planning, and a job delivered twice is answered from the
     database without planning again.
+
+    The row belongs to the manuscript it was built from: ``manuscript_ids``
+    are the manuscripts in force, in the order of the plan. While the
+    manuscript in force is the same, the row answers; when a repair makes
+    another manuscript in force, the layout is planned again into a NEW
+    row -- ``supersedes`` names the row it replaces, the one that was in
+    force so far (a row another row supersedes is not in force;
+    ``superseded_by`` is its successor). One row is the head of the chain
+    of its plan: the row no successor supersedes answers while its
+    manuscript is in force.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -48,6 +59,10 @@ class BookPlan(models.Model):
     input_hash = models.CharField(max_length=HASH_LENGTH)
     manifest_hash = models.CharField(max_length=HASH_LENGTH)
     manifest = models.JSONField()
+    manuscript_ids = models.JSONField(default=list)
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -63,9 +78,21 @@ class BookPlan(models.Model):
                 & models.Q(manifest_hash__regex=r"^[0-9a-f]{64}$"),
                 name="publishing_book_plan_hashes",
             ),
-            # One planning per plan: a replan is a new editorial plan, and
-            # its layout is the next row.
-            models.UniqueConstraint(fields=["plan"], name="publishing_book_plan_plan"),
+            # One head per plan: the row that supersedes nothing (the first
+            # layout of the plan) is unique by plan -- a repair of the
+            # manuscript is a new row that names the one it replaces, and
+            # a row is superseded by at most one next row, so the chain of
+            # a plan is a line, not a tree.
+            models.UniqueConstraint(
+                fields=["plan"],
+                condition=models.Q(supersedes__isnull=True),
+                name="publishing_book_plan_plan",
+            ),
+            models.UniqueConstraint(
+                fields=["supersedes"],
+                condition=models.Q(supersedes__isnull=False),
+                name="publishing_book_plan_supersedes",
+            ),
         ]
 
     def __str__(self) -> str:
