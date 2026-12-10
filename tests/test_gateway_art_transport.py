@@ -548,10 +548,11 @@ def test_the_poll_makes_no_call_past_its_deadline(live_settings):
 
 
 def test_the_deadline_ends_the_polling_even_when_the_polls_keep_failing(live_settings):
-    """L4: the failures of the polls do not outlive the deadline of the
-    attempt. The waits of this test pass in no time, so the deadline given
-    here has already passed when the first poll fails: what it ends with is
-    the deadline's unknown, not a 5xx of its own."""
+    """The failures of the polls do not outlive the deadline of the
+    attempt: the deadline given here has already passed when the first poll
+    would be built, so the polling makes no request of its own and the
+    attempt ends with the deadline's unknown -- never the 5xx the scripted
+    poll would have answered."""
     step = (500, b"{}")
     http = FakeHttp(ok(acknowledged()), step)
     with pytest.raises(TransportError) as ended:
