@@ -295,19 +295,20 @@ class DecorFill:
     for, and the layer -- the catalogue's own fixed z-order of the type, never
     a z the template or the matcher authored (the ruling: the catalogue owns
     the layer; the loader already reads it there). ``placed`` says the
-    package's ``placement`` accepted the drawing in the authored box; a typed
-    decoration is an authored box (both extents above zero, the loader's
-    ``decor_needs_box``), so ``placed`` is False for a record that slipped
-    past the loader, and for the stamp whose word the producer hands at the
-    drawing -- the catalogue's contract skips the type without it. Such a
-    fill carries the type and the layer to the renderer and is drawn by no
-    code of this module."""
+    package's ``placement`` accepted the drawing in the authored box, and
+    ``reason`` carries PR-25's refusal code when it did not: the stamp (D05)
+    without its word is ``missing_inscription`` -- the word is the template's
+    and the producer hands it at the drawing (PR-28), no word is invented
+    here -- and an empty box (a record that slipped past the loader's
+    ``decor_needs_box``) carries no reason. Such a fill carries the type and
+    the layer to the renderer and is drawn by no code of this module."""
 
     decoration_id: str
     page: int
     decor_type: str
     z: int
     placed: bool
+    reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,7 +334,8 @@ class MatchResult:
     pages take no unit). ``nodes`` is what the search visited; ``warnings``
     the defects that do not refuse the match; ``decorations`` the template's
     own decoration fills, resolved and placed against ``artwork.decor`` at the
-    catalogue's layer, in the authored order.
+    catalogue's layer, in the authored order -- carried on a skipped result
+    too, whose unplaced stamp names its ``reason``.
     """
 
     template_id: str
@@ -899,12 +901,15 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
     expected refusal is the stamp's ``missing_inscription``: the word is the
     template's and the producer hands it at the drawing (PR-28), the
     catalogue's contract skips the type without it, so the fill records the
-    box with ``placed`` False -- no word is invented here."""
+    box with ``placed`` False and ``reason`` ``missing_inscription`` -- no
+    word is invented here; an empty box records no reason (the loader let it
+    through)."""
     found: list[DecorFill] = []
     for page in template.pages:
         for decoration in page.decorations:
             if decoration.decor_type is None:
                 continue
+            reason: str | None = None
             try:
                 resolved = decor_library.decor(decoration.decor_type)
                 placed = True
@@ -924,6 +929,7 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
                         # catalogue's contract skips the type without it,
                         # and no word is invented here.
                         placed = False
+                        reason = "missing_inscription"
                 else:
                     placed = False
             except (Refusal, ValueError) as error:
@@ -935,6 +941,7 @@ def decor_fills(template: library.TemplateRecord) -> tuple[DecorFill, ...]:
                     decor_type=resolved.id,
                     z=decoration.z_index,
                     placed=placed,
+                    reason=reason,
                 )
             )
     return tuple(found)
@@ -1173,7 +1180,10 @@ def match_unit(
                 unused=(),
                 seen=(),
                 warnings=(),
-                decorations=(),
+                # The renderer owns these pages, but the page's own decor
+                # fills travel on the skipped result: the plan reads the
+                # unplaced stamp (its reason) from here.
+                decorations=decor_fills(template),
             ),
         )
     variants = (variant_id,) if variant_id else template.variant_ids()

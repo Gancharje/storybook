@@ -685,7 +685,13 @@ def test_the_book_s_own_pages_take_no_unit_by_family():
             )[0]
             assert (result.status, result.reason) == (matcher.SKIPPED, "service_family")
             assert result.nodes == 0
-            assert result.decorations == ()  # the renderer owns these pages
+            # The renderer owns these pages, and the page's own decor fills
+            # travel on the skipped result: every authored box placed, the
+            # stamp carried unplaced on its missing inscription.
+            fills = {fill.decoration_id: fill for fill in result.decorations}
+            assert fills
+            assert all(fill.placed for name, fill in fills.items() if name != "stamp")
+            assert "stamp" not in fills or fills["stamp"].placed is False
 
 
 def test_a_page_of_another_kind_refuses_the_unit():
@@ -869,10 +875,30 @@ def test_an_untyped_rule_is_no_decor_slot():
     assert matcher.decor_fills(library.template("V00")) == ()
 
 
+def test_the_unplaced_stamp_names_its_reason_in_the_skipped_result():
+    """P03 is skipped by family, and its MatchResult still carries the
+    page's own decor fills: the stamp names itself unplaced on
+    ``missing_inscription`` -- PR-25's own pass records the same refusal --
+    and the rule beside it placed."""
+    template = library.template("P03")
+    result = matcher.match_unit(matcher.Unit(id="unit", kind="topic"), template, ())[0]
+    assert (result.status, result.reason) == (matcher.SKIPPED, "service_family")
+    stamp = next(fill for fill in result.decorations if fill.decoration_id == "stamp")
+    assert stamp.placed is False
+    assert stamp.reason == "missing_inscription"
+    assert stamp.z == DECORS["D05"].z_order
+    rule = next(fill for fill in result.decorations if fill.decoration_id == "rule_1")
+    assert rule.placed is True and rule.reason is None
+
+
 def test_the_decorations_that_print_in_every_book_are_resolved():
-    """D05 on the service page, D07 on the opening page and D08 on the
-    closing and service pages print in every book; the decor pass resolves
-    them whether or not the page is ever matched to a unit."""
+    """D07 on the opening page and D08 on the closing and service pages
+    print in every book, and the decor pass resolves them whether or not the
+    page is ever matched to a unit. D05, the stamp, resolves but does not
+    print without the word its producer hands at the drawing: it is carried
+    unplaced on ``missing_inscription`` -- the earlier wording here ("D05
+    prints in every book") contradicted the placed pin of the parametrized
+    box test above."""
     for template_id, decoration_id in (
         ("P03", "stamp"),
         ("P01", "texture"),
