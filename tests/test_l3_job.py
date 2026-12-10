@@ -272,6 +272,7 @@ def test_what_the_interview_recorded_since_does_not_make_the_model_call_again(bo
                 "revision": 1,
                 "payload": {"spent_steps": 4, "selected_heroes": [book.aliases[P02]]},
                 "attempts": 1,
+                "result": {},
             },
         )()
     )
@@ -676,6 +677,55 @@ def test_a_revision_that_moves_between_the_attempts_costs_no_second_attempt(
     assert counts(trip)[:2] == (0, 0)
 
 
+def test_an_answer_the_job_paid_for_is_used_again_when_the_commit_raises(
+    book, monkeypatch
+):
+    """(M2 of review v6, the twin of L2's checkpoint tests) The answer of the
+    call is kept with the job (``services.checkpoint``) the moment it is paid
+    for -- before the plan is committed. A run that lost the commit after it
+    paid asks nothing again: the next run commits what the first paid for,
+    and the completer is asked once, never twice (PR-07's note (c), as L2
+    keeps a chunk it paid for)."""
+    from travelbook.jobs import services as job_services
+    from travelbook.jobs.models import Job as JobRow, Status
+
+    trip = book.trip
+    real_apply = planning.apply
+    committed = {"apply": 0}
+
+    def raises_once(trip_, response, **given):
+        committed["apply"] += 1
+        if committed["apply"] == 1:
+            raise RuntimeError("the worker died before the plan was committed")
+        return real_apply(trip_, response, **given)
+
+    monkeypatch.setattr(planning, "apply", raises_once)
+    gateway = Model(about)
+    handler = l3_job.make_handler(
+        gateway, model_id=MODEL, checkpoint=job_services.checkpoint
+    )
+    job = JobRow.objects.create(
+        trip=trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+        attempts=1,
+        status=Status.RUNNING,
+        lease_owner="worker-of-the-test",
+        lease_expires_at=timezone.now() + timezone.timedelta(seconds=60),
+    )
+
+    with pytest.raises(RuntimeError, match="died before"):
+        handler(job)
+    assert gateway.calls == 1
+
+    result = handler(job)
+    assert (result["reused"], counts(trip)[:2]) == (False, (1, 1))
+    assert gateway.calls == 1  # the second run asked nothing again
+
+
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):
     """A wide plan that is wrong in every funnel: the failure kept names
     twenty problems, as a failure of L2 does."""
@@ -992,12 +1042,14 @@ def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book
 
 
 @override_settings(LLM_MODE="offline")
-def test_the_plan_is_registered_at_the_worker_start(world, trip, photos, monkeypatch):
+def test_the_plan_is_registered_at_the_worker_start(monkeypatch):
     """The interview app's ``ready`` registers the handler of the plan, as the
     knowledge app's start registers L1 and L2: after it, the registry holds a
-    handler for ``l3``, and it is the L3 handler -- it plans the trip through
-    the completer it was given. Offline the completer exists when the start
-    ends, and the start builds no network client."""
+    handler for ``l3``. Offline the completer exists when the start ends, and
+    the start builds no network client. What is registered runs through the
+    real runner: the delivered job of
+    ``test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler``
+    is its proof (a stand-in job has no row for the runner's checkpoint)."""
     from django.apps import apps
 
     from travelbook.gateway import runtime
@@ -1010,15 +1062,11 @@ def test_the_plan_is_registered_at_the_worker_start(world, trip, photos, monkeyp
     assert job_registry.handler_for("l3") is not None
 
     # A start of its own, on a cleared registry, with the completer of the
-    # mode stood in for: what is registered plans the trip.
+    # mode stood in for.
     monkeypatch.setattr(job_registry, "_handlers", {})
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
     assert sorted(job_registry.registered()) == ["l3"]
-
-    Grouped(world, trip, photos)
-    result = job_registry.handler_for("l3")(Job(trip))
-    assert (result["operation"], counts(trip)[:2]) == ("l3", (1, 0))
 
 
 def test_the_service_validators_of_the_job_check_the_trip_too(book):

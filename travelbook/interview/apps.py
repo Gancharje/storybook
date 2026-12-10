@@ -14,10 +14,13 @@ class InterviewConfig(AppConfig):
         # is built here; live, the handler gets one resolved at the first
         # job, and the start itself asks nothing of the gateway. The model is
         # the one the settings name for L3: a blank ``RUNWARE_MODEL_L3`` ends
-        # the start here -- never a per-job retry of a start-up mistake.
+        # the start here -- never a per-job retry of a start-up mistake. The
+        # runner's own checkpoint hands the answer of a paid call back to the
+        # job before the plan is committed, as it does for L1 and L2.
         from travelbook.gateway import runtime
         from travelbook.interview import l3, l3_job
         from travelbook.jobs import registry
+        from travelbook.jobs import services as job_services
 
         if runtime.mode() == "offline":
             completer = runtime.default_completer()
@@ -25,4 +28,6 @@ class InterviewConfig(AppConfig):
             from travelbook.knowledge.l1_job import _LazyCompleter
 
             completer = _LazyCompleter()
-        l3_job.register(registry, completer, model_id=l3.configured_model())
+        l3_job.register(
+            registry, completer, model_id=l3.configured_model(), checkpoint=job_services.checkpoint
+        )

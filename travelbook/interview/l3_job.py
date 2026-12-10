@@ -30,7 +30,10 @@ layer keeps is the reason, for the person to see.
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Mapping
+import hashlib
+import json
+import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -39,7 +42,7 @@ from django.db import transaction
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
-from travelbook.gateway.interface import Completer, Validator, response_format
+from travelbook.gateway.interface import Answer, Completer, Validator, response_format
 from travelbook.interview import l3, planning
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, grouping
@@ -60,6 +63,16 @@ MAX_REPAIR_PROBLEMS = 20
 # L2 ask their own: the provider answers fenced Markdown without it, and the
 # parser refuses what it cannot read.
 JSON_OUTPUT = {"type": "json_object"}
+# Where the answer a call of this job paid for is kept with the job
+# (``jobs.services.checkpoint``), under ``job.result``, until the plan is
+# committed: the one key of the answers of the job's paid calls, as L2 keeps
+# its own under ``l2_answers``.
+ANSWERS_KEY = "l3_answers"
+# What the runner hands the handler for the checkpoint of a paid call
+# (``jobs.services``): given to ``make_handler`` by ``register``, left out by
+# a test that runs the handler against a stand-in job that is no row of the
+# database.
+Checkpoint = Callable[[Job, Mapping[str, Any]], None]
 
 
 # --- What the gateway is given ----------------------------------------------
@@ -193,7 +206,9 @@ def _result(plan, reused: bool) -> dict[str, Any]:
     }
 
 
-def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
+def make_handler(
+    completer: Completer, *, model_id: str | None = None, checkpoint: Checkpoint | None = None
+) -> Handler:
     """The handler of the job that plans the interview of a trip.
 
     The job names the revision it was made for in ``job.revision``; its
@@ -210,6 +225,14 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     for bare JSON (``JSON_OUTPUT``; the live probe of 2026-12-09): the
     provider answers fenced Markdown without it, and the parser refuses what
     it cannot read.
+
+    ``checkpoint`` (``jobs.services.checkpoint``) is what keeps the answer of
+    the call with the job the moment it is paid, before the plan is
+    committed: an answer this job paid for on an earlier attempt is read from
+    ``job.result`` and committed -- one prompt of one job is paid for once
+    (PR-07's note (c)). A stored entry that cannot be read again is not kept:
+    the call is asked again, and the answer then written takes its place
+    (W4). A test that runs the handler against a stand-in job gives none.
     """
 
     def plan(job: Job) -> Mapping[str, Any]:
@@ -244,6 +267,24 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                 {"selected_heroes": unknown},
             )
         identity, calls = None, []
+        # What this job paid for on an earlier attempt: the answer of the one
+        # call is kept under the key of its exact prompt. An entry that cannot
+        # be read again is not kept: the call is asked again, and the answer
+        # then written takes its place on the checkpoint -- a prompt the job
+        # paid for is never lost to a damaged entry (W4, as L2 keeps its own).
+        asked: dict[str, Answer] = {}
+        for key, kept in ((job.result or {}).get(ANSWERS_KEY) or {}).items():
+            try:
+                if not isinstance(kept, Mapping) or not isinstance(kept.get("data"), Mapping):
+                    raise ValueError("the answer kept is not one object")
+                asked[key] = Answer(
+                    data=kept["data"],
+                    model_call_id=uuid.UUID(kept["model_call_id"]),
+                    usage=kept.get("usage") or {},
+                    cost_usd=None,
+                )
+            except (KeyError, TypeError, ValueError):
+                pass
         try:
             with transaction.atomic():
                 # The reuse block begins with the row lock of the revision: a
@@ -290,26 +331,52 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     carried.context, assets=call.shown.assets, memories=call.shown.memories
                 ),
             )
-            def still_held(job: Job) -> None:
-                # Run by the completer before every attempt, the repair
-                # included: the same read the call is opened with, so that a
-                # trip edited while a refused attempt was on its way pays for
-                # no repair (M1, as the base's L1 and L2 hold their own).
-                trips.revision_in_force(trip, expected_revision=job.revision)
+            # The one call, under the key of its exact prompt and the versions it is
+            # made under: what an earlier attempt of this job paid for is never
+            # paid again. The answer is kept with the job the moment it is
+            # paid, before the plan is committed -- a run that lost the commit
+            # after it paid asks nothing again (M2, as L2 keeps a chunk it
+            # paid for; PR-07's note (c)).
+            key = _prompt_key(l3.build_prompt(call), versions)
 
-            # The gateway's own frame for the output format, as L1 and L2 ask
-            # their own: every attempt of this logical call -- the repair
-            # included -- asks for bare JSON.
-            with response_format(JSON_OUTPUT):
-                answer = completer(
-                    l3.build_prompt(call),
-                    trip=trip,
-                    job=job,
-                    schema=l3.SCHEMA,
-                    validate=make_validator(trip, revision.number, call.shown),
-                    still_held=still_held,
-                )
-            calls.append(answer.model_call_id)
+            def paid(answer: Answer, key: str) -> Answer:
+                # One prompt of one job is paid for once: asked here, kept with
+                # the job before the commit.
+                asked[key] = answer
+                if checkpoint is not None:
+                    checkpoint(job, {ANSWERS_KEY: _kept_answers(asked)})
+                return answer
+
+            answer = asked.get(key)
+            if answer is not None:
+                # Reused: this job asked this exact prompt already, and its
+                # answer is what was stored -- never a second paid call.
+                calls.append(answer.model_call_id)
+            else:
+                def still_held(job: Job) -> None:
+                    # Run by the completer before every attempt, the repair
+                    # included: the same read the call is opened with, so that
+                    # a trip edited while a refused attempt was on its way
+                    # pays for no repair (M1, as the base's L1 and L2 hold
+                    # their own).
+                    trips.revision_in_force(trip, expected_revision=job.revision)
+
+                # The gateway's own frame for the output format, as L1 and L2
+                # ask their own: every attempt of this logical call -- the
+                # repair included -- asks for bare JSON.
+                with response_format(JSON_OUTPUT):
+                    answer = paid(
+                        completer(
+                            l3.build_prompt(call),
+                            trip=trip,
+                            job=job,
+                            schema=l3.SCHEMA,
+                            validate=make_validator(trip, revision.number, call.shown),
+                            still_held=still_held,
+                        ),
+                        key,
+                    )
+                calls.append(answer.model_call_id)
             applied = planning.apply(
                 trip,
                 answer.data,
@@ -344,21 +411,63 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     return plan
 
 
-def register(registry, completer: Completer, *, model_id: str | None = None) -> None:
+def _prompt_key(prompt, versions: l3.Versions) -> str:
+    """What names one exact prompt of one job under one set of versions: the
+    hash of the whole prompt -- system, selector and data message -- bound to
+    the model, the prompt version and the configuration the call is made
+    under. The same bytes under other versions are another question: what
+    another attempt kept for them is not kept here, and the plan is never
+    stamped with one model over an answer another gave (W3, as L2 binds its
+    own checkpoint)."""
+    return hashlib.sha256(
+        json.dumps(
+            [
+                versions.model_id,
+                versions.prompt_version,
+                versions.config_version,
+                prompt.system,
+                prompt.selector,
+                prompt.user,
+            ]
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def _kept_answers(asked: Mapping[str, Answer]) -> dict[str, dict[str, Any]]:
+    """The answer of the job's paid call, as the checkpoint keeps it: the
+    answer as it was accepted, the call that gave it, and what the provider
+    counted for it."""
+    return {
+        key: {
+            "data": answer.data,
+            "model_call_id": str(answer.model_call_id),
+            "usage": dict(answer.usage or {}),
+        }
+        for key, answer in asked.items()
+    }
+
+
+def register(
+    registry, completer: Completer, *, model_id: str | None = None, checkpoint=None
+) -> None:
     """Make the handler of L3 the one the runner runs for ``l3``.
 
     The registry of the runner is given, never imported -- a layer never
     imports the runner. The interview app calls this from its ``ready`` with
-    ``jobs.registry`` and the completer of the mode, and a test passes a
+    ``jobs.registry``, the completer of the mode and the runner's own
+    checkpoint service (``jobs.services.checkpoint``), and a test passes a
     stand-in for either. Without a model id given, the model each job names
     is the one configured then; the app resolves ``RUNWARE_MODEL_L3`` here
     and hands it in, so a blank setting ends the start. At this head L3 runs
     on L2's model: the settings name ``deepseek:v4@flash`` for both.
     """
-    registry.register(OPERATION, make_handler(completer, model_id=model_id))
+    registry.register(
+        OPERATION, make_handler(completer, model_id=model_id, checkpoint=checkpoint)
+    )
 
 
 __all__ = [
+    "ANSWERS_KEY",
     "JSON_OUTPUT",
     "MAX_KEPT_PROBLEMS",
     "MAX_REPAIR_PROBLEMS",
