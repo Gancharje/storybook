@@ -1868,7 +1868,6 @@ def test_an_older_grouping_is_not_this_runs_proof(
     rows decide, so the gate exits at 1 and the document says an older
     grouping is not this run's."""
     from tests.l2 import cover
-
     from travelbook.knowledge.models import Grouping
 
     a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
