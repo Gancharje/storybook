@@ -319,7 +319,10 @@ def read_output(payload: str | None, *, width: int, height: int) -> tuple[bytes,
     # Every mode becomes one the rebuild can carry the colours of, as
     # ``artwork/images.py::_plain`` does: a palette PNG keeps the colours its
     # palette names -- the indices alone are not the picture (M3).
-    if "A" in picture.getbands() or (picture.mode == "P" and "transparency" in picture.info):
+    if "A" in picture.getbands() or "transparency" in picture.info:
+        # (L4) A colour key is transparency too: the tRNS of an L or an RGB
+        # picture names the pixels that show through, and the key is kept as
+        # the alpha it names -- never dropped as if there were none.
         picture = picture.convert("RGBA")
     elif picture.mode not in ("RGB", "L"):
         if picture.mode.startswith("I;16"):

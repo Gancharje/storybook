@@ -1036,6 +1036,22 @@ def test_the_alpha_is_not_claimed_where_there_is_none(settings, tmp_path, trip):
         assert read.format == "PNG" and read.size == (8, 8)
 
 
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+def test_a_colour_key_is_kept_as_the_alpha_it_names(mode):
+    """L4: a colour-key tRNS on an L or an RGB picture is transparency -- the
+    key names the pixels that show through. It is kept as the alpha it
+    names, never dropped as if the picture had no alpha at all."""
+    keyed = PillowImage.new(mode, (8, 8), 7 if mode == "L" else (40, 96, 160))
+    buffer = io.BytesIO()
+    keyed.save(buffer, "PNG", transparency=7 if mode == "L" else (40, 96, 160))
+    picture, facts = art.read_output(
+        base64.b64encode(buffer.getvalue()).decode("ascii"), width=8, height=8
+    )
+    assert facts == {"alpha_channel": True, "transparent_pixels": True}
+    with PillowImage.open(io.BytesIO(picture)) as read:
+        assert read.mode == "RGBA" and read.getpixel((0, 0))[3] == 0
+
+
 def test_a_palette_picture_is_read_as_the_colours_it_carries(settings, tmp_path, trip):
     """M3: a PNG of mode ``P`` keeps its palette through the reading -- the
     bytes are built from the colours it carries, never from bare indices."""
