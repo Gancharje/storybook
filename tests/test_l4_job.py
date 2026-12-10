@@ -64,6 +64,15 @@ STORY = mine.STORY_TEXT
 broker = support.broker
 
 
+@pytest.fixture(autouse=True)
+def nothing_runs_by_itself(broker):
+    """The handler under test is the test's stand-in (``mine.run``), and the
+    eager delivery of the test profile would run the app's registered handler
+    at every boundary of a walk, leaving rows the test never asked for; a
+    test of the real road hands the message to a worker itself
+    (``mine.deliver``)."""
+
+
 @pytest.fixture
 def book(trip):
     """The trip of the kit with the plan of ``pe-07`` in force: the trip these
