@@ -755,6 +755,32 @@ def test_the_covering_choice_needs_a_centre_without_subjects():
     assert matched(whole_ok)
 
 
+def test_the_whole_crop_shares_are_the_recorded_ones():
+    """``whole``'s crop is pinned by test, not only by the README: at a 4:1
+    source the covering choice cuts 29 % of the source's width (70.4 %
+    kept); at 2:1, 28.9 % of its height (71.1 % kept)."""
+    template = library.template("P05")
+    unit = the_unit(template)
+    cap = matcher.Candidate(id="cap", type="T03", role="caption", ready=True, text="Панорама")
+    wide = matcher.Candidate(
+        id="pan", type="V07", role="scene", ready=True, width_px=6000, height_px=1500
+    )
+    result = matcher.match_unit(unit, template, (wide, cap), variant_id="whole")[0]
+    assert matched(result)
+    cut = {p.slot_id: p.cut for p in result.placements}
+    assert cut["pan_left_full"] == cut["pan_right_full"]
+    assert cut["pan_left_full"][0] == pytest.approx(0.2963, abs=5e-4)
+    assert cut["pan_left_full"][1] == pytest.approx(0.0, abs=1e-9)
+    tall = matcher.Candidate(
+        id="pan", type="V07", role="scene", ready=True, width_px=4000, height_px=2000
+    )
+    result = matcher.match_unit(unit, template, (tall, cap), variant_id="whole")[0]
+    assert matched(result)
+    cut = {p.slot_id: p.cut for p in result.placements}
+    assert cut["pan_left_full"][0] == pytest.approx(0.0, abs=1e-9)
+    assert cut["pan_left_full"][1] == pytest.approx(0.2895, abs=5e-4)
+
+
 def test_a_fold_zone_is_no_content():
     """The matcher authors no placement, so the 14 mm the binding eats is the
     template's own guarantee; a slot that reaches into it is an honest
