@@ -8,6 +8,14 @@ class InterviewConfig(AppConfig):
     label = "interview"
 
     def ready(self):
+        from travelbook.gateway import runtime
+        from travelbook.interview import l3, l3_job, refs
+        from travelbook.jobs import registry
+        from travelbook.jobs import services as job_services
+
+        # Say who answers for the reference this module owns. The knowledge
+        # module reaches an answer through the registry and never through here.
+        refs.register_resolvers()
         # Say who runs the plan of L3 (the integration with PR-05 and PR-06):
         # the same start that registers L1 and L2 registers it, as
         # ``l2_job.register`` does for L2. Offline, the completer of the mode
@@ -17,11 +25,6 @@ class InterviewConfig(AppConfig):
         # the start here -- never a per-job retry of a start-up mistake. The
         # runner's own checkpoint hands the answer of a paid call back to the
         # job before the plan is committed, as it does for L1 and L2.
-        from travelbook.gateway import runtime
-        from travelbook.interview import l3, l3_job
-        from travelbook.jobs import registry
-        from travelbook.jobs import services as job_services
-
         if runtime.mode() == "offline":
             completer = runtime.default_completer()
         else:

@@ -18,12 +18,23 @@ CERTAINTY_TO_CLAIM_STATUS = {
     "uncertain": "uncertain",
 }
 
-# An answer (spec/02, with ``not_tried`` added by ADR-0015).
-ANSWER_STATUSES = ("answered", "skipped", "unknown", "declined", "not_applicable", "not_tried")
-# The options of L3 that are answers of their own. ``answered`` and the
-# exclusive ``none`` are answers of the person's choice and persist only the
-# drafts they declared; what they become is decided with the answer (PR-11).
+# An answer (spec/02, with ``not_tried`` added by ADR-0015 and ``none`` by
+# ADR-0040: the option of L3 that states nothing keeps that word as its
+# status, it is not an answer that states something).
+ANSWER_STATUSES = (
+    "answered",
+    "skipped",
+    "unknown",
+    "declined",
+    "not_applicable",
+    "not_tried",
+    "none",
+)
+# The options of L3 that are answers of their own. ``answered`` keeps its
+# drafts and the exclusive ``none`` keeps its own status; what each becomes
+# was decided with the answer (ADR-0040).
 OPTION_TO_ANSWER_STATUS = {
+    "none": "none",
     "unknown": "unknown",
     "declined": "declined",
     "not_tried": "not_tried",

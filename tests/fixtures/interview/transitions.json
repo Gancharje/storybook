@@ -1,0 +1,311 @@
+{
+  "label": "SYNTHETIC TEST ONLY",
+  "about": "Three funnels hand-authored for the tests of PR-11 (tests/test_interview_transitions.py). Not the output of a live model, and not anybody's memories: the places, the dishes and the memories are invented to make the plan take each of its paths once. The references are the readable ids of the handoff's examples (topic:food, topic:street, memory:m01, asset:p01, asset:p02); a test maps them to the canonical references of its trip.",
+  "l3": {
+    "funnels": [
+      {
+        "local_id": "kitchen",
+        "scope_kind": "topic",
+        "scope_ref": "topic:food",
+        "title": "Уличная еда",
+        "information_goal": "Узнать, что запомнилось из еды в поездке",
+        "steps": [
+          {
+            "stage": 1,
+            "variants": [
+              {
+                "id": "k1",
+                "guard_option_ids": [],
+                "kind": "single",
+                "question": "Что запомнилось из еды?",
+                "options": [
+                  {
+                    "id": "k1_taste",
+                    "label": "Вкус",
+                    "status": "answered",
+                    "claim_drafts": [
+                      {
+                        "subject_ref": "topic:food",
+                        "scope_ref": "topic:food",
+                        "predicate": "impression",
+                        "value": "taste"
+                      }
+                    ],
+                    "request_drafts": []
+                  },
+                  {
+                    "id": "k1_none",
+                    "label": "Ничего особенного",
+                    "status": "none",
+                    "claim_drafts": [],
+                    "request_drafts": []
+                  }
+                ],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 3
+              }
+            ]
+          },
+          {
+            "stage": 2,
+            "variants": [
+              {
+                "id": "k2",
+                "guard_option_ids": [],
+                "kind": "single",
+                "question": "Какое блюдо было самым запоминающимся?",
+                "options": [
+                  {
+                    "id": "k2_dish",
+                    "label": "Блюдо",
+                    "status": "answered",
+                    "claim_drafts": [
+                      {
+                        "subject_ref": "topic:food",
+                        "scope_ref": "topic:food",
+                        "predicate": "favorite_dish",
+                        "value": "yes"
+                      }
+                    ],
+                    "request_drafts": []
+                  }
+                ],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 3
+              }
+            ]
+          },
+          {
+            "stage": 3,
+            "variants": [
+              {
+                "id": "k3",
+                "guard_option_ids": [],
+                "kind": "photo",
+                "question": "Какое фото представляет эту тему?",
+                "options": [],
+                "photo_ids": ["asset:p01", "asset:p02"],
+                "photo_context_only": false,
+                "next_stage": 4
+              }
+            ]
+          },
+          {
+            "stage": 4,
+            "variants": [
+              {
+                "id": "k4",
+                "guard_option_ids": [],
+                "kind": "cue",
+                "question": "Что вспоминается за этой едой?",
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "local_id": "street",
+        "scope_kind": "topic",
+        "scope_ref": "topic:street",
+        "title": "Улица",
+        "information_goal": "Узнать, что человек видел на улице",
+        "steps": [
+          {
+            "stage": 1,
+            "variants": [
+              {
+                "id": "st1",
+                "guard_option_ids": [],
+                "kind": "single",
+                "question": "Что ты видел на улице?",
+                "options": [
+                  {
+                    "id": "st1_seen",
+                    "label": "Видел",
+                    "status": "answered",
+                    "claim_drafts": [
+                      {
+                        "subject_ref": "topic:street",
+                        "scope_ref": "topic:street",
+                        "predicate": "impression",
+                        "value": "seen"
+                      }
+                    ],
+                    "request_drafts": []
+                  },
+                  {
+                    "id": "st1_not_tried",
+                    "label": "Не довелось",
+                    "status": "not_tried",
+                    "claim_drafts": [],
+                    "request_drafts": []
+                  }
+                ],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 2
+              }
+            ]
+          },
+          {
+            "stage": 2,
+            "variants": [
+              {
+                "id": "st2",
+                "guard_option_ids": [],
+                "kind": "single",
+                "question": "Что именно ты там делал?",
+                "options": [
+                  {
+                    "id": "st2_walked",
+                    "label": "Гулял",
+                    "status": "answered",
+                    "claim_drafts": [
+                      {
+                        "subject_ref": "topic:street",
+                        "scope_ref": "topic:street",
+                        "predicate": "did",
+                        "value": "walked"
+                      }
+                    ],
+                    "request_drafts": []
+                  }
+                ],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 3
+              }
+            ]
+          },
+          {
+            "stage": 3,
+            "variants": [
+              {
+                "id": "st3",
+                "guard_option_ids": [],
+                "kind": "not_applicable",
+                "question": null,
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 4
+              }
+            ]
+          },
+          {
+            "stage": 4,
+            "variants": [
+              {
+                "id": "st4",
+                "guard_option_ids": [],
+                "kind": "cue",
+                "question": "Что вспоминается с той улицы?",
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "local_id": "homeward",
+        "scope_kind": "memory",
+        "scope_ref": "memory:m01",
+        "title": "Дорога домой",
+        "information_goal": "Уточнить, как человек добирался домой",
+        "steps": [
+          {
+            "stage": 1,
+            "variants": [
+              {
+                "id": "h1",
+                "guard_option_ids": [],
+                "kind": "single",
+                "question": "Долго ли ты добирался домой?",
+                "options": [
+                  {
+                    "id": "h1_waited",
+                    "label": "Долго ждал",
+                    "status": "answered",
+                    "claim_drafts": [
+                      {
+                        "subject_ref": "memory:m01",
+                        "scope_ref": "memory:m01",
+                        "predicate": "waited_long",
+                        "value": true
+                      }
+                    ],
+                    "request_drafts": []
+                  },
+                  {
+                    "id": "h1_declined",
+                    "label": "Не хочу говорить",
+                    "status": "declined",
+                    "claim_drafts": [],
+                    "request_drafts": []
+                  }
+                ],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": null
+              }
+            ]
+          },
+          {
+            "stage": 2,
+            "variants": [
+              {
+                "id": "h2",
+                "guard_option_ids": [],
+                "kind": "cue",
+                "question": "Что было по дороге?",
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 3
+              }
+            ]
+          },
+          {
+            "stage": 3,
+            "variants": [
+              {
+                "id": "h3",
+                "guard_option_ids": [],
+                "kind": "not_applicable",
+                "question": null,
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": 4
+              }
+            ]
+          },
+          {
+            "stage": 4,
+            "variants": [
+              {
+                "id": "h4",
+                "guard_option_ids": [],
+                "kind": "cue",
+                "question": "Одной фразой о той дороге?",
+                "options": [],
+                "photo_ids": [],
+                "photo_context_only": false,
+                "next_stage": null
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
