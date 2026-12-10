@@ -1995,6 +1995,43 @@ def test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1(trip):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_accepted_analyses_count_photos_not_rows_of_every_generation(
+    caps, world, trip, private_media, monkeypatch
+):
+    """(L7 of the gate round) ``accepted_analyses`` is how many PHOTOS the
+    grouping waits on have an accepted analysis under the versions in force
+    (``coverage.accepted``) -- not how many accepted rows there are of every
+    generation: an older analysis of a photo, superseded under other
+    versions, must not count twice for the same photo."""
+    from travelbook.knowledge.management.commands.l2_probe import _corpus_of
+    from travelbook.knowledge.models import PhotoAnalysis
+
+    a_l2_rehearsal_corpus(world, trip, monkeypatch, 3)
+    # An older accepted analysis of one of the photos stands on the trip:
+    # another generation, under other versions, superseded by the one in
+    # force. Four accepted ROWS, three photos.
+    PhotoAnalysis.objects.create(
+        trip=trip,
+        revision=Revision.objects.get(trip=trip, number=trip.current_revision),
+        asset_ref="asset:a000",
+        content_hash="9" * 64,
+        status=PhotoAnalysis.Status.ACCEPTED,
+        description="an older generation, under other versions",
+        model_id=GEMMA,
+        prompt_version="1" * 64,
+        config_version="2" * 64,
+        input_hash="3" * 64,
+        model_call_id=uuid.uuid4(),
+    )
+    assert PhotoAnalysis.objects.filter(trip=trip, status="accepted").count() == 4
+
+    with override_settings(
+        MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L1=GEMMA, RUNWARE_MODEL_L2=GEMMA
+    ):
+        assert _corpus_of(str(trip.id))["accepted_analyses"] == 3
+
+
+@pytest.mark.django_db(transaction=True)
 def test_the_l2_probe_prints_the_kind_of_an_unexpected_error_alone(
     caps, world, trip, private_media, monkeypatch
 ):

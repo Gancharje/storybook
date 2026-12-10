@@ -30,7 +30,9 @@ prove nothing; the document says which, and that nothing else is this run's.
 Anything else exits 1, with the document printed all the same.
 A gate that cannot start says why and exits without a document, never a
 traceback; a mid-run error is a CommandError. Nothing of what the model
-answered reaches the document or a log.
+answered reaches the document or a log beyond what a failure must say: the
+problems of a refused answer quote the tokens of it that failed, with the
+code and the sentence the handler kept.
 
 ``--offline`` runs the same grouping over the fixture transport, as the
 gate of PR-08 rehearses: the same road, at no cost, over recorded synthetic
@@ -61,7 +63,7 @@ from travelbook.jobs import registry as job_registry
 from travelbook.jobs import runner
 from travelbook.jobs import services as jobs_services
 from travelbook.knowledge import analysis, l2_job
-from travelbook.knowledge.models import Grouping, PhotoAnalysis, TopicMembership
+from travelbook.knowledge.models import Grouping, TopicMembership
 
 # The answers the offline rehearsal reads, unless ``--fixtures`` says where.
 OFFLINE_ANSWERS = Path("tests") / "fixtures" / "knowledge" / "probe"
@@ -129,8 +131,10 @@ def _corpus_of(trip_id: str) -> dict[str, Any]:
         coverage = analysis.barrier(trip, analysis.versions_in_force())
     except analysis.AnalysisBlocked as blocked:
         coverage = blocked.coverage
-    accepted = PhotoAnalysis.objects.filter(trip_id=trip_id, status="accepted").count()
-    return {"in_scope": coverage.total, "accepted_analyses": accepted}
+    # The photos the grouping waits on with an accepted analysis under the
+    # versions in force -- not every accepted row of every generation, which
+    # would count a re-analysed photo more than once (L7).
+    return {"in_scope": coverage.total, "accepted_analyses": len(coverage.accepted)}
 
 
 def run(
