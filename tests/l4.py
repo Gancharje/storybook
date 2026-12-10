@@ -40,6 +40,7 @@ from tests.test_interview_kit import (
 )
 from travelbook.interview import l4, l4_job
 from travelbook.interview.models import Extraction
+from travelbook.jobs import runner
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Evidence, Memory
 
@@ -85,6 +86,14 @@ def run(trip, payload, gateway, *, revision=None, **job) -> dict:
 def boundary(book) -> dict:
     """The boundary the interview itself asks for: the state its answer sees."""
     return l4_job.boundary(book.trip, session_of(book))
+
+
+def deliver(broker) -> list[str]:
+    """Hand every message a walk's boundaries left to a worker, in order, as
+    a worker process receives it (``runner.execute``); answer the statuses.
+    The list is emptied: what was delivered is delivered."""
+    messages, broker[:] = broker[:], []
+    return [runner.execute(message) for message in messages]
 
 
 def pending_of(book):
@@ -285,6 +294,7 @@ __all__ = [
     "boundary",
     "claim_entry",
     "counts",
+    "deliver",
     "failed",
     "first_option",
     "memory_entry",

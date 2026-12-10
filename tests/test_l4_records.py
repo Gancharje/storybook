@@ -21,6 +21,7 @@ from django.test import override_settings
 
 from tests import handoff
 from tests import l4 as mine
+from tests import test_jobs_support as support
 from tests.l1 import Gateway
 from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -38,6 +39,20 @@ from travelbook.trips import services as trips
 # job's path, and the handler refuses a paid call inside a transaction: the
 # tests run outside one, as the tests of L1 and L2 do.
 pytestmark = [pytest.mark.django_db, runs_the_handler]
+
+# The broker of a test, from the base the jobs' tests share: a message is
+# handed to a list and nothing runs, as a worker process receives it.
+broker = support.broker
+
+
+@pytest.fixture(autouse=True)
+def nothing_runs_by_itself(broker):
+    """The handler under test is the test's stand-in (``mine.run``), and the
+    eager delivery of the test profile would run the app's registered handler
+    at every boundary of a walk, leaving rows the test never asked for; a
+    test of the real road hands the message to a worker itself
+    (``mine.deliver``)."""
+
 
 CUE = mine.CUE_TEXT
 
@@ -1345,30 +1360,6 @@ def test_the_setting_must_hold_the_system_message_and_the_output(world, settings
 # --- The state: the newest job of the boundary --------------------------------------
 
 
-def _the_job_of_the_boundary(book) -> None:
-    """The row the boundary of the interview will ask the runner for (the
-    jobs sync, PR-13): one job of the operation ``l4`` on the trip, with the
-    payload a boundary names built by the production function itself. The
-    row is written here -- the boundary of this base does not enqueue it yet
-    -- so the read of the state is proved against the store as it will
-    stand, and the runner's eager redelivery is not asked for."""
-    from django.conf import settings
-
-    from travelbook.jobs import services as job_services
-    from travelbook.jobs.models import Job
-
-    payload = mine.payload_of(book)
-    Job.objects.create(
-        trip=book.trip,
-        revision=book.trip.current_revision,
-        operation=l4.OPERATION,
-        input_hash=job_services.input_hash(payload),
-        payload=payload,
-        max_attempts=settings.JOBS_MAX_ATTEMPTS,
-        status="queued",
-    )
-
-
 def test_the_newest_job_of_the_state_is_read_once(book):
     """The newest job that ``extraction_state`` reads is one row read once
     (N12): what the page shows of it and the answers its boundary named, in
@@ -1377,7 +1368,6 @@ def test_the_newest_job_of_the_state_is_read_once(book):
     from django.test.utils import CaptureQueriesContext
 
     mine.walked(book)
-    _the_job_of_the_boundary(book)
     with CaptureQueriesContext(connection) as found:
         l4.extraction_state(book.trip)
     reads = [row["sql"] for row in found.captured_queries if "jobs_job" in row["sql"]]
@@ -1394,7 +1384,6 @@ def test_the_state_when_the_newest_job_went_stale(book):
     from travelbook.jobs.models import Job, Status
 
     mine.walked(book)
-    _the_job_of_the_boundary(book)
     gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
     with pytest.raises(ApiError):
         mine.run(book.trip, mine.payload_of(book), gateway)
