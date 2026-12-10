@@ -100,7 +100,9 @@ def test_the_barrier_of_a_trip_whose_questions_are_not_ready(en_trip):
     response = client.get(READ[0].format(trip=en_trip.id))
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] in BARRIERS
+    # A fresh trip has no accepted analysis of a photo: the barrier of L1
+    # (``knowledge.analysis``), and its exact code, before grouping and plan.
+    assert body["code"] == "analysis_incomplete"
     assert body["retryable"] is False
     assert response["Cache-Control"] == "private, no-store"
 
@@ -117,7 +119,7 @@ def test_an_answer_on_a_trip_whose_questions_are_not_ready_is_the_barrier(en_tri
     )
     assert response.status_code == 409
     body = response.json()
-    assert body["code"] in BARRIERS and body["retryable"] is False
+    assert body["code"] == "analysis_incomplete" and body["retryable"] is False
 
 
 def test_an_answer_without_a_key_is_the_endpoint_s_400(en_trip):
@@ -146,6 +148,28 @@ def test_a_story_is_kept_verbatim_and_replayed_under_its_key(en_trip):
     assert again.status_code == 201
     assert again["Idempotency-Key-Replayed"] == "true"
     assert again.json()["answer_id"] == first.json()["answer_id"]
+
+
+def test_an_answer_is_replayed_under_its_key_with_the_header_and_the_first_body(spicy):
+    """The replay header of an ANSWER: the same answer under the same key
+    answers 201 with the first body again, named by the header a replay
+    carries -- ``next`` included."""
+    client = api(spicy.trip.owner)
+    shown = current(spicy)
+    body = {
+        "interaction_id": shown["interaction_id"],
+        "question_version": shown["question_version"],
+        "expected_revision": shown["revision"],
+        **first_option(shown),
+    }
+    first = post(client, ANSWER.format(trip=spicy.trip.id), body)
+    assert first.status_code == 201, first.content
+    assert first.json()["answer_id"]
+    assert "Idempotency-Key-Replayed" not in first
+    again = post(client, ANSWER.format(trip=spicy.trip.id), body)
+    assert again.status_code == 201
+    assert again["Idempotency-Key-Replayed"] == "true"
+    assert again.json() == first.json()
 
 
 def test_stop_and_resume_on_a_trip_without_a_plan_in_force(en_trip):

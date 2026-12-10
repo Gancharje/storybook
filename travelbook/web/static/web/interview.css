@@ -133,10 +133,6 @@ html {
   color: var(--ink-soft);
 }
 
-/* Focused once when the screen opens, to be read: nothing is operated here,
-   and the element is never reached by Tab. The focus ring stays, as on
-   everything else that can hold the focus. */
-
 /* ----------------------------------------------------------------- forms -- */
 
 .iv-form {
