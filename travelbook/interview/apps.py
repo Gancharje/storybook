@@ -14,12 +14,14 @@ class InterviewConfig(AppConfig):
 
         refs.register_resolvers()
         # The handlers of the jobs of this module are registered here once the
-        # runner of PR-05 and the gateway of PR-06 are in this base:
-        # ``l3_job.register(jobs.registry, gateway.complete)`` is the call for
-        # the plan, under the operation ``l3``; the one for the extraction of
-        # a boundary (PR-13), under ``l4``, gives the registry a maker --
-        # ``l4_job.register_maker(jobs.registry, runtime.default_completer)``
-        # -- so the completer is built once, lazily, where it is first
-        # needed: at the first job, in a worker, never a client in a web
-        # process. Nothing is imported for either until then.
+        # runner of PR-05 and the gateway of PR-06 are in this base -- each
+        # registration hands the registry a MAKER of the completer, never a
+        # built one: ``l4_job.register_maker(jobs.registry,
+        # runtime.default_completer)`` is the call for the extraction of a
+        # boundary (PR-13), under ``l4``, and the plan's registration, under
+        # ``l3``, hands a maker the same way (``l3_job`` gains its maker at
+        # the jobs sync -- a completer built here would make a client of the
+        # provider in a web process, where no job runs). The completer is
+        # built once, lazily, where it is first needed: at the first job, in
+        # a worker. Nothing is imported for either until then.
         return None

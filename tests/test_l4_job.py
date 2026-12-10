@@ -370,6 +370,27 @@ def test_the_state_of_a_stopped_interview_names_the_waiting_story(book):
     assert l4.extraction_state(book.trip)["pending"] == 1
 
 
+def test_the_state_of_a_failed_last_row_is_read_in_three_queries(book):
+    """The state is what a page reads at every answer: the applied rows, the
+    answers' ids, and the last row read once, its revision joined -- three
+    queries, ``made_in_revision`` costing no fetch of its own, the last row
+    a failed attempt included."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    mine.walked(book)
+    gateway = Gateway(ApiError("provider_unavailable", "The provider did not answer.", 503))
+    with pytest.raises(ApiError):
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    assert mine.failed(book.trip).status == "failed"
+    with CaptureQueriesContext(connection) as found:
+        state = l4.extraction_state(book.trip)
+    assert len(found.captured_queries) == 3, [row["sql"] for row in found.captured_queries]
+    assert (state["pending"], state["failed"]) == (5, 5)
+    assert state["last"]["status"] == "failed"
+    assert state["last"]["made_in_revision"] == book.trip.current_revision
+
+
 # --- The boundary holds whatever the configuration says (A12 of the review) ----------
 
 

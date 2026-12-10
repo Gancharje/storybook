@@ -27,7 +27,7 @@ registry, knowledge records and the reference resolution.
 | 10 L3 funnels, planner | base | 05, 06, 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
-| 13 L4 extraction | base | 11, 07 | 11 | — |
+| 13 L4 extraction | base | 11, 07, 05 (the jobs sync, with the runner) | 11 | — |
 | 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
 | 16 L5 plan | base | 15, 07 | 15 | — |

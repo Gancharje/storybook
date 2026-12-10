@@ -68,10 +68,11 @@ MAX_KEPT_PROBLEMS = 20
 def entries_of(session: Session) -> list[dict[str, Any]]:
     """What a boundary of the interview names: every answer the session
     holds, its reference and the funnel and stage it was asked in, never its
-    text. This is the payload a job of the operation ``l4`` carries; the
-    boundary hands it to the runner's enqueue (``jobs.enqueue``, the jobs
-    sync) when the runner is in this base, and a test builds the payload of a
-    stand-in job with it."""
+    text. These are the ``answers`` of the payload a job of the operation
+    ``l4`` carries (``payload_of`` builds that payload); the boundary hands
+    it to the runner's enqueue (``jobs.enqueue``, the jobs sync) when the
+    runner is in this base, and a test builds the payload of a stand-in job
+    with it."""
     entries = []
     for answer in session.answers.select_related(
         "interaction__stage", "interaction__funnel"
@@ -104,27 +105,27 @@ def boundary(trip, session) -> dict[str, Any]:
     """One boundary of the interview: called inside the transaction that
     stored an answer that ended a stage or the interview, or a voluntary
     story. Every answer the trip holds is named -- its reference and the
-    funnel and stage it was asked in, never its text -- and one job of the
-    operation ``l4`` is asked for the revision in force; the runner's message
-    leaves at the commit, and a boundary that names the same answers twice is
-    one job. What the state of the extractions is at this moment is answered,
-    for the answer the person sees.
+    funnel and stage it was asked in, never its text -- and what the state
+    of the extractions is at this moment is answered, for the answer the
+    person sees.
 
     Nothing here raises: the answer this transaction stored stands whatever
-    the configuration says. Without a model configured for L4 no job is made,
-    and the state answers why -- the raw answer is kept, and the boundary is
-    extracted when the configuration is put right. Until the runner of PR-05
-    and the gateway of PR-06 are in this base no job can be asked for: the
-    answers of the boundary are named when a run is asked for, and the state
+    the configuration says. Without a model configured for L4 no job is
+    asked for, and the state answers why -- the raw answer is kept, and the
+    boundary is extracted when the configuration is put right. The one job
+    of the operation ``l4`` is the jobs sync's to add: when the runner of
+    PR-05 is in this base, the boundary asks for it here, for the revision
+    in force -- the runner's message leaves at the commit, and a boundary
+    that names the same answers twice is one job; until then the state
     alone is answered here."""
     try:
         l4.Versions.current()
     except ValueError as error:
         return {**l4.extraction_state(trip), "reason": str(error)}
     # The one job of the operation is asked for here when the runner is in
-    # this base, with ``entries_of(session)`` for its payload and the
-    # session's budget and stop state beside it; the message leaves at the
-    # commit, and a boundary that names the same answers twice is one job.
+    # this base, with ``payload_of(session)`` for its payload; the message
+    # leaves at the commit, and a boundary that names the same answers twice
+    # is one job.
     return l4.extraction_state(trip)
 
 
