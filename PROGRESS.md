@@ -83,7 +83,7 @@ Order of merging follows the handoff's PR index: PR-05 → PR-06 → PR-07 → P
 | `lanes/B8` | `tb/pr-08-l1-analysis` | PR-08: the eighth fix round (the live probe's rulings) is committed, one commit per ruling, plus the records; the Lead re-runs the live gate on the round's head |
 | `lanes/B` | `tb/pr-09-l2-grouping` | PR-09: the second integration round (onto PR-08's `70354c6`, rulings T1/T2 and W1–W6) is committed with the records; CI on the pushed head is the Lead's |
 | `lanes/B2` | `tb/pr-10-l3-planner` | PR-10: the fourth fix round |
-| `lanes/B3` | `tb/pr-11-interview-session` | PR-11: merged onto PR-10's head `f896a14`; the records of the move are the lane's next commit |
+| `lanes/B3` | `tb/pr-11-interview-session` | PR-11: merged onto PR-10's head `f896a14`; the tests pay the stand-ins outside a transaction, the records of the move written (evidence section 10) |
 | `lanes/B13` | `tb/pr-13-l4-extraction` | PR-13: the second fix round |
 | `lanes/E` | `tb/pr-12-interview-interface` | PR-12: waits for PR-11 |
 | `lanes/C16`, `lanes/C`, `lanes/C2` | `tb/pr-16-literary-plan`, `tb/pr-17-literary-writing`, `tb/pr-18-manuscript-review` | PR-16, PR-17, PR-18: fix rounds |

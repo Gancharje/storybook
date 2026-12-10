@@ -345,3 +345,78 @@ bash lanes/t.sh B3 tests/test_interview_effects.py tests/test_interview_session.
 start and L8's guard; the other rulings tighten assertions that were already
 true). Ruff, format, `makemigrations --check --dry-run` and the two
 engineering-kit checks: exit 0. Full suite: not run locally, for CI.
+
+## 10. The move onto PR-10's head `f896a14` (2026-12-10)
+
+The lane now stands on PR-10's final head `f896a14` (PR-10's own integration
+round of 2026-12-10 onto PR-09's `6378945`, and its records commit). The base
+has already paid for the same move on its own tests — commit `7a74c81` — and
+this round is that commit's pattern applied to the session's modules.
+
+The merge into `tb/pr-11-interview-session` was concluded as it stood: all
+conflicts were already marked resolved (`git -C lanes/B3 ls-files -u` printed
+nothing), the scan for conflict markers over `travelbook/`, `tests/`, `docs/`
+and `PROGRESS.md` printed nothing, and `git -C lanes/B3 add PROGRESS.md` plus
+the merge commit `4b5f014` ("PR-11: the move onto PR-10's head f896a14, the
+merge resolved") left `git status --short` empty. The PROGRESS.md the merge
+carries says the truth about the base: the PR-11 row reads "stacked on PR-10's
+head `f896a14` — the move onto it is merged on the lane (the session's check
+of a subject delegates to `planning.subject_in_scope`); review and merge after
+PR-10".
+
+What the move broke. The interview's fixtures pay the stand-in photo analysis
+through the real job's handler (`tests/test_interview_kit.py::Book.analyse` →
+`l1_job.make_handler(Gateway(output), model_id=L1_MODEL)`). With the module
+inside a transaction — the world PR-10's base now enforces — that handler
+refuses the paid call with `RuntimeError: the analysis of a photo is not run
+inside a transaction: a paid call must not hold the row lock of the trip`
+(`travelbook/knowledge/l1_job.py:333`). The base's answer (commit `7a74c81`)
+is to run such tests outside a transaction via the `runs_the_handler` mark
+(`paid_calls_outside_a_transaction`, which asks `transactional_db`) and to
+count the readers' SELECTs alone. This round applies it file by file:
+
+- `tests/test_interview_contract.py`, `tests/test_interview_session.py`,
+  `tests/test_interview_stop.py`, `tests/test_interview_budget.py`,
+  `tests/test_interview_effects.py` — each gains the two imports (`from
+  tests.l2 import paid_calls_outside_a_transaction as
+  paid_calls_outside_a_transaction` and `from tests.l2 import
+  runs_the_handler`), the base's three-line comment, and `pytestmark =
+  [pytest.mark.django_db, runs_the_handler]`. None of these files counts its
+  queries through `CaptureQueriesContext`, so no `reads_of` helper is needed:
+  a bound's number did not change anywhere in this round.
+- `tests/test_interview_transitions.py` — found red by the combined run below
+  with the same error line (14 errors at setup); a failure of the first kind,
+  so the same change applies.
+
+The commands, with counts and exit codes, from the working copy against the
+lane's own database (`bash lanes/t2.sh B3`):
+
+```
+# RED — the merged tree before the adaptation:
+bash lanes/t2.sh B3 tests/test_interview_contract.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_budget.py tests/test_interview_effects.py -q
+4 passed, 155 errors in 34.47s (a first run took 45.05s)     exit 1
+# every error at the setup of the fixtures, the one line above.
+
+# GREEN — the same command after the adaptation:
+bash lanes/t2.sh B3 tests/test_interview_contract.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_budget.py tests/test_interview_effects.py -q
+159 passed in 322.61s                                        exit 0
+
+# the transitions file, red inside the combined run, green alone:
+bash lanes/t2.sh B3 tests/test_interview_transitions.py -q
+14 passed in 29.01s                                          exit 0
+
+# the combined run — the lane's own files and the base's shared ones:
+bash lanes/t2.sh B3 tests/test_interview_budget.py tests/test_interview_contract.py \
+  tests/test_interview_effects.py tests/test_interview_kit.py \
+  tests/test_interview_records.py tests/test_interview_session.py \
+  tests/test_interview_stop.py tests/test_interview_transitions.py \
+  tests/test_l3_interview.py tests/test_architecture.py tests/test_settings.py -q
+413 passed, 1 skipped in 387.20s                             exit 0
+```
+
+The adaptation is committed as `cf69caf` ("PR-11: the session's tests pay the
+stand-ins outside a transaction, and the readers' bound counts reads") and its
+transitions part as `55affee`; the records of the move are this section. No
+production code changed in the round.
