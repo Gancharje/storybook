@@ -19,6 +19,8 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current
 from tests.test_interview_kit import models_in_settings as models_in_settings
@@ -38,7 +40,10 @@ from travelbook.trips import services as trips
 PHRASE = "a passphrase chosen for a test account"
 User = get_user_model()
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L1 and L2 through the
+# real jobs' path, and the handler refuses a paid call inside a transaction:
+# the tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 
 @pytest.fixture

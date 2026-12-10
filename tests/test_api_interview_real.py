@@ -20,6 +20,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client
 
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current, first_option, new_key
 from tests.test_interview_kit import models_in_settings as models_in_settings
@@ -41,7 +43,10 @@ RESUME = "/api/v1/trips/{trip}/interview/resume"
 # The codes of a barrier, as the contract names them.
 BARRIERS = ("analysis_incomplete", "not_grouped", "grouping_stale", "not_planned", "plan_stale")
 
-pytestmark = pytest.mark.django_db
+# The fixtures of these tests pay the stand-in calls of L1 and L2 through the
+# real jobs' path, and the handler refuses a paid call inside a transaction:
+# the tests run outside one, as the tests of L1 and L2 do.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 
 @pytest.fixture
