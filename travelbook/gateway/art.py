@@ -981,7 +981,9 @@ class _ArtRoad:
                 cost_usd=actual,
                 cost_source="provider" if actual is not None else "unknown",
                 input_hash=row.request_fingerprint,
-                reference_hashes=tuple(hashlib.sha256(image.data).hexdigest() for image in references),
+                reference_hashes=tuple(
+                    hashlib.sha256(image.data).hexdigest() for image in references
+                ),
                 prompt_version=row.prompt_version,
                 config_version=row.config_version,
                 provenance=provenance,

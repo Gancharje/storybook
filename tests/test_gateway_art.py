@@ -1347,9 +1347,7 @@ def verdict_of(error, *, attempts=1):
     return _verdict(job, error, timezone.now())
 
 
-def test_a_delivery_of_a_job_whose_revision_moved_pays_nothing(
-    settings, tmp_path, trip, guard
-):
+def test_a_delivery_of_a_job_whose_revision_moved_pays_nothing(settings, tmp_path, trip, guard):
     """L7: the caller's ``still_held`` check runs before the one paid
     attempt, as the completer's does -- the redelivery of a job whose
     revision moved, or that is no longer held, is refused by the caller's
