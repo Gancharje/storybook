@@ -44,12 +44,11 @@ from django.conf import settings
 from django.db import transaction
 
 from travelbook.artwork import capabilities
-from travelbook.catalog.models import Component, ComponentRequest
+from travelbook.catalog import services as catalog
 from travelbook.core import refs as core_refs
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import Ref
 from travelbook.editorial import services as editorial
-from travelbook.editorial.models import Manuscript
 from travelbook.jobs.interface import Job
 from travelbook.publishing import matcher, planner
 from travelbook.publishing.models import BookPlan
@@ -72,16 +71,13 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
     """
     ordered = editorial.ordered_units(plan)
     requests = {
-        str(row.id): row
-        for row in ComponentRequest.objects.filter(trip_id=plan.trip_id, revision=plan.revision)
+        str(row.id): row for row in catalog.requests_of_revision(plan.trip_id, plan.revision_id)
     }
     components = {
         row.request_id: row
-        for row in Component.objects.filter(
-            request__trip_id=plan.trip_id, request__revision=plan.revision
-        )
+        for row in catalog.components_of_revision(plan.trip_id, plan.revision_id)
     }
-    written = _written_blocks(plan)
+    written = editorial.written_blocks(plan)
     planned: list[planner.PlannedUnit] = []
     for unit in ordered:
         story = unit.scope_ref if unit.scope_ref.startswith("memory:") else None
@@ -145,25 +141,6 @@ def planned_units(plan, *, script: str = "latin") -> tuple[planner.PlannedUnit, 
     return tuple(planned)
 
 
-def _written_blocks(plan) -> dict[str, list]:
-    """The written texts of a plan, by the unit's id: the newest manuscript
-    of each unit and the components its blocks were made into."""
-    found: dict[str, list] = {}
-    newest = Manuscript.objects.filter(unit__plan=plan, superseded_by__isnull=True).select_related(
-        "unit"
-    )
-    for manuscript in newest:
-        rows = []
-        for block in manuscript.blocks.select_related("component", "component__request").order_by(
-            "order"
-        ):
-            component = block.component
-            if component is not None and component.text:
-                rows.append((component, component.request))
-        found[str(manuscript.unit_id)] = rows
-    return found
-
-
 def _ident_of(ref_text: str) -> str:
     try:
         return Ref.parse(ref_text).id
@@ -177,7 +154,7 @@ def _is_raster(component_type: str) -> bool:
     return library.slot_kind(component_type) == "raster"
 
 
-def _pixel_size(request: ComponentRequest) -> tuple[int | None, int | None]:
+def _pixel_size(request) -> tuple[int | None, int | None]:
     """The pixels a ready raster's source has: the oriented proxy of the
     photo the request names (``asset`` records carry width and height). The
     source is asked for the revision the request was made in: a record made
@@ -279,8 +256,7 @@ def _schedule_produce(trip, plan, book: planner.BookPlan) -> tuple[planner.Block
     from travelbook.catalog import lifecycle
 
     rows = {
-        str(row.id): row
-        for row in ComponentRequest.objects.filter(trip_id=trip.pk, revision=plan.revision)
+        str(row.id): row for row in catalog.requests_of_revision(trip.pk, plan.revision_id)
     }
     blocks: list[planner.Block] = []
     for order in book.produce:

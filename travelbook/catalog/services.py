@@ -310,6 +310,21 @@ def text_problems(text: object) -> list[str]:
     return found
 
 
+def requests_of_revision(trip_id, revision_id):
+    """The request rows of one revision, as a queryset the caller maps (the
+    layout reads them by id; publishing reaches them here, not through the
+    models of the catalog -- the module map). No lock: a read takes
+    nothing."""
+    return ComponentRequest.objects.filter(trip_id=trip_id, revision_id=revision_id)
+
+
+def components_of_revision(trip_id, revision_id):
+    """The component rows made for the requests of one revision, as a
+    queryset the caller maps (the layout and the render read them; again
+    through this door, not through the models)."""
+    return Component.objects.filter(request__trip_id=trip_id, request__revision_id=revision_id)
+
+
 def hash_text(text: str) -> str:
     """SHA-256 of the UTF-8 bytes of a text."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -432,10 +447,12 @@ __all__ = [
     "REQUEST_SCOPE_KINDS",
     "TEXT_MAX_LENGTH",
     "add_text",
+    "components_of_revision",
     "create_checked_request",
     "create_request",
     "hash_text",
     "request_problems",
+    "requests_of_revision",
     "review",
     "text_problems",
 ]
