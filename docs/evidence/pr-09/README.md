@@ -272,3 +272,111 @@ offline: an HTTP client or a socket was made'` — the naive
 the nine probe tests of the new block in `tests/test_budget_commands.py`
 (7 in the first green run, the stage and the refusal after their fixes), the
 kit self-tests 37 OK. The wider files and the full suite: CI.
+
+## 9. The live gate (2026-12-10, 02:47-03:15 MSK, head f7e7fd2)
+
+The Lead ran the live gate of L2 on 2026-12-10 from 02:47 to about 03:15 MSK,
+in lane B, on head `f7e7fd2` (the lane's head before the final move onto
+`main`); the model-call rows sit in lane B's database with stage `PR-09`.
+The gate is `manage.py l2_probe --live --trip <id> --stage PR-09`.
+
+L1 (`google:gemma@4-31b`) over the 12 drawn scenes of the rehearsal trip
+`5726da05-c464-420b-847b-f8c828cfe96a`: 11 photos accepted — 7 at the first
+attempt, 4 by the gateway's one repair. The desert scene failed
+`invalid_output` twice (first attempt and repair); its job's retry made NO
+call; the operator removed that photo (revision 4 -> 5). Rows: 17 paid calls
+= 6 failed `invalid_output` (12 816 input tokens, 2 006 output tokens, actual
+0.00190303 USD) + 11 succeeded (23 781 input tokens, 4 613 output tokens,
+actual 0.00379577 USD). Ledger entries `L-0024` … `L-0040`, settled at the
+rows' actual amounts (PR-09's settled_actual 0.00569880 USD).
+
+L2 (`deepseek:v4@flash`, the product's own default):
+
+- Job 1 paused at the barrier `analysis_incomplete`: right at that moment one
+  photo had no accepted analysis (no model-call row).
+- Job 2: two `context_exceeded` refusals — the operator's `--input-tokens`
+  12000 and 18000 were below the 16 000-token reserve. Not a defect:
+  no model-call row.
+- The third run (30 000) ended UNKNOWN `timeout` after the transport's 60 s:
+  model call `6ea1dd81-ec6b-4bd8-9d46-154453bd9ea0`, its row estimates
+  0.00404978 USD, and the gateway's budget ledger HOLDS 0.00506223 USD for it
+  (entry `L-0041`, state unknown). NOT resolved — that is the person's
+  decision (`budget_resolve`).
+- The fourth run (a scratch 240 s timeout) ended `rate_limited` after about
+  4 minutes and was not charged (entry `L-0042`, settled at 0.00000000; the
+  row's estimate was 0.00430742). The attempts were exhausted.
+- A fifth run on gemma was refused at start-up: the snapshot pins L2 to
+  `deepseek:v4@flash`.
+
+RESULT, stated in exactly the Lead's words: **"L2's contract is NOT verified
+live — two calls, no answer."**
+
+The Lead ruled that the lane merges with this recorded as not verified; the
+follow-up is a new live gate of L2 once the timeouts of R2 are deployed
+(PR-32 measures tokens and the reserve).
+
+Where each finding landed:
+
+- R1: `rate_limited` is a wait, not a spent attempt — `WAIT_CODES` in
+  `travelbook/jobs/runner.py` (`busy`, `attempt_underway`, `rate_limited`: no
+  attempt is spent; past `MAX_WAITS` a pause) — commit `a6418d8`.
+- R2: a call's timeouts are the deployment's settings
+  (`RUNWARE_TEXT_TIMEOUT_SECONDS` 60, `RUNWARE_VISION_TIMEOUT_SECONDS` 90,
+  read by `travelbook/gateway/transport.py` at its start, refused at start-up
+  when not a positive number) and `l2`'s output bound is sized to the answer
+  a chunk needs (`L2_OUTPUT_TOKENS`, default 6000) — this round, commit
+  `c019f11`.
+- R5: the probe of l2 reaches the trip through its own module's accessor
+  `analysis.trip_of` — this round, commit `db4c65c`.
+
+The hold that awaits the person's decision: entry `L-0041` reserves
+0.00506223 USD for the UNKNOWN `timeout` call — the row's estimate is
+0.00404978 and the hold adds the reserve of a quarter. It is not resolved:
+that is the person's decision (`budget_resolve`).
+
+## 10. The final round (2026-12-10: the merge's check, R2, R5, the records)
+
+On the final head of the lane `d968538` (= `main` `e884b40` merged in), with
+the seven dirty files of ruling R2 and its tests. One test process at a time;
+each command through the lane wrapper `bash lanes/t2.sh B … -q`:
+
+```
+bash lanes/t2.sh B tests/test_jobs_worker.py tests/test_jobs_services.py -q
+  148 passed                                         exit 0   (the merge's check)
+bash lanes/t2.sh B tests/test_gateway_config.py tests/test_settings.py -q
+  187 passed, 1 skipped                              exit 0   (R2)
+bash lanes/t2.sh B tests/test_gateway_transport.py tests/test_l2_job.py -q
+  71 passed                                          exit 0   (R2)
+bash lanes/t2.sh B tests/test_architecture.py -q -k test_no_violation_of_the_module_map
+  1 failed                                           exit 1   (RED, R5: "l2_probe:61 imports
+  travelbook.trips.models.Trip …" — the violation of the module map that reddened CI 48433533351)
+bash lanes/t2.sh B tests/test_budget_commands.py -q \
+    -k test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1
+  1 failed                                           exit 1   (RED: "DID NOT RAISE CommandError")
+bash lanes/t2.sh B tests/test_budget_commands.py -q \
+    -k test_the_l2_probe_refuses_a_trip_without_an_analysis_of_l1
+  1 passed, 58 deselected                            exit 0   (GREEN, after R5's fix)
+bash lanes/t2.sh B tests/test_architecture.py -q
+  62 passed                                          exit 0   (R5)
+bash lanes/t2.sh B tests/test_budget_commands.py -q
+  59 passed                                          exit 0   (R5, the probe's test file)
+bash lanes/t2.sh B tests/test_l2_job.py -q                     (after the ruff fix)
+  23 passed                                          exit 0
+python -m ruff check .          first run: 1 error (E501, tests/test_l2_job.py:555);
+                                after the fix: "All checks passed!"   exit 0
+python -m ruff format --check . "264 files already formatted"        exit 0
+python manage.py makemigrations --check --dry-run   "No changes detected"  exit 0
+python -X utf8 -I tools/test_check_engineering_kit.py    37 OK       exit 0
+python -X utf8 -I tools/check_engineering_kit.py .   "engineering kit: PASS"  exit 0
+```
+
+The ledger entries `L-0024` … `L-0042` were generated from the 19 model-call
+rows (read-read-only, then printed by a scratch snippet; no amount computed
+by hand): the 17 L1 rows settled at their actual amounts (sum 0.00569880),
+`L-0041` the UNKNOWN `timeout` hold (0.00506223, state unknown, awaiting the
+person's decision), `L-0042` the `rate_limited` run (settled 0.00000000 —
+the engineering kit accepts a zero settled entry, so the row stays in the
+ledger, "not charged" in its observed, rather than only in this README).
+`stages["PR-09"]`: settled 0.00569880, unknown 0.00506223, cap 0.10.
+`totals`: settled_actual 0.01071475, estimated 0.00050, unknown 0.00506223,
+spent 0.01627698, remaining 4.98372302 — each checked against the kit.

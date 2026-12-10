@@ -1918,9 +1918,15 @@ promised without one.
    between two of its characters and every other character for one of its
    own. It is not a proven upper bound: no tokenizer of a provider runs
    here, and the measured numbers for the model in use come with the live
-   gate of PR-32. The reserve is not derived from what an answer can hold:
-   the operator chooses it, and at integration the gateway binds its maximum
-   output for a call of `l2` to it.
+   gate of PR-32. The default of the reserve is sized to the answer one call
+   of the grouping needs — the themes of the chunk with their member ids,
+   their relations, and the montage and group requests, under the caps the
+   contract sets (the final round of 2026-12-10: `OUTPUT_TOKENS["l2"]` and
+   the `L2_OUTPUT_TOKENS` setting stand at 6000; on the layer's estimator a
+   chunk of 30 photos under ten themes with three relations and two requests
+   is about 4500 estimated tokens, and an answer that runs past the bound is
+   refused and mended by the one repair). The operator may choose another
+   reserve; the gateway binds its maximum output for a call of `l2` to it.
 2. One transaction under the trip row lock. `grouping.apply` reads the
    corpus again from the trip — nothing a caller says it showed the model is
    believed — checks the answer against it, and writes everything in one
@@ -2029,12 +2035,16 @@ who moves the trip on to grouping; a layer changes no phase. The component
 requests of a superseded grouping stay `candidate` and point at topics that
 are retracted now: naming them is PR-19's integration, none is invented
 here. A refusal the gateway counts as a wait (`busy`, `attempt_underway`)
-is not an attempt of the job, and the layer keeps no failure of the grouping
-for it either: the call was never made, the runner counts the wait, gives the
-attempt count back and asks the job again at the wait it names — a page may
-not say the grouping failed while nothing was asked (W1 of the integration
-round, as PR-08 keeps its own). The measured tokens and the reserve against a
-verified context are PR-32's live gate.
+— and, since the live gate of 2026-12-10, `rate_limited`, the provider's own
+429, at which the call was not made either (R1 of the final round; commit
+`a6418d8`, `WAIT_CODES` in `travelbook/jobs/runner.py`) — is not an attempt
+of the job, and the layer keeps no failure of the grouping for it either:
+the call was never made, the runner counts the wait, gives the attempt count
+back and asks the job again at the wait it names — a page may not say the
+grouping failed while nothing was asked (W1 of the integration round, as
+PR-08 keeps its own); past `MAX_WAITS` (20) the job pauses with the reason a
+person can act on. The measured tokens and the reserve against a verified
+context are PR-32's live gate.
 
 **Consequences.** A corpus that fits no chunk and an index that fits no
 reconciliation fail with `context_exceeded` and nothing stored: fail rather
@@ -2055,3 +2065,50 @@ authorized total of 5.00 USD, for the live gate of L2, under the owner's
 confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
 тебе потребуется на любом шаге" (I confirm the limit; use as much as you
 need at any step).
+
+**The final round (2026-12-10): the live run, the timeouts, the bound and
+the module map.**
+
+- The seconds one call of the gateway may take are the deployment's
+  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
+  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
+  read by `travelbook/gateway/transport.py` at the transport's start — the
+  live run of 2026-12-10 needed a diagnostic timeout an operator could not
+  set, because the constants of the transport were compiled in. A value that
+  is not a positive number is refused when Django starts, as the rest of what
+  the gateway reads is; a setting that is absent stands at the transport's
+  own constant, and what a caller passes counts over both (R2). The output
+  bound of `l2` is sized to the answer one call of the grouping needs —
+  `OUTPUT_TOKENS["l2"]` and the `L2_OUTPUT_TOKENS` setting stand at 6000
+  (R2; the reasons in Decision 1 above): one held 0.00506223 USD while it
+  was uncertain at the old reserve of 16000 estimated tokens per answer.
+- What the live run showed and what it did not. The Lead's live gate of
+  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
+  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
+  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
+  4 by the one repair; the desert scene's photo refused twice and was
+  removed — those 6 refused calls were still paid and settled at the rows'
+  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
+  verified live: two calls, no answer. Job 1 paused at the barrier
+  `analysis_incomplete` (one photo had no accepted analysis at that moment);
+  job 2's thirds and fourth runs — the third ended UNKNOWN `timeout` at the
+  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
+  call, whose row estimates 0.00404978: the hold adds the reserve of a
+  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
+  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
+  not charged (settled at 0.00000000); the attempts were exhausted, and a
+  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
+  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
+  as not verified; the follow-up is a new live gate of L2 once the timeouts
+  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
+  reserve against a verified context.
+- The probe of L2 reaches the trip through its own module: the command
+  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
+  `travelbook.trips.models` — `_corpus_of` takes the trip from
+  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
+  for a trip that has no analysis or does not exist), in the way
+  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
+  refused before anything is asked or written with the sentence "--trip names
+  a trip without an analysis of L1: give their photos their analyses first."
+  (R5; the module map of spec/09 keeps the models of a module reachable
+  through its own services only).
