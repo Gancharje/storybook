@@ -28,7 +28,7 @@ registry, knowledge records and the reference resolution.
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
 | 13 L4 extraction | base | 11, 07 | 11 | — |
-| 14 L4 dispatch | 10, 11, 13 | — | 13 | — |
+| 14 L4 dispatch | 10, 11, 13 | 11 (a replan whose replacement starts no funnel is not paid for) | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
 | 16 L5 plan | base | 15, 07 | 15 | — |
 | 17 L5 writing | base, the plan unit of schema `l5_plan` | 16, 07 | 16 | — |
@@ -57,3 +57,20 @@ What this changes in practice: a lane starts a pull request as soon as its
 "Integrate" column; the stand-in is replaced by the real implementation, and
 the tests run again, before the pull request is opened. A module is reported as
 "implemented, waiting for integration" until then.
+
+PR-11 (interview session), fix rounds of 2026-12-08 and the integration onto
+PR-10 of 2026-12-09: no new runtime dependency. The interview reads the
+idempotency-key rule of the trips service (`travelbook/trips/rules.py`, one key
+of the whole project) and, as before, the limits of the revision
+(`trips.services.limits_of`). PR-10 is a write dependency, in the app since the
+integration: the session runs on the planner of `travelbook/interview`
+(`l3`, `planning`, `l3_job`, models `Plan`, `Funnel`, `Stage`,
+`QuestionVariant`, migrations `0001_plan_funnels` … `0004_plan_replacement`,
+under which the interview's own migrations are `0005`–`0011`), and what a
+person chose is stored through `knowledge.services` as before. Settled by the
+integration: the write-once plan rows (PR-10's `0002_plan_tables_written_once`)
+and the refusal of a `photo` variant that carries options (PR-10's validation).
+What PR-11 still waits for from other pull requests is in ADR-0040 item 16: the
+phase check of `resume` against `trips.move_phase` at the entry points of
+PR-12, and the one-record idempotency of the project at the integration of the
+runner.

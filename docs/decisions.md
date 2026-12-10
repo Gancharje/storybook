@@ -2280,6 +2280,434 @@ range is sent within the budget of one call, and a trip that no rung
 brings within it is refused before the call, with nothing paid. The rules
 version makes a change of a host rule a new configuration, so plans made
 under the old rules are planned again rather than half-checked.
+
+## ADR-0040 — PR-11: the interview session, what is shown and what an answer makes
+
+*Status: accepted (PR-11)*
+
+**Context.** After the plan of L3 is in force (PR-10), the person answers
+questions one at a time. A page is reloaded, two tabs may be open, a command
+may be sent again after a lost connection, the plan may be replaced while a
+question waits, and the person may stop and come back. Every prompt shown is
+a step of a bounded budget and what a person states becomes evidence: neither
+may be charged or made twice, and nothing is charged or made for a question
+left unanswered. PR-12 writes the pages against the service contract in
+parallel; L4 and the adaptive branches come later.
+
+**Decision.**
+
+1. The rows. `interview.Session` is one per trip and the one record here that
+   changes: `status` (open, stopped, finished), the plan it runs on, the
+   position in the active order, the funnel and stage in progress, and the
+   counters of the budget -- the ledger of spec/02 (`steps_reserved`,
+   `steps_displayed`, `funnels_started`, `branches_started`, `branch_depth`,
+   `extra_steps_started`, `clarifications_started`). It changes only under
+   the row lock of the trip (ADR-0032, item 8), so two requests to one trip
+   take turns. `interview.Interaction` is one displayed prompt: exactly what
+   was shown (`shown`, `shown_at`), its digest and the `question_version` an
+   answer must name, the answer it followed (`after`), and `pending`.
+   `interview.Answer` is what the person answered, written once (the trigger
+   of the evidence store, ADR-0032 item 6; the model and its query set refuse
+   as well): `kind` (question or story), `status`, `option_ids`, `hero_ref`,
+   `text`, the topic and memory a story names, and `idempotency_key` with
+   `request_hash` -- the row is the receipt of its command. Triggers of the
+   database repeat the rules of the models: nothing of what was shown changes
+   (migration `0001`), and `answered_at` is written once, as the prompt stops
+   waiting (`0003`).
+2. The six functions of the contract and their codes. `interaction(trip)`,
+   `answer(...)`, `story(...)`, `stop(...)`, `resume(...)`, `state(trip)` are
+   the surface `__all__` names; `admits` and `start_funnel` are public as
+   well -- the counters of the budget and the start of a funnel, asked by the
+   walk here and by a branch of PR-14. Every refusal is an
+   `ApiError` that is not retryable: 400 `invalid` for a member of the wrong
+   type or a key that is not a key; 409 `stopped`, 409 `conflict` (a stale
+   `expected_revision`, or a key sent again with another body), 409
+   `stale_interaction` (another interaction or version than the current one,
+   a finished interview, or another plan under way), 422 `invalid_input` (a
+   choice the prompt does not offer), 422 `invalid_contract` (a draft the
+   plan wrote cannot be stored). `answer` returns `{answer_id, next,
+   job_state}` -- `job_state` is None until PR-13 --, `story` returns
+   `{answer_id}`, and `stop`, `resume` and `state` return the state document.
+   A command sent again under its key with the same body is answered with its
+   first result and stores nothing twice.
+3. Nothing is shown before the plan is in force: the barriers are 409s.
+   `interaction` and `answer` raise the barriers of L1 (`analysis_incomplete`),
+   L2 (`not_grouped`, `grouping_stale`) and the plan (`not_planned`,
+   `plan_stale`) as 409, not retryable. `state` reads only and raises no
+   barrier. Ruling of the Lead, binding: `interaction` keeps raising these
+   409s -- PR-12's page turns them into a waiting screen at integration.
+4. The five ways of not answering -- `skip`, `unknown`, `declined`,
+   `not_tried`, `not_applicable`, sent on their own (anything sent with one
+   is 422 `invalid_input`) -- are stored as their status on the answer and
+   make no claim, no request and no evidence row. An option that states
+   nothing keeps its id in `option_ids`, stands alone in a multiple choice
+   (two of them chosen together are 422 `invalid_input`), and keeps its own
+   status, not `answered`: `unknown` of L3 is stored `unknown`, and `none` is
+   stored `none` -- a status of its own in `ANSWER_STATUSES`, as `not_tried`
+   was added by ADR-0015.
+5. Stop and resume. A stop is written before anything else is answered or
+   shown: after it, `interaction` shows nothing and `answer` is 409
+   `stopped` -- a command sent again under its key included, for the stop is
+   checked before the receipt, and neither the receipt nor the `next` of the
+   prompt that waits leaves after a stop. A stop that comes again changes
+   nothing; a finished interview is not stopped. A prompt that waits stays
+   pending through a stop and is
+   answered after the resume. `resume` is the only thing that opens a stopped
+   interview again; it is 409 for a finished interview -- the specification
+   says a finished interview is not resumable; the stand-in of PR-12 allowed
+   it, and its test is corrected at integration -- and 409 with
+   `{"reason": "not_allowed_now"}` when no plan of the trip is in force. A
+   story is kept while stopped and resumes nothing.
+6. A re-plan. When another plan has taken the place of the one the session
+   runs on, the session follows the new plan at the next display: what was
+   reserved and not shown is released, the funnels of this plan start from
+   the first, the prompt that waited is stale for good (it stops waiting and
+   was never answered), and everything that was answered stays. Displayed
+   steps are not refunded: `steps_displayed` counts every prompt shown, once,
+   and never gives one back.
+7. Effects only for the answer chosen. Only the drafts of the option the
+   person chose are made, through `knowledge.services`, with the answer as
+   their source and its original as the text quoted; the placeholders
+   `claim:option<N>` of a request draft become the claims made from the
+   drafts of the same option. Every scope is checked before anything is
+   written; a draft scoped outside its funnel, or one `knowledge.services`
+   refuses, refuses the answer as a whole -- 422 `invalid_contract` naming
+   the option and its problems, and the transaction of the answer stores
+   nothing, not even what an earlier draft of the same option had already
+   made. A photo chosen is the hero of what the funnel is about, kept on the
+   answer alone: not a favorite, and it makes no claim.
+8. The evidence text of a structured choice is the labels of the options
+   chosen, as they were shown, joined by line breaks (`Answer.original`);
+   `Answer.kind` tells it from the person's own words. PR-13 must read
+   `kind` when it quotes an answer.
+9. The budget hold. A funnel reserves its four steps (`steps_reserved`) in
+   the same transaction that displays its first prompt; a display charges one
+   step (`steps_displayed`); a stage the plan passes over is charged nothing
+   and its step is released; the interview ends when nothing is left to show
+   or the budget admits no next funnel (`admits`, asked under the lock, so
+   two funnels started at once cannot pass the cap together). Nothing is
+   reserved for a story, and a story counts as no question.
+10. `answered_at` is when the answer was written, on the prompt, once, saved
+    together with `pending`; a prompt that went stale, and one that waits
+    still, keep it empty. The answer itself carries `created_at`; no row
+    needed a backfill.
+11. Not here. What L4 makes of an answer -- the job behind `job_state`, the
+    dispatch after a story, corrections of an answer -- is PR-13. The
+    adaptive counters (`branches_started`, `branch_depth`,
+    `extra_steps_started`, `clarifications_started`) are checked in `admits`,
+    and nothing raises them yet: raising them is PR-14.
+12. For PR-12 at integration: the barrier 409s of item 3 would reach its
+    page as a 500 today and become a waiting screen there; its stub
+    `travelbook/interview/services.py` is replaced by this file at the
+    merge; its tests that stand on the stand-in are corrected at integration
+    (item 5: a finished interview is not resumable).
+13. The fix after the first independent review (2026-12-08), on the rulings
+    of the Lead, binding:
+    -- One text rule for the words a person gives, the answer to a cue and a
+    story alike: no longer than `max_story_chars` of the revision, no
+    surrogate, no control character but the line break, the tab and the
+    return, and no format character (zero-width, bidi controls, the soft
+    hyphen); a text of format characters alone is empty. 422
+    `invalid_input` naming `text`, and nothing is stored.
+    -- A question version is the first 53 bits of the digest of what was
+    shown: a JavaScript number carries it whole.
+    -- The idempotency key is the one of the whole project, read from
+    `trips.rules` (128 characters): the interview keeps no second constant.
+    `expected_revision=""` names no revision, the way the trips service
+    reads it. A command sent again is answered with its first result,
+    marked `"replayed": True`; the API of PR-12 sets the
+    `Idempotency-Key-Replayed` header from that member, as the trips API
+    does.
+    -- A prompt that waits is served under the revision in force: what was
+    shown stays frozen, the `revision` the document carries is the one now
+    in force, and an answer with it is taken. No prompt becomes unanswerable
+    because the trip moved to a new revision and kept its plan.
+    -- The scope rule covers the subject of a draft as well: a claim or a
+    request of a topic funnel is never about the reserved trip scope, about
+    another topic or about a memory outside the funnel. The subject of a
+    request draft that leans on a claim of the same option stands for that
+    claim and is read when the claims are made. The references are compared
+    as references, not as strings: another spelling of the same UUID is the
+    same scope.
+    -- The explicitly marked context-only frame keeps its own stage word and
+    carries `context_only` next to the photos. A photo chosen there -- or on
+    any stage that asks something -- is a context reference on the answer
+    (`Answer.context_ref`), never `hero_ref`, and makes nothing.
+    -- The stages a funnel passes over before its first prompt are charged
+    nothing from the reservation on, and `remaining` counts what can still
+    be shown.
+    -- The cap of initial funnels of the revision: the walk answers the cap
+    the way it answers the steps cap -- the interview finishes, with
+    everything it answered --, and `start_funnel` refuses a start past the
+    cap with a readable 422 `invalid_contract` (`{"reason": "funnel_limit"}`),
+    the way a branch of PR-14 starts a funnel. The validation of L3 (PR-10)
+    accepts no plan with more active funnels than the cap: true on this
+    head, `interview/l3.py` adds a `too_many_funnels` problem for an active
+    order past the budget's funnels, and `planning._over_the_cap` takes a
+    plan made under a richer revision out of force -- so the walk's own cap
+    is reached only when funnels beyond the plan's own count are started, a
+    branch of PR-14 (proved on rows written by hand, item 17). (The clause
+    this replaces -- "the validation of L3 counts steps only; that is
+    PR-10's change, not here" -- was true when the item was written; the
+    fix round after the integration review corrected it, item 17.)
+14. Not here, and owed by the integration: the rows of a plan -- its
+    variants, its stages, its funnels -- are not write-once yet (migration
+    `0005` of knowledge covers the plan row alone); they become write-once
+    by the trigger PR-10 gives them. `resume` checked neither the phase of
+    the trip nor the budget a resume would need: the budget is checked as of
+    item 15, and the phase is checked at the rebase against
+    `trips.move_phase` of `main`, the interview's phase moves being an
+    integration item of the PR-05 runner.
+    The one-record idempotency of the project (a stored response answered
+    again, `docs/architecture-review.md`) is not built here: the receipt
+    lives on the `Answer` row and the response is re-derived -- the one
+    record is an integration item.
+15. The fix after the second independent review (2026-12-08), on the
+    rulings of the Lead, binding:
+    -- The scope rule admits what lies inside the funnel: a topic takes
+    itself, its member photos, the objects that lie in them and the
+    observations made on them, and the memories that are about it; a memory
+    takes itself, the photos it stands on with the objects and observations
+    on them, and the topics it is about. Never the whole trip, another topic
+    or another memory. The refusal names what was wrong -- the whole trip,
+    another topic, another memory -- and never says "the whole trip" for
+    another cause.
+    -- A variant that shows photos offers photos alone (N11): the plan may
+    carry options there (the refusal of the plan itself is PR-10's, queued
+    for its round), and an answer that names one is 422 `invalid_contract`
+    with nothing stored and no evidence row.
+    -- One kind in one answer at the API too: options, a photo and words are
+    one at a time, as spec/02 writes the answer; the second kind given is
+    named, in this order. `status` stays exclusive as it was.
+    -- A replay hands back its `next` served under the revision in force
+    while the prompt still waits where the plan is in force, as
+    `interaction` serves it; one answered, or waiting under another plan, is
+    handed back as it was shown. The receipt of a replay is answered without
+    the trip's lock -- its result is stored already and cannot change; the
+    comment at the path says so.
+    -- `funnels_started` counts the funnels of the plan in force: a new plan
+    resets it (`_follow`), the budget of steps stays what bounds the whole
+    interview, and one function (`_funnel_cap_reached`) decides the cap for
+    `admits`, for the walk and for `start_funnel`. The test of the cap walks
+    a real plan that holds more funnels than the budget of the revision
+    keeps; it forges no counter.
+    -- The database keeps one photo in one answer: `hero_ref` and
+    `context_ref` are not both set (migration `0007`), and neither is set on
+    a story or on a way of not answering -- `interview_answer_shape` checks
+    `context_ref=""` where it checks `hero_ref=""`. `resume` refuses,
+    changing nothing, an interview whose walk has nothing left to show: the
+    prompt that waited is stale for good, or the position, the cap of
+    funnels or the budget of the revision leaves nothing. The check reads
+    the session as the walk would find it after following the plan in force;
+    a resume of an interview that is finished is refused as not stopped.
+    -- The `Session` row is protected by the lock of the trip's row and the
+    revision check alone, on purpose: it is the one record here that
+    changes, every change is made inside the transaction that holds that
+    lock, so two requests take turns and the second finds what the first
+    wrote (ADR-0032 item 8), and every value it takes is checked by its own
+    constraints. A trigger like the answers' would be one more place to keep
+    in step with the services for a row whose every writer is in this
+    module; the phase check of a resume stays the integration item of item
+    14.
+    -- Migration `0005` (the key column of an answer, 200 -> 128) needs no
+    data migration, and is safe because no stored key is longer than 128:
+    the ids stored on this branch are short, and a digest is hex of a fixed
+    length.
+    -- `start_funnel` answers two ways, and the caller reads both here:
+    None when the steps of the budget do not admit the funnel -- the caller
+    ends the interview with what it has --, and 422 `invalid_contract`
+    `{"reason": "funnel_limit"}` when the cap of initial funnels is reached.
+16. The integration onto PR-10's final head (2026-12-09), on the reviewer's
+    list for the rebase, binding:
+    -- The planner's home is the `interview` app: `interview.l3`,
+    `interview.planning` and `interview.l3_job` are PR-10's, and the copies
+    the lane carried in `knowledge` are gone. The session imports the
+    planner where it lives, and `interview.services.planning.complete` is
+    how the state machine names the phase move of the plan. The map of the
+    modules keeps `gateway` and `jobs` reachable for the app -- the plan's
+    modules are the job --, and the session modules (`services`, `models`,
+    `refs`, `rules`) reach neither gateway nor runner (the test of this
+    record holds that on the four of them).
+    -- The migrations of this record are renumbered: what items 1-14 name
+    `0001`-`0007` is `0005`-`0011` since the integration, after PR-10's
+    `0001_plan_funnels` ... `0004_plan_replacement`. `0005_initial` and
+    `0007_prompt_answered_at` depend on `("interview",
+    "0004_plan_replacement")`; the trigger of the answers names the function
+    of `knowledge.0002_evidence_written_once` and says so in an explicit
+    dependency. The session's rows reference the plan's rows in the app --
+    `interview.plan`, `interview.funnel`, `interview.stage`,
+    `interview.questionvariant` --, the one model of a variant having been
+    `QuestionVariant` all along. The plan's tables are write-once in the
+    base (migration `0002_plan_tables_written_once`): the debt of item 14
+    is settled there, and the models of the app live in one module --
+    `Stamped` under every record, one `_AppendOnly` under the plan's rows
+    and the answers alike. The numbers of the records written before the
+    integration are left as they were written: item 15's migration `0007`
+    (the one-photo constraint) and its migration `0005` (the key column),
+    sections 4-5 of `docs/evidence/pr-11/README.md` and the PR-11 rows of
+    `PROGRESS.md` before the integration name the pre-integration
+    numbering -- each is true for the tree it was written on, and since the
+    integration the interview's own migrations are `0005`-`0011`.
+    -- The scope rule is one rule on both sides: the session applies
+    `planning.subject_in_scope` (a revision number) instead of a rule of
+    its own; the trip-context funnel keeps its own rule, and a memory
+    funnel's photos include the member photos of the topics it stands on.
+    The scope and the subject of a claim draft are judged when the plan is
+    validated (PR-10) and again at the choice of a person: the rows the
+    session's own gate judges are rows no validation would write (the tests
+    write them by hand), and a record a draft names that leaves force takes
+    the grouping or the plan out of force first -- the interview is refused
+    at the barrier (`grouping_stale`, or `plan_stale` with the cause named)
+    and nothing is stored.
+    -- `PlanningBlocked` carries a cause, and the session passes it on: a
+    plan out of force by the cap of the revision or by a memory gone is
+    `plan_stale` with `cause` `cap` or `memory` at the screen, not
+    retryable. A plan replaced under the same identity -- the grouping did
+    not change -- takes the session over: the prompt that waited is stale
+    for good, the session follows the replacement from its first funnel,
+    the write of the replacement is not a reuse (`reused` False), and
+    fewer than four steps of the budget left starts no funnel of it -- the
+    interview finishes with everything that was answered.
+    -- Left open, and owed past this integration: the phase check of a
+    resume (item 14) -- the plan-in-force requirement refuses a resume
+    before any plan stands, and the explicit check against the phase of the
+    trip is PR-12's entry points to bind; the one-record idempotency of the
+    project (item 14) stays an integration item of the runner.
+17. The fix after the integration review (2026-12-09), on the rulings of
+    the Lead, binding. The review found no behavioural defect; what it
+    asked for are proofs that prove, records true for the head, and two
+    refusals that were not named:
+    -- The barrier refuses the answer as it refuses the display, and the
+    proofs say so: at the plan that stood on a memory gone, `answer` on the
+    prompt that waits is refused `plan_stale` with the cause named, nothing
+    is stored, and the prompt still waits, unanswered; the same at each of
+    the three barriers of a photo added under way (the analysis of L1, the
+    grouping of L2, the plan). A refusal's counts are compared with what
+    stood before it, not with themselves.
+    -- The walk's own cap of funnels is proved on rows written by hand: a
+    plan whose next funnel would pass the cap starts no funnel -- the
+    interview ends with everything the funnels before it showed, and
+    nothing is reserved or displayed of the one past the cap. Such a plan
+    cannot stand (`apply` refuses it, the barrier takes it out of force),
+    so the branch is reached on this head only when funnels beyond the
+    plan's own count are started -- a branch of PR-14; the test drives the
+    walk as the services drive it and says so.
+    -- `resume_allowed` is the very room test `resume` refuses by: one
+    function (`_resumable`) answers it for both, so the state never offers
+    a resume the walk would refuse with 409 -- the budget that leaves the
+    next funnel no room refuses it before a button promises it.
+    -- A funnel beside the active order -- the way a branch of PR-14 starts
+    one -- is 409 `funnel_not_active`, naming the funnel, where a bare
+    `ValueError` was raised; the place of the funnel is asked before the
+    session changes at all, and the session row is saved only with the
+    display -- a refused start reserves nothing in the database. The key one
+    past the cap is
+    129 characters (the cap of the project is 128; the test carried a key
+    of 201 from the longer cap before the integration). Both photos in one
+    answer are refused by the `interview_answer_one_photo` constraint
+    itself, on insertion -- an update of a stored answer is refused by the
+    written-once trigger first, and no longer passes for the constraint's
+    proof.
+    -- A refusal of a draft says where and why: the memory funnel's output
+    refusal asserts the path and the "lies outside the scope" of its
+    message; a hand-written memory funnel with a chip about another memory
+    refuses the answer at the session, the cause in the message; and the
+    wrapper that turns a `knowledge.services` refusal into 422
+    `invalid_contract` naming the option is reached by a test -- a rating
+    whose number is not the value of the claim of the same option.
+    -- Migration `0005_initial` carries no `initial = True`: it is the
+    app's fifth migration, and under `--fake-initial` its constraints and
+    triggers would be skipped. Only the app's first migration is initial.
+    -- Recorded, no code: "fewer than four steps left gives no replan" is
+    built as "the replacement starts no funnel", so a replan of such a walk
+    would be paid for and start nothing -- the integration item of PR-14
+    (the PR that enqueues replans), with a test that the gateway stand-in
+    is not called (item 16).
+    -- Records true for this head: item 13's stale clause is corrected in
+    place; item 15's migration numbers and the sections of the evidence
+    README before the integration carry the pre-integration numbering (the
+    note stands in item 16); the lane's `tests/test_l3_*.py` are EIGHT --
+    `test_l3_scale.py` was in neither command of the integration, and ran
+    on this head (14 passed).
+    Left open: the replan payment of PR-14 above; the phase check of a
+    resume and the one-record idempotency (item 16).
+18. The lows round (2026-12-10), on the rulings of the Lead after the fourth
+    review (which found the code and the ten rulings of item 17 good), one
+    commit per ruling, binding:
+    -- A start that is refused is named before the session changes at all:
+    `start_funnel` asks for the funnel's place (`_place`) before the first
+    mutation of the session, and its docstring names the 409
+    `funnel_not_active`. A caller that catches the refusal and saves the
+    session it holds -- the way a caller of PR-14 might -- reserves nothing
+    in the database: a test saves exactly such a caller's session and the
+    row comes out exactly as it was (proved red first: the reservation the
+    start had made in memory persisted through the save). The wording of the
+    test and of the clause of item 17 says what is true -- the session is
+    saved only with the display, so a refused start reserves nothing; the
+    clause said the reservation went with the transaction.
+    -- The proofs of the resume refusals pin their premise: the plan in
+    force is asserted where "no plan in force" refuses the same way "no
+    room" does, and the budget-spent resume keeps its budget at five steps,
+    where the plan holds its one funnel and the refusal is the room test's
+    -- with the cap at two the plan was out of force by the cap (proved red
+    first), and the docstring said the walk's own answer refused.
+    -- The both-photos refusal is matched by the name of the constraint
+    (`interview_answer_one_photo`): no other refusal of the database passes
+    for it.
+    -- The test of the walk's own cap says what its plan is -- the trip's
+    only plan, written by hand, not a replacement -- and asserts
+    `stale_cause` "cap" before the walk: the premise the hand-driven walk
+    bypasses, pinned.
+    -- An explicit `initial = True` is guarded by a test that reads the
+    migration files (`makemigrations --check` does not read `initial`): the
+    mark appears only where no dependency names the migration's own app,
+    so `--fake-initial` cannot skip what a dependency follows. What a file
+    alone cannot name -- a dependency put together at run time -- the test
+    does not see, as the architecture test says of its own blind spots.
+    -- The records: the replan item is pointed at its record (item 17, not
+    16) in the evidence README, and named in `docs/dependencies.md` in the
+    Integrate column of PR-14 -- the row said none.
+    Recorded, no code: the ninth commit of item 17's round, `be6c189` -- the
+    imports of `tests/test_interview_session.py` in the shape ruff keeps --
+    was written after that round's records; the battery of the rulings ran
+    again on the final head (section 9 of the evidence README).
+    Left open: what item 17 left open -- the replan payment of PR-14, the
+    phase check of a resume and the one-record idempotency (item 16).
+19. The final move (2026-12-10), on the merged head `de98b42f` — PR-11's own
+    code and tests stand on PR-10's head `1523004a` by the Lead's merge
+    (the conflicts in `travelbook/interview/apps.py`, `tests/l3.py` and
+    `tests/test_architecture.py` resolved by hand), and then on main
+    `87b76d8c`, the squash of PR-10 (`3b46ab63`) — recorded, no code: the
+    rulings of item 18 hold on the moved head unchanged, each verified with
+    its test green; L1's order (the place of the funnel is asked before the
+    session changes) and L8's pin (an explicit `initial = True` only where no
+    dependency names its own app, read from the migration files) were proved
+    red first again on this head under the named mutations, restored
+    byte-for-byte. The move's check of the eight files ran 199 passed, exit 0,
+    before anything was considered changed; the final proof of the round —
+    the eight files of PR-11 plus the shared ones, one command — 567 passed,
+    exit 0. Live truth: the interview session makes no model call — everything
+    here is offline, against the plans the tests write; nothing of PR-11 needs
+    a live gate.
+    The last review (2026-12-10, on `55fb5cd0`) closed every ruling and found
+    nothing high or medium. Its lows: the guard of `initial` reads the mark as
+    the executor does — everything but `None` and `False`, so `initial = 1` is
+    seen (`5f27a7a3`; proved red under that mark, and passed by the old read);
+    the records are trued to the head that merges. Ruled a known low, no code
+    here: a stop and a resume carry no order between them — a stop moves no
+    revision, so `expected_revision` cannot tell a resume sent before it and
+    delivered after it from one sent after, and such a resume reopens the
+    interview. Nothing is lost and nothing is paid by it: the session makes no
+    model call. The order between the two commands is PR-30's to give
+    (reliability hardening), or an earlier PR's that sends both from one page.
+
+**Consequences.** The six functions are the whole surface PR-12 calls; the
+pages stay free of the interview's rules. Duplicate clicks and reloads charge
+nothing twice: a prompt is displayed once and a command stores once. The
+triggers are specific to PostgreSQL, the database of the project. The tests
+walk real photos through the real jobs of L1 and L2 and a plan of L3 against
+stand-ins of the gateway; no model is called, and nothing in the module calls
+one -- the scheduled boundary of L4 arrives with PR-13.
 The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
 authorized total of 5.00 USD, for the live gate of L2, under the owner's
 confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько

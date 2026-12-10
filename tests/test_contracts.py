@@ -811,6 +811,7 @@ def test_the_certainty_of_a_claim_becomes_its_status():
 
 def test_the_options_that_are_answers_of_their_own():
     assert status.OPTION_TO_ANSWER_STATUS == {
+        "none": "none",
         "unknown": "unknown",
         "declined": "declined",
         "not_tried": "not_tried",
