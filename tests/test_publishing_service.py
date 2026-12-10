@@ -313,6 +313,40 @@ def test_a_non_blocked_plan_reaches_the_production_door(layout_book):
     assert hero.status == "queued"
 
 
+def test_a_ready_raster_request_plans_with_the_pixels_of_its_asset(world, trip, layout_book):
+    """A ready raster request names its source photo: the pixels the candidate
+    plans with are the asset's own, resolved for the revision the request was
+    made in -- a layout prepared later reads the same source whole."""
+    import hashlib
+
+    from travelbook.catalog import lifecycle
+    from travelbook.catalog.models import Component, ComponentRequest, Origin
+
+    world.add("asset", "p01", trip, width=3000, height=2000)
+    hero = ComponentRequest.objects.get(trip=trip, type="V01")
+    # The lifecycle takes the request into the book first (candidate ->
+    # approved); the component made for it is what makes it ready.
+    lifecycle.approve(trip, hero)
+    Component.objects.create(
+        request=hero,
+        type="V01",
+        role="hero",
+        subject_ref=hero.subject_ref,
+        origin=Origin.PHOTO_CROP,
+        file_key=f"art/{hero.id}.png",
+        content_hash=hashlib.sha256(b"the picture the request stands for").hexdigest(),
+        geometry={"width": 3000, "height": 2000},
+        provenance={},
+        review_status="pending",
+    )
+    ComponentRequest.objects.filter(pk=hero.pk).update(status="ready")
+    units = {u.unit.id: u for u in service.planned_units(editorial.current_plan(trip))}
+    topic = next(unit for ident, unit in units.items() if unit.unit.kind == "topic")
+    candidate = next(c for c in topic.candidates if c.id == f"request:{hero.id}")
+    assert candidate.ready is True
+    assert (candidate.width_px, candidate.height_px) == (3000, 2000)
+
+
 def test_the_requests_of_the_units_are_read_from_the_catalog(world, trip):
     """The candidates of a unit come from the catalog's rows: a request the
     plan names, present in the catalog, lands in its unit's pool with the

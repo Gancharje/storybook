@@ -179,7 +179,9 @@ def _is_raster(component_type: str) -> bool:
 
 def _pixel_size(request: ComponentRequest) -> tuple[int | None, int | None]:
     """The pixels a ready raster's source has: the oriented proxy of the
-    photo the request names (``asset`` records carry width and height)."""
+    photo the request names (``asset`` records carry width and height). The
+    source is asked for the revision the request was made in: a record made
+    later is not the one this request was checked against."""
     for value in (request.subject_ref, *request.payload.get("asset_ids", ())):
         try:
             ref = Ref.parse(value)
@@ -187,7 +189,7 @@ def _pixel_size(request: ComponentRequest) -> tuple[int | None, int | None]:
             continue
         if ref.kind != "asset":
             continue
-        outcome = core_refs.resolve(request.trip_id, ref)
+        outcome = core_refs.resolve(request.trip_id, ref, revision=request.revision.number)
         record = outcome.record if outcome.ok else None
         width, height = getattr(record, "width", None), getattr(record, "height", None)
         if type(width) is int and type(height) is int and min(width, height) >= 1:
