@@ -725,11 +725,13 @@ def check_image_endpoint(url: str) -> str:
 
 
 class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
-    """The redirects of the road, asked the question the first request is.
-    ``urlopen`` follows a 30x on its own, with no look at the target it was
-    handed -- so the road's handler refuses in ``redirect_request`` any hop
-    the address rule refuses (only https, no local, loop-back, private,
-    shared or reserved host), and lets the parent build the hop otherwise."""
+    """The redirects of the road are not followed. ``urlopen`` follows a 30x
+    on its own, with no look at the target it was handed -- so a redirect
+    would carry the ``Authorization`` header to whatever host the answer
+    names (F2). The handler answers ``None`` for every 3xx instead: no hop
+    is built, one request is made, and the status is read as one answer of
+    the provider -- ``protocol``, of unknown fate. The SDK road's client
+    holds the same rule (``follow_redirects=False``)."""
 
     def redirect_request(
         self,
@@ -740,10 +742,7 @@ class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
         headers: Message,
         newurl: str,
     ) -> urllib.request.Request | None:
-        fault = _endpoint_fault(newurl)
-        if fault is not None:
-            raise urllib.error.URLError(fault)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return None
 
 
 # One opener for the road: every hop of it goes through the checked
@@ -758,8 +757,8 @@ def _urllib_post(
     ``urllib.request``, the status and the body of the answer. A status the
     provider answered with -- any status -- is returned, not raised. The
     step itself refuses an address the process may not post to, before any
-    request is built, and it follows a redirect only to an address it may
-    post to as well: every hop opens through the checked opener."""
+    request is built, and it follows no redirect: every 3xx is one answer
+    to read, opened through the opener that does not build a hop."""
     fault = _endpoint_fault(url)
     if fault is not None:
         raise ValueError(fault)

@@ -11,7 +11,6 @@ how what comes back is classified.
 import base64
 import json
 import logging
-import urllib.error
 import urllib.request
 import uuid
 from decimal import Decimal
@@ -439,60 +438,32 @@ class _RoadThatRedirects(urllib.request.BaseHandler):
 
 def _redirect_opener(location: str) -> tuple[urllib.request.OpenerDirector, _RoadThatRedirects]:
     """One opener of the test: the scripted road, the processor that hands a
-    non-2xx answer to the error handlers, and the transport's redirect
-    handler -- the chain a redirect runs through, with no socket in it."""
+    non-2xx answer to the error handlers, the transport's redirect handler,
+    and the default error handler ``build_opener`` itself adds -- the chain a
+    redirect runs through, with no socket in it."""
     road = _RoadThatRedirects(location)
     opener = urllib.request.OpenerDirector()
     opener.add_handler(urllib.request.HTTPErrorProcessor())
     opener.add_handler(road)
     opener.add_handler(transport._CheckedRedirect())
+    opener.add_handler(urllib.request.HTTPDefaultErrorHandler())
     return opener, road
 
 
-def test_a_redirect_off_https_is_refused_and_no_second_request_is_made():
-    """``urllib`` follows a 30x on its own, with no look at the target. The
-    transport's redirect handler asks of every hop what the first request
-    was asked: a hop that is not https is refused before it is built."""
-    opener, road = _redirect_opener("http://provider.invalid/v1")
-    with pytest.raises(urllib.error.URLError, match="only over https"):
-        opener.open(urllib.request.Request(BASE, data=b"{}", method="POST"))
-    assert road.asked == [BASE]  # the provider's answer was read; nothing followed it
-
-
-@pytest.mark.parametrize(
-    "location",
-    [
-        "https://127.0.0.1/v1",
-        "https://10.0.0.1/v1",
-        "https://192.168.1.1/v1",
-    ],
-)
-def test_a_redirect_to_a_local_or_private_address_is_refused_the_same_way(location):
-    """The check of the first request is the check of every hop: a redirect
-    to a loop-back or private address is refused, not followed."""
-    opener, road = _redirect_opener(location)
-    with pytest.raises(urllib.error.URLError, match="local, private or reserved"):
-        opener.open(urllib.request.Request(BASE, data=b"{}", method="POST"))
-    assert road.asked == [BASE]
-
-
-def test_a_redirect_to_an_address_the_road_may_post_to_is_the_parents_request():
-    """A hop the address rule allows is the parent's to build: the handler
-    returns what ``urllib``'s own redirect handler returns for the same
-    hop -- the target, the method and the unverifiable mark it gives."""
-    first = urllib.request.Request(BASE, data=b"{}", method="POST")
-    newurl = "https://mirror.provider.invalid/v1"
-    headers = Message()
-    made = transport._CheckedRedirect().redirect_request(first, None, 302, "Found", headers, newurl)
-    parent = urllib.request.HTTPRedirectHandler().redirect_request(
-        first, None, 302, "Found", headers, newurl
-    )
-    assert made is not None
-    assert (made.full_url, made.get_method(), made.unverifiable) == (
-        parent.full_url,
-        parent.get_method(),
-        parent.unverifiable,
-    )
+def test_a_redirect_is_an_answer_not_a_hop(monkeypatch):
+    """F2: no redirect is followed. The handler answers ``None`` for every
+    3xx, so the status is read as one answer of the provider -- ``protocol``,
+    of unknown fate -- and the road makes one request only: the key never
+    travels to whatever host the answer names. This replaces the round's old
+    pin, which held that a redirect to a foreign host is followed."""
+    opener, road = _redirect_opener("https://mirror.provider.invalid/v1")
+    monkeypatch.setattr(transport, "_opener", opener)
+    status, body = transport._urllib_post(BASE, {}, b"{}", 7.0)
+    assert (status, body) == (302, b"")
+    assert road.asked == [BASE]  # one request only; no hop was built
+    with pytest.raises(TransportError) as ended:
+        transport._document(status, body)
+    assert ended.value.category == "protocol"
 
 
 def test_the_http_step_opens_with_the_checked_opener_not_the_global_urlopen(monkeypatch):
