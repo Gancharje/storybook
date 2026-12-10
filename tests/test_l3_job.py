@@ -36,6 +36,7 @@ from tests.l3 import (
     run,
 )
 from tests.l3 import models_in_settings as models_in_settings
+from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
@@ -580,6 +581,43 @@ def test_an_answer_that_is_not_one_json_object_is_refused_and_kept(book):
     )
     assert [problem["code"] for problem in found.failure["problems"]] == ["not_json"]
     assert counts(trip)[:2] == (0, 1)
+
+
+@override_settings(MODEL_CONFIG_PATH=SNAPSHOT, RUNWARE_MODEL_L3="google:gemma@4-31b")
+def test_the_l3_call_is_asked_in_the_json_output_format_on_every_attempt(book):
+    """(the twin of the base's tests of L1 and L2, the live probe of
+    2026-12-09) The provider answers bare JSON only when the request carries
+    the JSON output format; without it the answer comes back inside a
+    Markdown fence, the parser refuses it, and every paid attempt is spent
+    for nothing. The handler asks the logical call inside the gateway's own
+    frame, so the first attempt AND the repair carry the format -- it is part
+    of what the logical call is."""
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.transport import Usage
+    from travelbook.jobs.models import Job as JobRow
+
+    script = Scripted(
+        answer(NOT_JSON),
+        answer(json.dumps(about_prompt_of(book)), usage=Usage(1000, 200)),
+    )
+    handler = l3_job.make_handler(make_completer(transport=script))
+    job = JobRow.objects.create(
+        trip=book.trip,
+        revision=1,
+        operation="l3",
+        input_hash="0" * 64,
+        payload={},
+        max_attempts=3,
+    )
+    result = handler(job)
+
+    assert result["reused"] is False
+    assert len(script.requests) == 2  # the call and its one repair
+    asked = {"type": "json_object"}
+    assert script.requests[0].response_format == asked
+    assert script.requests[1].response_format == asked
+    assert counts(book.trip)[:2] == (1, 0)
 
 
 def test_a_failure_names_at_most_twenty_problems(world, trip, photos):

@@ -39,7 +39,7 @@ from django.db import transaction
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
-from travelbook.gateway.interface import Completer, Validator
+from travelbook.gateway.interface import Completer, Validator, response_format
 from travelbook.interview import l3, planning
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import analysis, grouping
@@ -55,6 +55,11 @@ MAX_KEPT_PROBLEMS = 20
 # it was given has done its work, and the problems of the second refusal are
 # kept for the trip up to ``MAX_KEPT_PROBLEMS`` (ADR-0039).
 MAX_REPAIR_PROBLEMS = 20
+
+# The output format every attempt of a logical call is asked under, as L1 and
+# L2 ask their own: the provider answers fenced Markdown without it, and the
+# parser refuses what it cannot read.
+JSON_OUTPUT = {"type": "json_object"}
 
 
 # --- What the gateway is given ----------------------------------------------
@@ -200,6 +205,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
     answer is committed with the revision in force, or discarded with 409
     when the revision moved on. When the attempt fails, the reason is kept
     for the trip and the error goes on to the runner.
+
+    The logical call is asked inside the gateway's ``response_format`` frame
+    for bare JSON (``JSON_OUTPUT``; the live probe of 2026-12-09): the
+    provider answers fenced Markdown without it, and the parser refuses what
+    it cannot read.
     """
 
     def plan(job: Job) -> Mapping[str, Any]:
@@ -280,13 +290,17 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     carried.context, assets=call.shown.assets, memories=call.shown.memories
                 ),
             )
-            answer = completer(
-                l3.build_prompt(call),
-                trip=trip,
-                job=job,
-                schema=l3.SCHEMA,
-                validate=make_validator(trip, revision.number, call.shown),
-            )
+            # The gateway's own frame for the output format, as L1 and L2 ask
+            # their own: every attempt of this logical call -- the repair
+            # included -- asks for bare JSON.
+            with response_format(JSON_OUTPUT):
+                answer = completer(
+                    l3.build_prompt(call),
+                    trip=trip,
+                    job=job,
+                    schema=l3.SCHEMA,
+                    validate=make_validator(trip, revision.number, call.shown),
+                )
             calls.append(answer.model_call_id)
             applied = planning.apply(
                 trip,
@@ -335,6 +349,7 @@ def register(registry, completer: Completer, *, model_id: str | None = None) -> 
 
 
 __all__ = [
+    "JSON_OUTPUT",
     "MAX_KEPT_PROBLEMS",
     "MAX_REPAIR_PROBLEMS",
     "OPERATION",
