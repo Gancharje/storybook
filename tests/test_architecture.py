@@ -807,8 +807,7 @@ def test_the_module_of_l2_reaches_the_model_only_through_the_interfaces():
     for module in ("travelbook.knowledge.l2", "travelbook.knowledge.grouping"):
         imported = imports_of(_file_of(module).read_text(encoding="utf-8"), module)
         assert not (
-            forbidden & set(imported)
-            or any(base in forbidden_bases for base, _name in imported)
+            forbidden & set(imported) or any(base in forbidden_bases for base, _name in imported)
         ), module
     source = _file_of("travelbook.knowledge.l2_job").read_text(encoding="utf-8")
     collector = ImportCollector("travelbook.knowledge.l2_job")
