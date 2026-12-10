@@ -381,12 +381,16 @@ JOBS_SMOKE = env.bool("JOBS_SMOKE", default=False)
 L2_INPUT_TOKENS = env.int("L2_INPUT_TOKENS", default=200_000)
 # The answer of one call is reserved this many estimated tokens before the
 # input is planned, so that a corpus planned to the last token of the budget
-# cannot crowd out its own answer. The default is the bound the answer of one
-# call of L2 is sized to (``OUTPUT_TOKENS["l2"]`` of the gateway, and the
-# reason there: the shape of an answer -- so many themes, each with its
-# member ids, for a chunk of at most so many photos); the operator may choose
-# another, and the measured numbers come with the live gate of PR-32.
-L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=6_000)
+# cannot crowd out its own answer. The reserve is sized for the largest
+# answer, not for a chunk of thirty: one call may carry the whole corpus of
+# 200 photos, and the answer of that call names every photo (the themes with
+# their member ids, the titles and summaries, the relations, the requests).
+# The number is an estimate the live gate did not measure (two calls, no
+# answer); PR-32 calibrates. The default is the bound the answer of one call
+# of L2 is sized to (``OUTPUT_TOKENS["l2"]`` of the gateway, and the reason
+# there); the operator may choose another, and the measured numbers come
+# with the live gate of PR-32.
+L2_OUTPUT_TOKENS = env.int("L2_OUTPUT_TOKENS", default=16_000)
 # A plan that needs more chunks than this is refused before the first call:
 # it is the cap on how many calls one grouping may cost. The fit of the
 # index the reconciliation reads is checked after every chunk on its own.

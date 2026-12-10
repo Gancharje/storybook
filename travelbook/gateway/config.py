@@ -72,26 +72,22 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 # bound that is too low costs a repair, and one that is too high only
 # reserves more than is spent. To be replaced by measured values.
 #
-# L2 is sized to the answer the prompt and the contract ask for (the live run
-# of 2026-12-10: the setting reserved 16000 estimated tokens for the answer
-# of every call while it was uncertain -- one held 0.00506223 USD -- far more
-# than the answer a chunk of a grouping needs). The shape of an answer: the
-# themes of one call with their member ids -- every photo of the call in at
-# least one theme, and a theme carries a title and a summary of what unites
-# its members (the contract caps a title at 200 and a summary at 1000
-# characters; the prompt asks natural themes, the spec imposes no count --
-# spec/00: "do not impose 20 themes" -- and the books plan on tens, not one
-# theme per photo), their relations, and the montage and group requests. On
-# the estimator of ``knowledge.l2``, at the sentence sizes the answers of the
-# live runs used, a chunk of 30 photos under ten themes with three relations
-# and two requests is about 4500 estimated tokens; 6000 holds it with room,
-# and an answer that runs past the bound is refused and mended by the one
-# repair (which asks for the complete object and a shorter one). The setting
-# ``L2_OUTPUT_TOKENS`` (default 6000, not above it) is the bound in force
-# (``output_bound``); PR-32 calibrates.
+# L2 is sized to the LARGEST answer one call is asked for, not to a chunk of
+# thirty: the plan may carry the whole corpus of 200 photos in one call, and
+# the answer of that call names every photo -- the themes with their member
+# ids and the titles and summaries of what unites them, the relations, and
+# the montage and group requests. On the estimator of ``knowledge.l2`` the
+# ids of the whole corpus alone are about 4800 estimated tokens (a canonical
+# ``asset:<uuid>`` costs 24), so a bound of 6000 could not hold them with
+# what is left of the answer -- the number here is an estimate the live gate
+# did not measure (two calls, no answer), and PR-32 calibrates. The setting
+# ``L2_OUTPUT_TOKENS`` (default 16000) is the bound in force
+# (``output_bound``); the value here stands only for a setting that is not a
+# whole number of at least one, which the validation of the settings refuses
+# when Django starts.
 OUTPUT_TOKENS = {
     "l1": 2_000,
-    "l2": 6_000,
+    "l2": 8_000,
     "l3": 8000,
     "l4": 8000,
     "l5_plan": 6000,

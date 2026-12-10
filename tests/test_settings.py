@@ -109,10 +109,12 @@ def test_defaults_are_offline_and_within_the_owner_approved_caps():
     assert settings.RUNWARE_BASE_URL == "https://api.runware.ai/v1"
     # Lane B — PR-09: the budget of one call of L2, the reserve its answer
     # keeps, and the chunks its corpus may be split into. The reserve is the
-    # bound the answer of one call is sized to (the live run of 2026-12-10:
-    # ``OUTPUT_TOKENS["l2"]`` of the gateway, and the reason there).
+    # bound the answer of one call is sized to: one call may carry the whole
+    # corpus of 200 photos, so the reserve is the largest answer's, not a
+    # chunk of thirty's (``OUTPUT_TOKENS["l2"]`` of the gateway, and the
+    # reason there).
     assert settings.L2_INPUT_TOKENS == 200_000
-    assert settings.L2_OUTPUT_TOKENS == 6_000
+    assert settings.L2_OUTPUT_TOKENS == 16_000
     assert settings.L2_MAX_CHUNKS == 20
     # The seconds one call of the gateway may take: the deployment's to set
     # (the live run of 2026-12-10 needed a diagnostic timeout), the defaults
