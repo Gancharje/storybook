@@ -82,7 +82,11 @@ from travelbook.gateway.models import (
     ModelCall,
     Status,
 )
-from travelbook.gateway.transport import VISION_TIMEOUT_SECONDS
+from travelbook.gateway.transport import (
+    IMAGE_POLL_DEADLINE_SECONDS,
+    IMAGE_SUBMIT_TIMEOUT_SECONDS,
+    VISION_TIMEOUT_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +95,15 @@ logger = logging.getLogger(__name__)
 CENTS = Decimal("0.00000001")
 ZERO = Decimal("0.00000000")
 
-# The longest timeout of the transport (the vision one, PR-06): a prepared
-# row younger than it may still be answered by its worker, so neither a
-# person (``budget_resolve``) nor the listing (``budget_reconcile``) treats
-# it as abandoned yet (rulings d and L5).
-TRANSPORT_TIMEOUT_SECONDS = float(VISION_TIMEOUT_SECONDS)
+# The longest attempt bound the gateway counts (PR-06, F6): the vision
+# timeout of the text road, and the image road's own submit and poll
+# deadline -- an art attempt is designed for the two of them together. A
+# prepared row younger than it may still be answered by its worker, so
+# neither a person (``budget_resolve``) nor the listing
+# (``budget_reconcile``) treats it as abandoned yet (rulings d and L5).
+TRANSPORT_TIMEOUT_SECONDS = float(
+    max(VISION_TIMEOUT_SECONDS, IMAGE_SUBMIT_TIMEOUT_SECONDS + IMAGE_POLL_DEADLINE_SECONDS)
+)
 
 # The estimate of a call is a bound, not the bill (ruling M6): reasoning is
 # counted in the output the bound already caps, and the provider's own

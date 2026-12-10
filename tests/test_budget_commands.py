@@ -521,6 +521,27 @@ def test_resolve_ends_a_reservation_a_worker_abandoned(caps):
     assert budget.unended() == []
 
 
+def test_the_person_s_rule_takes_the_longest_attempt_bound(caps):
+    """F6: a prepared row is a person's to end only past the longest attempt
+    bound the gateway counts -- an art attempt is designed for its submit
+    and its poll deadline together, longer than the vision timeout a text
+    call takes. A started art row of 120 s is still with its worker."""
+    guard = budget.BudgetGuard()
+    call = row(
+        operation="art_edit",
+        model=transport.QWEN_AIR,
+        task_uuid=uuid.uuid4(),
+        started_at=timezone.now() - timedelta(seconds=120),
+    )
+    guard.reserve(call)
+
+    with pytest.raises(CommandError, match="still with its worker"):
+        run("budget_resolve", str(call.id), "--actual-usd", "0", "--reason", "Too soon")
+
+    kept = ModelCall.objects.get(pk=call.pk)
+    assert kept.status == "prepared"  # nothing was ended
+
+
 def test_reconcile_classifies_a_prepared_row_by_the_rule_of_pr06(caps):
     """(d) A prepared row is classified by PR-06's rule: younger than the
     timeout of the transport it is still with its worker, and nothing ends
