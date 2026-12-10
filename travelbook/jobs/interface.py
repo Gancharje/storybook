@@ -26,6 +26,10 @@ class Job(Protocol):
     attempts: int  # 1 for the first run
     # What an earlier attempt of this job kept before it stopped (``jobs.services.checkpoint``).
     result: Mapping[str, Any]  # empty on the first run
+    # The lease token the claim gave the worker that runs the job
+    # (``runner.claim``): what the fence of a checkpoint holds to. A job
+    # nobody claimed carries none, and nothing of it is checkpointed.
+    lease_owner: str
 
 
 # The function a layer registers for one operation. It returns what the job

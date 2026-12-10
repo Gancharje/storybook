@@ -657,6 +657,47 @@ def test_a_photo_the_analysis_could_not_locate_an_object_in_has_no_box(world, tr
     assert candidate.certainty == "uncertain"
 
 
+def test_an_observation_text_may_hold_a_carriage_return(world, trip):
+    """A carriage return is a line break like a line feed: a text may hold
+    CRLF, and neither of the two is refused (ADR-0037, item 4)."""
+    handoff.context(world, trip)
+    seen = services.record_observation(
+        trip,
+        asset_ref="asset:p01",
+        text="Первая строка\r\nВторая строка",
+        certainty="visible",
+        provenance_value=L1,
+    )
+    assert seen.text == "Первая строка\r\nВторая строка"
+
+
+def test_a_bidi_control_is_refused_and_named_by_the_writer(world, trip):
+    """The one character of Cf that cannot be stored -- a bidi control -- is
+    refused by the writer of the records, and named: reverting this side to
+    another rule fails here."""
+    handoff.context(world, trip)
+    problems = refused(
+        services.record_observation,
+        trip,
+        asset_ref="asset:p01",
+        text="текст\u202e",
+        certainty="visible",
+        provenance_value=L1,
+    )
+    assert [(problem["path"], problem["code"]) for problem in problems] == [("$.text", "text")]
+    assert problems[0]["message"] == "text holds U+202E, a character that cannot be stored"
+
+
+def test_the_text_of_a_component_holds_crlf_and_refuses_a_bidi_control():
+    """The catalog applies the same rule to the text of a component: CRLF is
+    text, a bidi control is refused and named; reverting this side to another
+    rule fails here."""
+    assert catalog.text_problems("первая строка\r\nвторая строка") == []
+    assert catalog.text_problems("текст\u202e") == [
+        "the text holds U+202E, a character that cannot be stored"
+    ]
+
+
 @pytest.mark.parametrize(
     "box",
     [
@@ -1075,10 +1116,7 @@ def test_only_a_text_request_takes_a_text(world, trip):
     assert add("x" * (catalog.TEXT_MAX_LENGTH + 1)) == (
         f"text: the text is longer than {catalog.TEXT_MAX_LENGTH} characters"
     )
-    assert (
-        add("текст\x00")
-        == "text: the text holds a control character or a character that cannot be stored"
-    )
+    assert add("текст\x00") == "text: the text holds U+0000, a character that cannot be stored"
     assert add("text", {"producer": "L5", "prompt": "You are …"}) == (
         "provenance.'prompt' is not part of a provenance"
     )

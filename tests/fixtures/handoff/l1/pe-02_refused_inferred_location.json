@@ -1,0 +1,70 @@
+{
+  "asset_id": "asset:pe02",
+  "description": "Размытый снимок уличной вывески в Шанхае. Одно слово читается, остальной текст неразборчив.",
+  "observations": [
+    {
+      "local_id": "ob-sign",
+      "text": "На вывеске читается слово «CAFE»",
+      "certainty": "uncertain"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "sign",
+      "label": "вывеска",
+      "bbox_xyxy": [
+        0.1,
+        0.05,
+        0.9,
+        0.4
+      ],
+      "certainty": "visible",
+      "attributes": []
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "r-sign",
+      "type": "V12",
+      "role": "artifact",
+      "subject_ref": "object:sign",
+      "scope_ref": "asset:pe02",
+      "source_refs": [
+        "observation:ob-sign"
+      ],
+      "description": "Вывеска как артефакт",
+      "visual_constraints": [],
+      "priority": "low",
+      "payload": {
+        "asset_id": "asset:pe02",
+        "object_ref": "object:sign"
+      }
+    },
+    {
+      "local_id": "r-map",
+      "type": "V11",
+      "role": "map",
+      "subject_ref": "asset:pe02",
+      "scope_ref": "asset:pe02",
+      "source_refs": [
+        "asset:pe02"
+      ],
+      "description": "Карта маршрута по вывеске",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "nodes": [
+          {
+            "id": "n1",
+            "label": "Вывеска",
+            "source_refs": [
+              "observation:ob-sign"
+            ]
+          }
+        ],
+        "edges": [],
+        "schematic": true
+      }
+    }
+  ]
+}

@@ -336,6 +336,15 @@ def test_a_paid_mode_requires_a_key_a_budget_and_a_model_configuration(mode, val
     ]
 
 
+@pytest.mark.parametrize("value", ["", "   ", "\t"])
+def test_a_whitespace_model_setting_is_no_model(value):
+    """A setting of blanks is a setting of nothing: the live mode is refused
+    as without a model, the same blank the analysis reads."""
+    problems = config.validate_settings(valid(LLM_MODE="live", RUNWARE_MODEL_L1=value))
+    assert "RUNWARE_MODEL_L1: required when LLM_MODE is live" in problems, problems
+    assert config.validate_settings(valid(RUNWARE_MODEL_L1=value)) == []
+
+
 def test_an_art_model_is_required_for_the_paid_art_provider(tmp_path):
     model_config = tmp_path / "models.json"
     model_config.write_text("{}", encoding="utf-8")

@@ -277,7 +277,12 @@ def test_a_call_that_cannot_be_estimated_is_refused_before_it_is_made(snapshot, 
 
 
 def test_the_output_bounds_are_the_planning_values():
-    assert config.output_bound("l1") == 500
+    # Ruling N1 of the live gate of 2026-12-10 (run 4): five objects took the
+    # whole 500, the answer was cut off and the photo ended FAILED; 2000 is
+    # the ruled bound (ADR-0037). Pinned by the constant: the reservation and
+    # the estimated cost derive from it, never from a literal.
+    assert config.OUTPUT_TOKENS["l1"] == 2000
+    assert config.output_bound("l1") == config.OUTPUT_TOKENS["l1"]
     assert config.TEXT_OPERATIONS == ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
     assert set(config.OUTPUT_TOKENS) >= set(config.TEXT_OPERATIONS)
     assert all(bound >= 100 for bound in config.OUTPUT_TOKENS.values())
@@ -401,6 +406,23 @@ def test_live_refuses_a_model_without_prices_one_without_images_and_a_wrong_kind
         f"RUNWARE_MODEL_L2: names deepseek:v4.1@flash, but the snapshot names {FLASH} "
         "as the default for L2"
     ]
+
+
+def test_a_price_that_is_not_a_figure_is_named_at_start(settings, tmp_path):
+    """(M4 of the seventh review) What ``prices`` refuses -- a price that is
+    not a figure -- the start names too, in every mode. Until now a value
+    like this passed the start and broke the first job, as an internal error
+    with its retries, on a process the start had accepted. The reads of
+    ``prices`` and ``capability`` take the path from the settings themselves,
+    as they do at a start."""
+    document = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
+    entry = document["models"][GEMMA]
+    entry["input_per_million_usd"] = "n/a"
+    broken = write(tmp_path, models={**document["models"], GEMMA: entry})
+    settings.MODEL_CONFIG_PATH = broken
+    expected = [f"MODEL_CONFIG_PATH: input_per_million_usd of {GEMMA} is not a price"]
+    assert config.problems(namespace(MODEL_CONFIG_PATH=broken)) == expected
+    assert config.problems(namespace(MODEL_CONFIG_PATH=broken, **LIVE)) == expected
 
 
 def test_a_base_address_other_than_the_snapshot_s_is_refused(tmp_path):

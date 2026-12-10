@@ -1,0 +1,59 @@
+{
+  "asset_id": "asset:pe01",
+  "description": "На столе стоит белая чашка. Рядом лежит ложка, её видно только частично.",
+  "observations": [
+    {
+      "local_id": "ob-cup",
+      "text": "Белая чашка на столе",
+      "certainty": "visible"
+    },
+    {
+      "local_id": "ob-spoon",
+      "text": "Рядом с чашкой ложка, видна только ручка",
+      "certainty": "uncertain"
+    }
+  ],
+  "objects": [
+    {
+      "local_id": "cup",
+      "label": "чашка",
+      "bbox_xyxy": [
+        0.3,
+        0.25,
+        0.6,
+        0.7
+      ],
+      "certainty": "visible",
+      "attributes": [
+        "белая"
+      ]
+    },
+    {
+      "local_id": "spoon",
+      "label": "ложка",
+      "bbox_xyxy": null,
+      "certainty": "uncertain",
+      "attributes": []
+    }
+  ],
+  "requests": [
+    {
+      "local_id": "r-cup",
+      "type": "V10",
+      "role": "detail",
+      "subject_ref": "object:cup",
+      "scope_ref": "asset:pe01",
+      "source_refs": [
+        "asset:pe01",
+        "observation:ob-cup"
+      ],
+      "description": "Крупный план чашки по фото",
+      "visual_constraints": [],
+      "priority": "normal",
+      "payload": {
+        "asset_id": "asset:pe01",
+        "object_ref": "object:cup"
+      }
+    }
+  ]
+}

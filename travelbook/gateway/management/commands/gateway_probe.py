@@ -7,8 +7,9 @@ command writes no user and no trip of its own, and every call leaves with
 that trip.
 
 Per candidate model it makes three calls -- one tiny text response, one
-vision call with a synthetic picture, one strict JSON test in JSON mode --
-each a reserved and settled call through the guarded completer: the gate is
+vision call with a synthetic picture asked in the JSON output format (L5 of
+the live probe of 2026-12-09), one strict JSON test in JSON mode -- each a
+reserved and settled call through the guarded completer: the gate is
 paid too, and nothing in it asks the provider unguarded. It refuses to start
 without ``LLM_MODE=live``, the key, ``PROJECT_BUDGET_USD``, a cap for the
 stage named and the id of an active trip. A candidate the dated snapshot
@@ -216,11 +217,17 @@ def _one(
     validate = _asking_for(EXPECTED_VISION if picture else EXPECTED_TEXT)
     started = timezone.now()
     stops = False
+    # The JSON output format goes with the JSON-mode call -- and, since the
+    # live probe of 2026-12-09 (L5), with the vision call: the finding PR-07
+    # carried, a vision answer the contract refused, was the fenced Markdown
+    # the provider answers a vision call without the format. The plain text
+    # call stays plain: the difference is what the gate observes.
+    asked_in_json = call == "json_mode" or picture
     try:
-        if call == "json_mode":
+        if asked_in_json:
             with completer.response_format(JSON_MODE):
                 done(prompt, trip=None, job=job, schema=schema, validate=validate)
-            observed = "json_mode_honoured"
+            observed = "json_mode_honoured" if call == "json_mode" else "accepted"
         else:
             done(prompt, trip=None, job=job, schema=schema, validate=validate)
             observed = "accepted"

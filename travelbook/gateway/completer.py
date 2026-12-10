@@ -87,9 +87,8 @@ import logging
 import math
 import re
 import traceback
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
-from contextvars import ContextVar
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -104,7 +103,15 @@ from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
 from travelbook.gateway import budget, config
-from travelbook.gateway.interface import Answer, Completer, Guard, Prompt, Validator
+from travelbook.gateway.interface import (
+    Answer,
+    Completer,
+    Guard,
+    Prompt,
+    Validator,
+    asked_response_format,
+    response_format,
+)
 from travelbook.gateway.models import (
     UNKNOWN_FATE,
     ErrorCategory,
@@ -330,12 +337,17 @@ def logical_key(
 
 def repair_note(problems: Sequence[Problem]) -> str:
     """The note of the repair: the problems, concisely, as the validators
-    wrote them for the model that has to repair its output."""
+    wrote them for the model that has to repair its output. Each DISTINCT
+    problem is written once, in the order the validators found them: the
+    same refusal reported once per place it holds -- five identical
+    ``missing_field`` lines went to the repair of the live gate of
+    2026-12-10 -- reads as five problems, and is one."""
+    distinct = list(dict.fromkeys(problems))
     lines = [REPAIR_HEAD]
-    lines.extend(f"- {problem.path}: {problem.code}: {problem.message}" for problem in problems)
-    if len(problems) > MAX_REPAIR_PROBLEMS:
+    lines.extend(f"- {problem.path}: {problem.code}: {problem.message}" for problem in distinct)
+    if len(distinct) > MAX_REPAIR_PROBLEMS:
         lines = lines[: MAX_REPAIR_PROBLEMS + 1]
-        lines.append(f"- ... and {len(problems) - MAX_REPAIR_PROBLEMS} more problems")
+        lines.append(f"- ... and {len(distinct) - MAX_REPAIR_PROBLEMS} more problems")
     return "\n".join(lines)
 
 
@@ -351,24 +363,15 @@ def attempts_allowed() -> int:
 
 # --- The parameter of the probe (PR-07) ----------------------------------------------------
 
-# The response format one logical call is asked with, for the block: the
-# probe of PR-07 uses it to find out whether a model honours JSON mode. No
-# layer names a format -- the snapshot documents none for a model -- and the
-# answer of such a call is judged by the same local validation as any other.
-# The format is part of what the logical call is: it feeds the fingerprint.
-_RESPONSE_FORMAT: ContextVar[Mapping[str, Any] | None] = ContextVar(
-    "travelbook_gateway_response_format", default=None
-)
-
-
-@contextmanager
-def response_format(value: Mapping[str, Any] | None) -> Iterator[None]:
-    """Ask the logical calls of the block with this ``response_format``."""
-    token = _RESPONSE_FORMAT.set(value)
-    try:
-        yield
-    finally:
-        _RESPONSE_FORMAT.reset(token)
+# The response format one logical call is asked with, for the block, is the
+# gateway's own frame (``gateway.interface.response_format`` -- the probe of
+# PR-07 uses it to find out whether a model honours JSON mode, and the L1
+# handler asks every call of its role inside it, the live probe of 2026-12-09
+# having shown the provider answers bare JSON only under it). No layer names
+# a format unframed -- the snapshot documents none for a model -- and the
+# answer of a framed call is judged by the same local validation as any
+# other. The format is part of what the logical call is: it feeds the
+# fingerprint. It is read here, once a call.
 
 
 def ended(category: str) -> tuple[str, Decimal | None]:
@@ -508,7 +511,8 @@ TOOL_CALL_MESSAGE = (
     "The answer asked for a tool; no tool exists. Reply with the JSON object as text."
 )
 TRUNCATED_MESSAGE = (
-    "The output was cut off before it ended. Return the complete object, and nothing else."
+    "The output was cut off before it ended. Return the complete object, and make it "
+    "shorter -- fewer objects and observations -- if it must be, to fit."
 )
 EMPTY_MESSAGE = "The output is empty. Return the JSON object."
 _A_WORD = re.compile(r"[a-z_]{1,32}")
@@ -632,7 +636,7 @@ class _Completer:
         # The format the calls of this block are asked with, read once: it is
         # part of what the logical call is, so it feeds both the fingerprint
         # and the request (PR-07).
-        asked_format = _RESPONSE_FORMAT.get()
+        asked_format = asked_response_format()
         digest = logical_key(
             prompt, schema=schema, model=model, bound=bound, response_format=asked_format
         )
@@ -782,8 +786,9 @@ class _Completer:
                     model=model,
                     messages=tuple(built),
                     max_output_tokens=bound,
-                    # Nothing the snapshot documents for the model; only the
-                    # probe of PR-07 names a format, to find out about it.
+                    # Nothing the snapshot documents for the model; a caller
+                    # names a format to find out about it -- the probe of
+                    # PR-07, and L1's logical call since PR-08's live probe.
                     response_format=asked_format,
                     operation=operation,
                     fingerprint=digest,
