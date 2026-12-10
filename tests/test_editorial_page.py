@@ -24,7 +24,7 @@ from travelbook.core import errors
 from travelbook.core.errors import throttled
 from travelbook.editorial import services
 from travelbook.editorial.assembly import build_input
-from travelbook.editorial.models import Approval
+from travelbook.editorial.models import Approval, Review
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.trips import services as trips
 from travelbook.trips.models import Trip
@@ -92,10 +92,13 @@ def ready(run) -> flow_tests.Run:
 
 def a_failed_review(run) -> None:
     """The stored row of the second unit holds a quotation nobody said, and
-    the repair keeps one -- both rows are the hand's, for the writer refuses
-    such words at the write (its check of the quoted passages). The round's
-    own review proves the words again and no repair is left: the text stands
-    blocked on a fault the check proved."""
+    the repair keeps one -- both rows are the hand's, staged as superseding
+    writes through the writer's road, for the writer refuses such words at
+    the write (its check of the quoted passages). The second staging answers
+    the review the repair answered: the words are no new text, and the
+    round's own review proves them again and is not kept waiting for a
+    repair it is not owed. The text stands blocked on a fault the check
+    proved."""
     run.to_the_review()
     review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)
     said = review(issue("invented_quote", sources=["answer:a05"]))
@@ -104,7 +107,11 @@ def a_failed_review(run) -> None:
     run.write("u02", flow_tests.another_title())  # the words of the answer, it seems
     (repair,) = run.repairs()
     run.run(repair)  # the repair stores; the round's own review is queued
-    review_tests.hand_said(run.material, review_tests.QUOTE_NOT_SAID)  # the words stand again
+    review_tests.hand_said(  # the words stand again, answering the review that read them
+        run.material,
+        review_tests.QUOTE_NOT_SAID,
+        answering=Review.objects.order_by("-number").first(),
+    )
     run.run(run.reviews()[-1])
     assert run.reviews()[-1].status == "succeeded"
     assert run.state()["blocked"]["proven"] is True

@@ -7,6 +7,7 @@ model and nobody's memories. The review answers are the handoff's own
 ``l5_review.json`` (a review that finds nothing) and hand-made issues.
 """
 
+import copy
 import hashlib
 import json
 import re
@@ -25,9 +26,11 @@ from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref
 from travelbook.editorial import manuscript, reviewing, services, writing
 from travelbook.editorial.models import Approval, Manuscript, Review
+from travelbook.editorial.refs import unit_ref
 from travelbook.editorial.snapshot import Snapshot
 from travelbook.editorial.write_handlers import write_handler
 from travelbook.editorial.write_validation import write_problems
+from travelbook.editorial.writing import build_write_input
 from travelbook.trips.models import Trip
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -86,23 +89,72 @@ def write_the(book, *, one_by_one=False, **others: dict) -> None:
         write_handler(completer, build)(written.stand_in_job(book.trip, {"unit_ref": ref}))
 
 
-def hand_said(where, text: str, *, unit: str = "u02", block: int = 1) -> None:
-    """One block's words, put into the stored row by hand: the writer refuses
-    an invented quotation at the write (its check of the quoted passages), and
-    the review must still see one when a stored row holds it. The unit is
-    written as the handoff wrote it, and then the words of the block are
-    replaced; nothing else of the row moves -- the sources it cites stay the
-    ones it stored. ``where`` is the book of the fixtures or what a flow holds
-    (its ``trip`` and its plan in force)."""
+def hand_said(where, text: str, *, unit: str = "u02", block: int = 1, answering=None) -> None:
+    """One block's words, staged as a superseding write through the writer's
+    road: a repaired text is a new version, never an edit (the catalog's
+    written-once lifecycle; ADR-0046 item 8), so the words are stored the way
+    every write is -- a new manuscript of the unit, the one before it
+    superseded, its blocks the ones the stored write holds with the named
+    block's words replaced. The writer refuses an invented quotation at the
+    write (its check of the quoted passages), so the staging hands the write
+    a source whose cited answers hold the words: what ``write_validation``
+    verifies a quotation against is the original of the answers the block
+    cites, and for this staging alone the words stand in it. The review is
+    handed the real snapshot still, and proves the words against it.
+    ``where`` is the book of the fixtures or what a flow holds (its ``trip``
+    and its plan in force). ``answering`` names the review the staged write
+    answers, as a repair does -- the round's own review then does not wait
+    for the staging as for a repair still owed."""
     if hasattr(where, "unit"):
-        unit_row, trip = where.unit(unit), where.trip
+        unit_row, trip, snapshot = where.unit(unit), where.trip, where.snapshot
     else:
-        trip = where.trip
+        trip, snapshot = where.trip, where.snapshot
         unit_row = services.ordered_units(services.current_plan(trip))[int(unit[1:]) - 1]
+    plan = services.current_plan(trip)
     stored = Manuscript.objects.get(unit=unit_row, superseded_by__isnull=True)
-    row = stored.blocks.get(order=block)
-    row.component.text = text
-    row.component.save(update_fields=["text"])
+    blocks = []
+    staged_sources: list[str] = []
+    for row in stored.blocks.select_related("spec", "component", "component__request").order_by(
+        "order"
+    ):
+        item = {
+            "spec_local_id": row.spec.local_id,
+            "text": row.component.text,
+            "source_refs": list(row.component.request.source_refs),
+            "visual_links": list(row.visual_links),
+            "exact_quote": row.exact_quote,
+        }
+        if row.order == block:
+            item["text"] = text
+            staged_sources = list(row.component.request.source_refs)
+        blocks.append(item)
+    # The words stand in the original of every answer the staged block cites,
+    # for this write alone: the writer's quotation check is about the answers
+    # the block itself cites. The staging changes nothing of the snapshot the
+    # fixtures hold, and the review reads that one.
+    neutral = copy.deepcopy(snapshot)
+    for record in neutral.get("raw_answers", []):
+        if record.get("answer_ref") in staged_sources:
+            record["text"] = " ".join(part for part in (record.get("text"), text) if part)
+    units = services.ordered_units(plan)
+    source = build_write_input(
+        manuscript.brief_of(
+            plan,
+            unit_row,
+            units=units,
+            written_before=manuscript.written_before(
+                units, unit_row, manuscript.manuscripts_in_force(plan)
+            ),
+        ),
+        Snapshot(neutral, trip_id=trip.pk, revision=trip.current_revision),
+    )
+    manuscript.apply_write(
+        trip,
+        {"unit_ref": str(unit_ref(unit_row)), "blocks": blocks},
+        source=source,
+        model_call_id=uuid.uuid4(),
+        answers=answering,
+    )
 
 
 def a_review(answer: dict):
