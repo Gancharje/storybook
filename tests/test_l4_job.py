@@ -391,6 +391,57 @@ def test_the_state_of_a_failed_last_row_is_read_in_three_queries(book):
     assert state["last"]["made_in_revision"] == book.trip.current_revision
 
 
+def test_two_rows_of_one_moment_the_id_breaks_the_tie(book):
+    """Two rows of one moment: the state's reads order them by ``(created_at,
+    pk)``, as the project's newest-row reads do -- of two rows written in the
+    same instant the greater id is the one written behind, and the state shows
+    it as ``last``. The rows are staged by INSERT with the moment and the ids
+    pinned: a row of this table is written once (the trigger of ``0012``
+    refuses the UPDATE that would equalise two moments), and ``created_at``
+    stamps each insert -- so this is the only road to two rows of one
+    moment."""
+    from django.db import connection
+    from django.utils import timezone
+
+    mine.walked(book)
+    found = mine.pending_of(book)
+    [covered] = found.entries[:1]
+    moment = timezone.now()
+    written_first = uuid.UUID(int=1)
+    written_behind = uuid.UUID(int=2)
+    revision = trips.revision_in_force(book.trip)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO interview_extraction
+                (id, created_at, trip_id, revision_id, input_hash, status,
+                 answer_refs, model_call_ids, model_id, prompt_version,
+                 config_version, counts, action, fallback_actions, failure)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s),
+                   (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                str(written_first), moment, book.trip.id, revision.id, "", "failed",
+                "[]", "[]", mine.MODEL, l4.PROMPT_VERSION,
+                l4.config_version(mine.MODEL), "{}", None, "[]",
+                '{"code": "context_exceeded", "message": "no call fits this group of answers"}',
+                str(written_behind), moment, book.trip.id, revision.id,
+                l4.input_hash([covered]), "applied",
+                f'["{covered.ref}"]', f'["{uuid.uuid4()}"]', mine.MODEL,
+                l4.PROMPT_VERSION, l4.config_version(mine.MODEL), "{}", None, "[]", None,
+            ],
+        )
+    state = l4.extraction_state(book.trip)
+    # The applied row covers one of the five answers; the failed one covered
+    # nothing when it was refused before any call.
+    assert state["pending"] == 4
+    assert state["failed"] == 0
+    # The tie of the moment goes to the greater id: the applied row, written
+    # behind the failed one, is what the state shows as last.
+    assert state["last"]["extraction_id"] == str(written_behind)
+    assert (state["last"]["status"], state["last"]["covered"]) == ("applied", 1)
+
+
 # --- The boundary holds whatever the configuration says (A12 of the review) ----------
 
 

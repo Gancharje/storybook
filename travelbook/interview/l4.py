@@ -1504,7 +1504,7 @@ def extraction_state(trip) -> dict[str, Any]:
     own state is answered with it, a retry on the clock keeping the answers
     merely waiting. The job stands ``None`` here."""
     applied = list(
-        Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at")
+        Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at", "pk")
     )
     covered = {ref for row in applied for ref in row.answer_refs}
     named = [
@@ -1517,7 +1517,7 @@ def extraction_state(trip) -> dict[str, Any]:
     last = (
         Extraction.objects.select_related("revision")
         .filter(trip_id=trip.id)
-        .order_by("-created_at")
+        .order_by("-created_at", "-pk")
         .first()
     )
     newest_applied = applied[-1] if applied else None
