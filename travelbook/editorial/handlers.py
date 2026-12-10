@@ -116,6 +116,7 @@ def plan_handler(
                     "data": answer.data,
                     "model_call_id": str(answer.model_call_id),
                     "input_hash": source.input_hash,
+                    "prompt_version": source.prompt_version,
                 }
             },
         )
@@ -130,12 +131,17 @@ def plan_handler(
 
 def _kept_answer(job: Job, source) -> Mapping[str, Any] | None:
     """What an earlier attempt of this job kept of its paid call, when it was
-    made for this input. A kept answer of another input is not applied: the
-    job is refused, for a checkpoint that cannot be trusted is a bug."""
+    made for this input under this version of the prompt. A kept answer of
+    another version of the prompt is not kept (F4): the version rides in the
+    system message, not in the hash of the input, and the unit is asked
+    again. A kept answer of another input is not applied: the job is
+    refused, for a checkpoint that cannot be trusted is a bug."""
     kept = (job.result or {}).get(KEPT)
     if kept is None:
         return None
-    if not isinstance(kept, Mapping) or kept.get("input_hash") != source.input_hash:
+    if not isinstance(kept, Mapping) or kept.get("prompt_version") != source.prompt_version:
+        return None
+    if kept.get("input_hash") != source.input_hash:
         raise unprocessable(
             "invalid_input",
             "The call this job kept was made for another input; nothing is applied.",

@@ -1544,3 +1544,41 @@ def test_a_paid_call_that_was_kept_is_applied_without_a_second_call(
     assert plan.title.endswith("(ответ №1)")
     row = support.fresh(job)
     assert row.result["plan_id"] == str(plan.id)
+
+
+def test_a_kept_answer_under_another_prompt_version_is_asked_again(
+    trip, broker, handlers, monkeypatch
+):
+    """The version of the prompt rides in the system message, not in the hash
+    of the input: a checkpoint an earlier attempt kept under one version of
+    the prompt is not applied under another (F4). The model is asked again,
+    from the input it has now, and what it answers is stored under the
+    version it answered under -- the old answer labelled with the new
+    version is exactly what must not be stored."""
+    from travelbook.editorial import assembly as editorial_assembly
+    from travelbook.editorial import handlers as editorial_handlers
+
+    completer = EveryCallNew(handoff.example("l5_plan"))
+    operation = handlers(plan_handler(completer, lambda *_: sparse()))
+    job = support.queued(trip, operation)
+    version_a = editorial_assembly.prompt_version()
+
+    def die_before_the_write(*args, **kwargs):
+        raise RuntimeError("the worker died here")
+
+    monkeypatch.setattr(editorial_handlers, "apply_plan", die_before_the_write)
+    assert tasks.run(str(job.pk)) == Status.FAILED
+    kept = support.fresh(job).result["plan_answer"]
+    assert kept["prompt_version"] == version_a
+    assert kept["input_hash"] == build_input(sparse()).input_hash
+
+    # Another version of the prompt, in the shape the plan's row keeps.
+    version_b = "b" * 64 + "+" + "b" * 64
+    monkeypatch.setattr(editorial_assembly, "prompt_version", lambda: version_b)
+    monkeypatch.setattr(editorial_handlers, "apply_plan", services.apply_plan)
+    jobs_services.retry(trip, job.pk)
+    assert tasks.run(str(job.pk)) == Status.SUCCEEDED
+    assert completer.made == 2  # asked again, under the version the job runs under now
+    (plan,) = EditorialPlan.objects.all()
+    assert plan.prompt_version == version_b
+    assert plan.input_hash == build_input(sparse()).input_hash
