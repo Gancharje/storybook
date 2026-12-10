@@ -1440,11 +1440,14 @@ def test_the_handler_refuses_a_moved_trip_before_the_model_is_asked(trip, broker
 @pytest.mark.django_db(transaction=True)
 def test_the_handler_refuses_a_deleted_trip_before_the_model_is_asked(trip, broker):
     """A trip removed after the job was made: deletion is the trip going
-    inactive, and it blocks new work at once (spec/01)."""
+    inactive, and it blocks new work at once (spec/01). The job was claimed
+    while the trip stood; the handler runs, and ITS check refuses -- 409
+    before the model is asked, nothing stored."""
     completer = Completer(handoff.example("l5_plan"), CALL)
+    job = claimed(trip)
     Trip.objects.filter(pk=trip.pk).update(active=False, deleted_at=timezone.now())
     with pytest.raises(ApiError) as caught:
-        plan_handler(completer, lambda *_: sparse())(claimed(trip))
+        plan_handler(completer, lambda *_: sparse())(job)
     assert (caught.value.code, caught.value.status) == ("conflict", 409)
     assert completer.asked == []
     assert EditorialPlan.objects.count() == 0
