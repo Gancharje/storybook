@@ -124,6 +124,68 @@ def test_a_spread_counts_two_pages():
     assert book.page_count == 1 + 2 + 1 + 1 + 1
 
 
+def test_a_spread_between_single_pages_starts_on_an_odd_index_with_a_padding_page():
+    """M7: the planner honours a template's ``page_side``. A spread opens
+    the fold between its pages: its first page must be a left-hand one, an
+    odd index. When the count stands even (the opening and one topic have
+    placed), the page at it is a right-hand one and the padding page is
+    added first -- the P05 spread lands at indices three and four, and the
+    padding page at index two records the alignment."""
+    story = episode("m7")
+    wide = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-m7", kind="episode", preference=("P05",)),
+        candidates=(
+            *story.candidates,
+            a_candidate("ep-m7-cap", "T03", "caption"),
+            matcher.Candidate(
+                id="ep-m7-photo", type="V07", role="scene", width_px=4000, height_px=2000
+            ),
+        ),
+    )
+    units = [the_book()[0], topic("p"), wide, the_book()[-1]]
+    book = planner.plan_book(units, cap=80, profile=PROFILE)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    spread = [page for page in book.pages if page.unit_id == "unit:episode-m7"]
+    assert [page.index for page in spread] == [3, 4]
+    padded = [page for page in book.pages if page.role == "padding"]
+    assert padded and padded[0].index == 2, "the even count is padded before the spread"
+    assert [page.unit_id for page in book.pages[:3]] == [
+        "unit:opening",
+        "unit:topic-p",
+        None,
+    ]
+
+
+def test_a_book_that_fits_only_with_the_service_page_reserved():
+    """M7: the cap counts the service page -- while the units are planned it
+    is one page smaller, the colophon's (spec/04 line 39: the book's own
+    pages included exactly once). The book of an opening, a topic, a
+    spread-ready episode and a closing fits a cap of five ONLY because the
+    spread (with the padding the even count demands) is passed over for the
+    single page, and the colophon takes the last page; without the reserve
+    the spread fills the cap and the colophon is refused."""
+    story = episode("m7b")
+    wide = planner.PlannedUnit(
+        unit=matcher.Unit(id="unit:episode-m7b", kind="episode", preference=("P05",)),
+        candidates=(
+            *story.candidates,
+            a_candidate("ep-m7b-cap", "T03", "caption"),
+            matcher.Candidate(id="ep-m7b-photo", type="V07", role="scene"),
+        ),
+    )
+    units = [the_book()[0], topic("p"), wide, the_book()[-1]]
+    book = planner.plan_book(units, cap=5, profile=PROFILE, even_pages=False)
+    assert book.blocked is False, [block.reason for block in book.blocks]
+    assert book.page_count == 5
+    ep_layout = next(layout for layout in book.layouts if layout.unit_id == "unit:episode-m7b")
+    assert ep_layout.template_id != "P05" and ep_layout.page_count == 1, (
+        "the spread was passed over for the single page"
+    )
+    assert book.pages[-1].role == "service"
+    cap_hits = [o for o in book.omissions if o.reason.startswith("book_cap:")]
+    assert cap_hits, "the passed-over spread is recorded as a cap omission"
+
+
 def test_no_reorder_and_no_hidden_loss():
     """The units are laid out in the plan's order, whatever the ranking
     would prefer: the layouts' pages strictly increase with the plan."""

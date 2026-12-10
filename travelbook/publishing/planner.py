@@ -11,10 +11,17 @@ ranks the matched choices by ``matcher.ranked`` and takes the first that
 the whole book allows:
 
 * the pages so far plus the choice's own (a spread counts its two) stay
-  inside the cap of the book -- a choice that would cross it is passed over
-  for a smaller one, and a book no choice can hold is blocked, with the
-  numbers, never a page dropped ("if cap exceeded, report and request a
-  bounded L5 replan", spec/04 line 39);
+  inside the cap of the book with the service page reserved -- while the
+  units are planned the cap is one page smaller, the colophon's, so a book
+  whose units fill the cap is never blocked by the page that follows them;
+  a choice that would cross it is passed over for a smaller one, and a book
+  no choice can hold is blocked, with the numbers, never a page dropped
+  ("if cap exceeded, report and request a bounded L5 replan", spec/04 line
+  39);
+* a choice's pages land on the side its template declares: a spread opens
+  the fold between its pages, its first page must be a left-hand one -- an
+  odd index -- and when the next index is even a padding page is added
+  first, so a spread never starts on a right-hand page;
 * a protected source -- the chosen hero, a protected story -- appears in
   the book exactly once: the unit whose plan carries it places it (L5's
   order says which unit that is), and any later choice that would place it
@@ -469,6 +476,7 @@ def plan_book(
             templates=templates,
             omissions=omissions,
             max_match_nodes=max_match_nodes,
+            padding_template=padding_template,
         )
         if isinstance(found, Block):
             if planned.candidates:
@@ -556,9 +564,15 @@ def _plan_unit(
     templates: Mapping[str, library.TemplateRecord],
     omissions: list[Omission],
     max_match_nodes: int,
+    padding_template: str,
 ) -> UnitPlan | Block:
     """One unit's layout: every template its kind allows, ranked, and the
-    first ranked choice the whole book allows -- the cap, the exact-once
+    first ranked choice the whole book allows -- the cap with the service
+    page reserved (while the units are planned the cap is one page smaller,
+    the colophon's; spec/04 line 39: the book's own pages are included
+    exactly once), the page side of a choice (a spread opens the fold
+    between its pages, its first page a left-hand one -- an odd index -- and
+    a padding page is added when the next index is even), and the exact-once
     sources already placed."""
     unit = planned.unit
     allowed = [
@@ -590,17 +604,24 @@ def _plan_unit(
             "search_limit" if limits else ("no_fit:" + ",".join(reasons) if reasons else "no_fit")
         )
         return Block(unit.id, reason, f"{len(results)} choices of {len(allowed)} templates")
+    cap_refusals = 0
     for result in ranked:
         record = templates[result.template_id]
         pages = record.page_count
-        if state.page_count + pages > cap:
+        # A spread starts on an odd index -- its first page must be a
+        # left-hand one; when the count stands even, the page at it is a
+        # right-hand one, and the padding page is put there first so the
+        # spread's own first page is odd again.
+        pad = 1 if record.page_side == "spread" and state.page_count % 2 == 0 else 0
+        if state.page_count + pad + pages > cap - 1:
+            cap_refusals += 1
             omissions.append(
                 Omission(
                     f"{result.template_id}.{result.variant_id}",
-                    f"book_cap:{state.page_count}+{pages}>{cap}",
+                    f"book_cap:{state.page_count}+{pad + pages}>{cap - 1}",
                 )
             )
-            continue  # a smaller choice may still hold; a skip costs nothing
+            continue  # the service page is reserved; a smaller choice may hold
         placed_ids = {
             exact_key(candidate)
             for placement in result.placements
@@ -615,6 +636,18 @@ def _plan_unit(
                 )
             )
             continue  # the hero of another unit is not placed twice
+        if pad:
+            padding = templates.get(padding_template)
+            if padding is not None:
+                state.pages.append(
+                    BookPage(
+                        index=state.page_count,
+                        template_id=padding.id,
+                        variant_id=padding.variant_ids()[0],
+                        unit_id=None,
+                        role="padding",
+                    )
+                )
         return UnitPlan(
             unit_id=unit.id,
             template_id=result.template_id,
@@ -625,6 +658,15 @@ def _plan_unit(
             unused=result.unused,
             warnings=result.warnings,
             decorations=result.decorations,
+        )
+    if cap_refusals == len(ranked):
+        # The race is the cap: every ranked choice crossed the one page the
+        # service page reserves. The block says so, with the numbers -- a
+        # ``book_refused`` would hide which rule refused each.
+        return Block(
+            unit.id,
+            "book_cap",
+            f"every ranked choice crossed the units' {cap - 1} pages of the book",
         )
     return Block(
         unit.id,
