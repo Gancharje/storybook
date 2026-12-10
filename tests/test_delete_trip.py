@@ -158,7 +158,12 @@ def test_the_deletion_needs_the_token_and_the_key_of_a_change(trip):
     assert Trip.objects.get(pk=trip.id).active is True
 
 
-def test_the_deletion_is_answered_once_and_a_second_ask_is_404(trip):
+def test_the_deletion_is_answered_once_and_its_replay_reads_the_kept_answer(trip):
+    """A deletion's answer is kept like any change's, and sent again under the
+    same key and the same content it is answered with what was kept (spec/02:
+    a replay returns the prior result) — the trip is gone, so the kept answer
+    is what the owner reads. Under another key there is no answer to replay:
+    the one 404 that says nothing."""
     owner = trip.owner
     client = api(owner)
     csrf = token(client)
@@ -178,8 +183,15 @@ def test_the_deletion_is_answered_once_and_a_second_ask_is_404(trip):
         HTTP_X_CSRFTOKEN=csrf,
         HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
     )
-    assert again.status_code == other_key.status_code == 404
-    assert again.json() == other_key.json()
+    assert again.status_code == 200
+    assert again.json() == first.json()
+    assert other_key.status_code == 404
+    assert other_key.json() == {
+        "code": "not_found",
+        "message": "Not found.",
+        "details": None,
+        "retryable": False,
+    }
 
 
 # --- The jobs of the trip are stopped ------------------------------------------------------

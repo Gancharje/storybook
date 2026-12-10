@@ -917,13 +917,27 @@ def delete_trip(user, trip_id, *, idempotency_key) -> Answer:
     trip it was made for.
 
     The request names the ``Idempotency-Key`` header, as every change of a
-    trip does. Its answer is kept like any other, and can never be replayed:
-    a second request, under the same key or another, finds no trip to answer
-    for and gets the one 404 that says nothing — the trip of nobody.
+    trip does, and its answer is kept like any other: sent again by its owner,
+    under the same key and the same content, it is answered with the answer
+    that was kept (spec/02: a replay returns the prior result) — the trip is
+    gone, so the kept answer is what the owner reads. Under another key, or
+    from another person, there is no answer to replay: the one 404 that says
+    nothing — the trip of nobody. A key that made another request of the trip
+    conflicts, as a replay with other content does anywhere.
     """
-    return answer_request(
-        user, trip_id, _idempotency_key(idempotency_key), _fingerprint("delete_trip"), _deleted
-    )
+    key = _idempotency_key(idempotency_key)
+    fingerprint = _fingerprint("delete_trip")
+    # The trip is gone once the deletion stands, so a replay is read before
+    # the trip is looked up: under the caller's own key alone, and never a
+    # sign that anybody else's trip existed. Not a UUID, no row: the answer
+    # is the same 404 the trip lookup gives.
+    try:
+        earlier = ApiRequest.objects.get(owner=user, trip_id=trip_id, key=key)
+    except (ApiRequest.DoesNotExist, ValidationError, ValueError, TypeError):
+        earlier = None
+    if earlier is not None:
+        return _replayed(earlier, fingerprint)
+    return answer_request(user, trip_id, key, fingerprint, _deleted)
 
 
 __all__ = [
