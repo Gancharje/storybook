@@ -372,9 +372,7 @@ def test_the_line_count_path_of_the_callout_budget_is_no_fit_at_match_unit():
         text="строчка\nвторая строка\nтретья",
         subject="asset:a1",
     )
-    refused = matcher.match_unit(unit, template, (*pool[:3], three_lines), variant_id="callout")[
-        0
-    ]
+    refused = matcher.match_unit(unit, template, (*pool[:3], three_lines), variant_id="callout")[0]
     assert refused.status == matcher.NO_FIT
 
 
