@@ -294,8 +294,10 @@ the moved revision
 
 L4 — carried, recorded, not built this round: `_prompt_key`,
 `_kept_answers` and the read loop exist twice (L2 and L3) and L1 keeps
-a third shape; one helper in `jobs.interface` is a follow-up from main
-after PR-10 and PR-11 merge (recorded under Known not done).
+a third shape; the shared helper of `jobs.interface` de-duplicates two
+guards that both exist now — L2's was built in PR-09's merge-gate round —
+and is the place where the LOW 6 damage is closed (a follow-up from main
+after PR-10 and PR-11 merge; recorded under Known not done).
 
 L5 — the nits (`cd259a56`): `checkpoint` is typed with the module's
 `Checkpoint`; `l3.build_prompt(call)` is built once and passed to both
@@ -319,6 +321,79 @@ M3 (a)'s red is `DID NOT RAISE ValueError` — the quoted line belonged
 to another test — and test (c) stands `Model(about)` in for
 `runtime.default_completer`), the mutation red of M1 (a) recorded above,
 and this section.
+
+## The final move of 2026-12-10 (the eighth review's rulings and the final truthing)
+
+The code head of this round, before the records commit, is `86c4aef`; the
+lane sits on PR-10's head `1dc7f53d` through the Lead's clean merge of
+PR-09's head `a973f3f7` (`916b2fbf`), and the Lead's merge of main follows,
+named in the pull request. One commit per ruling:
+
+- N1 — the guard of the answers container is proved (`47ed40f3`,
+  `tests/test_l3_job.py`). A sibling of the twin,
+  `::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
+  damages the job's result into `{l3_job.ANSWERS_KEY: ["damaged"]}` — a
+  list that is NOT empty, because the read at `l3_job.py:316` ends in
+  `or {}` and an empty list is absorbed there before the guard at
+  `:317-318` is reached (the Lead's correction of the review's `[]`).
+  RED first with `:317-318` deleted: the second run FAILED with
+  `AttributeError: 'list' object has no attribute 'items'` at
+  `l3_job.py:317` — the failing assertion `assert Status.FAILED ==
+  Status.SUCCEEDED` at `tests/test_l3_job.py:872`; 1 failed, exit 1. The
+  guard restored byte-for-byte (the diff empty); green: SUCCEEDED, two
+  asks, the plan names the fresh answer — 1 passed, exit 0.
+- L5 — the records say exactly what `result_accepted` is (`faa5b13`):
+  `docs/decisions.md` item 13 and the L5 record above now read
+  "`result_accepted` means a call of this job was paid for and accepted
+  already: the gateway refuses the second payment, the job pauses for a
+  person and keeps no failure row; the answer is used only from the
+  checkpoint, where the attempt that paid it wrote it." Records only; no
+  tests.
+- LOW 1 — the module level is pinned as `django.apps` alone (`facafd27`,
+  `tests/test_l3_architecture.py`):
+  `test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument`
+  collects the module-level `ast.Import` and `ast.ImportFrom` nodes
+  unfiltered and asserts they are exactly `["django.apps"]` (the old
+  `imports_of` dropped every non-travelbook base, pinning "no travelbook
+  import" instead); the docstring and the H1 record say what is asserted.
+  Green: 1 passed, exit 0.
+- LOW 2 — the stale sentences say what is true (`b340ef5a`): the seam
+  test's docstring (the registry and the gateway are imported only inside
+  `ready`), the maker's docstring (a conflict, a pause or a wait keeps no
+  failure — the error goes on, and what it means for the job is the
+  runner's), and the `_keep_failure` docstring (that attempt paid nothing
+  the job could use; `result_accepted` is the refusal of the second
+  payment). Green: the seam test 1 passed, exit 0.
+- LOW 3 — the records quote the head (`8a59db5a`): M1 (a)'s red is at
+  `tests/test_l3_job.py:1339` — the review's 1289 was measured on
+  `1dc7f53d` before this round's sibling moved the lines, and the true
+  numbers come from the files at the head — and M1 (c)'s at `:821`; the
+  access that raised sat inside the `try`, outside the caught set; and
+  the fifth round's commits and its head `1dc7f53d` join the commit list
+  above. Records only.
+- LOW 5 — one line in the open items (`86c4aef`): the residual
+  `(job.result or {}).get(ANSWERS_KEY)` at `l3_job.py:316` is outside any
+  guard but unreachable through the runner's own writers. Records only.
+
+The commit list of this round:
+
+- `47ed40f3` PR-10: the container test of L3 damages the answers container with a list that is not empty, so the guard's branch is proved red once
+- `faa5b13` PR-10: the records say exactly what result_accepted means -- the gateway refuses the second payment, and the answer is used only from the checkpoint
+- `facafd27` PR-10: the seam test collects the module-level imports unfiltered and asserts they are django.apps alone, and the record says so
+- `b340ef5a` PR-10: the stale sentences say what is true -- the registry and the gateway are imported only inside ready, the reason is kept for the trip but a conflict a pause or a wait keeps no failure, and result_accepted is a refusal of the second payment
+- `8a59db5a` PR-10: the records quote the assertions at the head -- test_l3_job.py:1339 and :821 -- the read that raised sat inside the try outside the caught set, and the fifth round's commits and head join the list
+- `86c4aef` PR-10: the open items record the residual unguarded read of the answers key -- unreachable through the runner's own writers (LOW 5)
+- this file's commit, `PR-10: the records of the final move` — the last; the head before it is `86c4aef`
+
+The final proof, one line: `bash lanes/t2.sh B2 tests/test_l3_job.py
+tests/test_l3_interview.py tests/test_l3_architecture.py
+tests/test_jobs_worker.py tests/test_jobs_services.py
+tests/test_architecture.py tests/test_l2_job.py -q` → 307 passed, exit 0,
+on the code head `86c4aef`.
+
+The live truth: L3's contract is NOT verified live: no live gate of L3 has
+run; the module is tested offline against the contracts of PR-03 and
+stand-ins for the gateway, except the tests that drive the seam with PR-04.
 
 ## What "in force" means (after O2)
 
@@ -430,8 +505,19 @@ and for the session of PR-11.
   supplies them at a replan.
 - The kept-answer read is duplicated: `_prompt_key`, `_kept_answers`
   and the read loop exist twice (L2 and L3) and L1 keeps a third shape
-  — one helper in `jobs.interface` is a follow-up from main after
-  PR-10 and PR-11 merge (L4, carried and recorded, not built).
+  — the shared helper of `jobs.interface` de-duplicates two guards that
+  both exist now (L2's was built in PR-09's merge-gate round) and closes
+  the LOW 6 damage; a follow-up from main after PR-10 and PR-11 merge
+  (L4, carried and recorded, not built).
+- LOW 6 (found by the review of PR-09's part C on 2026-12-10): a kept
+  entry whose `usage` is a list that is not empty or a string passes the
+  entry guard of both L2 (`travelbook/knowledge/l2_job.py`,
+  `kept.get("usage") or {}`) and L3 (`travelbook/interview/l3_job.py`,
+  the same line): the entry is kept, and the read of the kept answers
+  (`dict(answer.usage or {})`) fails the job after the next call is
+  paid. One more condition in the entry guard closes it; it is ruled
+  for L2 and L3 together, in the shared helper of L4 (a follow-up from
+  main). Not built in this round.
 - `(job.result or {}).get(ANSWERS_KEY)` at `travelbook/interview/l3_job.py:316`
   is outside any guard, but the runner's own writers store a mapping or
   nothing under the key, so no other value is reachable (LOW 5, recorded,

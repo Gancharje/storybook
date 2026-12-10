@@ -2346,3 +2346,22 @@ the module map.**
   `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
   read in ONE function (`gateway.budget.worker_window()`); the default
   window is 120 s, was the constant 90 (L8).
+
+**The final move (2026-12-10).**
+
+- N1's proof: the guard of the answers container at `l3_job.py:317-318`
+  is proved by the sibling of the twin,
+  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
+  which damages the job's `result` into an `l3_answers` that is a list
+  that is not empty — an empty one would be absorbed by the read's own
+  `or {}` at `:316` before the guard is reached. RED first with the guard
+  deleted (the second run FAILED with an `AttributeError`, the job was
+  FAILED), green with it (SUCCEEDED, two asks).
+- L5's exact sentence: `result_accepted` means a call of this job was
+  paid for and accepted already: the gateway refuses the second payment,
+  the job pauses for a person and keeps no failure row; the answer is
+  used only from the checkpoint, where the attempt that paid it wrote it.
+- The live truth: L3's contract is NOT verified live: no live gate of L3
+  has run; the module is tested offline against the contracts of PR-03
+  and stand-ins for the gateway, except the tests that drive the seam
+  with PR-04.
