@@ -30,11 +30,17 @@ and the slot):
   (spec/04: "Test real glyph metrics incl Cyrillic/Latin");
 * a raster is cropped to the region the placement names -- the whole
   source, or the ``source_window`` a spread's window shows -- and fitted
-  ``cover`` (the placement's own ``cut`` shares, the crop the matcher
-  proved keeps every subject) or ``contain``; a produced component that
-  recorded ``geometry.fit == "contain"`` fits contained over the slot's own
-  fit (ADR-0049). The crop is clipped to the slot's rectangle; the
-  placement's effective ppi is recorded for the preflight;
+  ``cover`` (the placement's own ``cut`` shares are taken away from the
+  region and what stays is CENTRED in it -- where within the region, the
+  window's position and the subject boxes are PR-26/27's to prove, and this
+  renderer carries none of them; it renders the centred rest) or
+  ``contain``; a produced component that recorded
+  ``geometry.fit == "contain"`` fits contained over the slot's own fit
+  (ADR-0049). A crop geometry outside its unit -- a window outside [0, 1],
+  or a ``cut`` outside [0, 1) -- is ``crop_invalid`` before anything is
+  drawn. The crop is clipped to the slot's rectangle; the placement's
+  effective ppi is recorded for the preflight, and the render manifest
+  records that a cover crop is centred;
 * a vector component is drawn from its SVG into the slot's rectangle,
   clipped; the document must be the writer's own subset and of the slot's
   geometry, or the interpreter's named refusal stands;
@@ -129,7 +135,9 @@ class Fill:
 @dataclass(frozen=True, slots=True)
 class Placed:
     """One placement as it was drawn: the slot, its rectangle, the effective
-    ppi of a raster fill (None for text and vector), and the fit that was
+    ppi of a raster fill (None for text and vector), the crop a cover
+    raster took (``"centred"`` -- the renderer centres the placement's cut
+    shares in the region; the manifest records it), and the fit that was
     applied -- what the preflight judges and the golden geometry compares."""
 
     slot_id: str
@@ -137,6 +145,7 @@ class Placed:
     rect: library.Rect
     kind: str
     ppi: float | None = None
+    crop: str | None = None
     fit: str | None = None
 
 
@@ -198,6 +207,7 @@ class RenderResult:
                                 ],
                                 "kind": placed.kind,
                                 "ppi": round(placed.ppi, 1) if placed.ppi else None,
+                                "crop": placed.crop,
                                 "fit": placed.fit,
                             }
                             for placed in page.placements
@@ -544,6 +554,41 @@ def _draw_label(canvas: Canvas, book: _Book, page_index: int, slot: library.Slot
 # -- rasters -----------------------------------------------------------------
 
 
+def _refuse_outside_unit(page_index: int, slot_id: str, window, cut) -> None:
+    """A crop geometry outside its unit is refused by name before anything
+    is drawn (F4): the window's shares must lie in [0, 1] and the ``cut``'s
+    in [0, 1). A window outside the source would crop what is not there and
+    a cut at or past unity would leave nothing to draw -- the PIL
+    ValueError those gave today was unnamed."""
+    if window is not None:
+        w_x, w_y, w_w, w_h = window
+        if (
+            w_x < 0.0
+            or w_y < 0.0
+            or w_w <= 0.0
+            or w_h <= 0.0
+            or w_x + w_w > 1.0 + 1e-9
+            or w_y + w_h > 1.0 + 1e-9
+        ):
+            raise RenderRefusal(
+                "crop_invalid",
+                page_index,
+                slot_id,
+                f"the window {window!r} leaves the source: its shares must satisfy "
+                "x, y >= 0, w, h > 0 and x + w, y + h <= 1",
+            )
+    if cut is not None:
+        cut_w, cut_h = cut
+        if cut_w < 0.0 or cut_h < 0.0 or cut_w >= 1.0 or cut_h >= 1.0:
+            raise RenderRefusal(
+                "crop_invalid",
+                page_index,
+                slot_id,
+                f"the cut {cut!r} is outside [0, 1): what the crop takes away "
+                "must leave something to draw",
+            )
+
+
 def _region_px(image: Image.Image, window) -> tuple[int, int, int, int]:
     """The part of the source the placement shows: the whole image, or the
     window's fraction of it, in pixels."""
@@ -579,7 +624,9 @@ def _draw_raster_slot(
             f"the raster component {placement.candidate_id!r} carries no picture",
         )
     image = ImageOps.exif_transpose(fill.image)
-    left, top, right, bottom = _region_px(image, placement.window or slot.source_window)
+    window = placement.window or slot.source_window
+    _refuse_outside_unit(page_index, slot.id, window, placement.cut)
+    left, top, right, bottom = _region_px(image, window)
     region = image.crop((left, top, right, bottom))
     region_width, region_height = region.size
     fit = fill.fit or slot.fit or "contain"
@@ -636,6 +683,7 @@ def _draw_raster_slot(
         rect=slot.rect,
         kind="raster",
         ppi=ppi,
+        crop="centred" if fit == "cover" else None,
         fit=fit,
     )
 

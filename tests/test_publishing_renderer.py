@@ -1,6 +1,11 @@
 """The renderer of PR-28: the plan becomes the book's PDF, twice the same
 bytes, and what the card demands of the bytes holds.
 
+F4 and F5 live here too: a crop geometry outside its unit is ``crop_invalid``
+(or a bare PIL ValueError today), the cover crop is drawn centred and the
+manifest records it, and the ppi of a picture is counted over what is drawn
+-- after the crop, in the drawn orientation.
+
 What is pinned here, one test each:
 
 * the determinism the card asks for (``the same plan renders
@@ -27,6 +32,7 @@ What is pinned here, one test each:
   page.
 """
 
+import dataclasses
 import io
 import re
 
@@ -36,7 +42,7 @@ from pypdf import PdfReader
 
 from tests.test_templates_matcher import a_candidate, pool_for
 from travelbook.artwork.capabilities import Profile
-from travelbook.publishing import library, matcher, planner, render, svgdraw
+from travelbook.publishing import library, matcher, planner, preflight, render, svgdraw
 
 PROFILE = Profile(("text", "photo", "montage", "cutout", "generated", "vector"))
 
@@ -382,6 +388,162 @@ def test_a_window_shows_the_window_s_region():
     drawn = drawn_images(result.pdf)
     expected_w = round(4000 * windowed[0].window[2] * (1.0 - windowed[0].cut[0]))
     assert any(image["/Width"] == pytest.approx(expected_w, abs=2) for image in drawn), drawn
+
+
+# -- the crop's unit and its centre (F4) --------------------------------------
+
+
+def test_a_cut_outside_the_unit_is_the_named_refusal_and_draws_nothing():
+    """F4a: a ``cut`` share outside [0, 1) from the manifest is refused by
+    name before anything is drawn -- today the bare PIL ValueError, unnamed.
+    A window outside [0, 1] is refused the same way."""
+    book, pools = a_hero_book()
+    fills = fills_for(book, pools)
+    layout = next(layout for layout in book.layouts if layout.unit_id == "unit:topic")
+    hero = next(p for p in layout.placements if p.slot_id == "hero")
+    assert hero.cut is not None  # the matcher proved the crop
+    bad_cut = dataclasses.replace(hero, cut=(hero.cut[0], 1.2))
+    false_plan = dataclasses.replace(
+        book,
+        layouts=tuple(
+            dataclasses.replace(
+                layout,
+                placements=tuple(bad_cut if p is hero else p for p in layout.placements),
+            )
+            for layout in book.layouts
+        ),
+    )
+    with pytest.raises(render.RenderRefusal) as caught:
+        render.render_book(false_plan, fills=fills, language="ru")
+    assert caught.value.code == "crop_invalid"
+    # a window outside [0, 1] is refused the same way: x - 0.1 leaves the source
+    bad_window = dataclasses.replace(hero, window=(-0.1, 0.0, 0.5, 1.0))
+    false_plan = dataclasses.replace(
+        book,
+        layouts=tuple(
+            dataclasses.replace(
+                layout,
+                placements=tuple(bad_window if p is hero else p for p in layout.placements),
+            )
+            for layout in book.layouts
+        ),
+    )
+    with pytest.raises(render.RenderRefusal) as caught:
+        render.render_book(false_plan, fills=fills, language="ru")
+    assert caught.value.code == "crop_invalid"
+
+
+def _square_cover_plan(monkeypatch) -> planner.BookPlan:
+    """A plan of ONE square cover slot, built by the test: the packaged
+    library holds no square cover slot, and the ruling's test needs one.
+    The fake record is a real ``TemplateRecord`` the test makes, read by
+    the same door (``library.template``) the renderer reads the library's
+    records through."""
+    square_slot = library.Slot(
+        id="square",
+        rect=library.Rect(44.0, 74.0, 92.0, 92.0),
+        pairs=(("V01", "hero"),),
+        required=True,
+        z_index=0,
+        fit="cover",
+        min_dpi=300.0,
+    )
+    record = library.TemplateRecord(
+        version="2",
+        id="SQ",
+        family="topic",
+        description="the test's square cover slot (F4b)",
+        kinds=("topic",),
+        page_side="either",
+        page_count=1,
+        density="low",
+        style_version="1",
+        margins=library.CONTENT_BOX_MM,
+        pages=(library.Page(index=0, slots=(square_slot,), decorations=()),),
+        variants=(),
+        section=None,
+        path="tests:square",
+    )
+    original = library.template
+    monkeypatch.setattr(
+        library,
+        "template",
+        lambda template_id: record if template_id == "SQ" else original(template_id),
+    )
+    return planner.BookPlan(
+        layouts=(
+            planner.UnitPlan(
+                unit_id="unit:probe",
+                template_id="SQ",
+                variant_id="default",
+                page_count=1,
+                page_index=0,
+                placements=(
+                    matcher.Placement(
+                        slot_id="square",
+                        page=0,
+                        candidate_id="probe:0:square",
+                        ready=True,
+                        cut=(0.4, 0.0),
+                    ),
+                ),
+                unused=(),
+                warnings=(),
+                decorations=(),
+            ),
+        ),
+        pages=(
+            planner.BookPage(
+                index=0, template_id="SQ", variant_id="default", unit_id="unit:probe", role="unit"
+            ),
+        ),
+        omissions=(),
+        blocks=(),
+        produce=(),
+        input_hash="0" * 64,
+        cap=80,
+        even_pages=False,
+    )
+
+
+def test_a_cover_crop_is_drawn_centred_in_a_square_slot(monkeypatch):
+    """F4b: the renderer centres the cover crop between the placement's cut
+    shares -- a half-red, half-blue 100 x 100 source in a square cover slot
+    with a width cut of 0.4 embeds the MIDDLE 60 columns: read back from
+    the PDF, the embedded picture is half red, half blue (a left- or
+    right-aligned crop would read 5:1). The manifest records the crop as
+    centred."""
+    source = Image.new("RGB", (100, 100), (255, 0, 0))
+    source.paste(Image.new("RGB", (50, 100), (0, 0, 255)), (50, 0))
+    plan = _square_cover_plan(monkeypatch)
+    result = render.render_book(
+        plan, fills={"probe:0:square": render.Fill(kind="raster", image=source)}, language="ru"
+    )
+    red = blue = 0
+    reader = PdfReader(io.BytesIO(result.pdf))
+    page = reader.pages[0]
+    for _name, ref in (page.get("/Resources", {}).get("/XObject") or {}).items():
+        embedded = ref.get_object()
+        if embedded.get("/Subtype") != "/Image":
+            continue
+        picture = Image.frombytes(
+            "RGB",
+            (int(embedded["/Width"]), int(embedded["/Height"])),
+            embedded.get_data(),
+        )
+        channels = picture.tobytes()
+        for offset in range(0, len(channels), 3):
+            r, b = channels[offset], channels[offset + 2]
+            if r > b:
+                red += 1
+            elif b > r:
+                blue += 1
+    assert red and blue and red / (red + blue) == pytest.approx(0.5, abs=0.03)
+    # the manifest records the cover crop as centred
+    manifest = result.as_manifest(plan_manifest={})
+    placement = manifest["render"]["pages"][0]["placements"][0]
+    assert placement["fit"] == "cover"
+    assert placement["crop"] == "centred"
 
 
 # -- the vectors -------------------------------------------------------------
