@@ -300,7 +300,11 @@ def test_an_expected_revision_of_the_empty_text_names_no_revision(spicy):
 def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy):
     """A command sent again answers as the first one did: where the first
     answer asked for an extraction, the replay carries the state of the
-    extractions as it stands now (PR-13); where it was a click, None."""
+    extractions as it stands now (PR-13); where it was a click, None. The
+    state the replay carries is read under the NEWEST boundary's job: a
+    story told after the cue is a boundary of its
+    own that names every answer, so the replay of the cue carries the
+    story's five pending answers, not the cue's four."""
     shown = current(spicy)
     key = new_key()
     first = say(spicy, shown, option_ids=["s1_taste"], key=key)
@@ -313,7 +317,11 @@ def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy
     key = new_key()
     ended = say(spicy, cue, text="Помню свет.", key=key)
     assert ended["job_state"]["pending"] == 4
-    # The interview is over: the replay names the interaction the cue had.
+    # A story is a boundary of its own, after the interview is over: it asks
+    # for the one job that names every answer -- the newest one.
+    services.story(spicy.trip, text="Ещё рассказ.", idempotency_key=new_key())
+    # The replay names the interaction the cue had, and the state as the
+    # newest boundary left it.
     replay = services.answer(
         spicy.trip,
         interaction_id=cue["interaction_id"],
@@ -324,7 +332,7 @@ def test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job(spicy
     )
     assert replay["answer_id"] == ended["answer_id"]
     assert replay["job_state"] is not None
-    assert replay["job_state"]["pending"] == 4
+    assert replay["job_state"]["pending"] == 5
     # The replay of a boundary carries the state and the replayed marker, and
     # no ``next``: what is shown next is the boundary's decision, and PR-15
     # builds on the shape being exactly these three members.
