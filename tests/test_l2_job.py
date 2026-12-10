@@ -571,9 +571,10 @@ def test_an_answers_container_that_is_a_list_is_treated_as_empty(
     kept = row.result.get(l2_job.ANSWERS_KEY) or {}
     assert len(kept) == 1
 
-    # The answers container of the job is damaged on the row: a list, not
-    # the mapping the read of the kept answers expects.
-    Job.objects.filter(pk=job.pk).update(result={l2_job.ANSWERS_KEY: []})
+    # The answers container of the job is damaged on the row: a list that is
+    # not empty, not the mapping the read of the kept answers expects (an
+    # empty list would be absorbed by the read's own `or {}`).
+    Job.objects.filter(pk=job.pk).update(result={l2_job.ANSWERS_KEY: ["damaged"]})
     services.retry(trip, job.pk)
     assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
     # Nothing was kept from the damaged container: the corpus was asked again
