@@ -813,7 +813,9 @@ def test_an_unreadable_stored_answer_is_not_kept_and_the_call_is_asked_again(
     # is a list, no uuid -- the shape the read of a kept entry raised on with
     # an AttributeError the old guard did not catch.
     JobRow.objects.filter(pk=job.pk).update(
-        result={l3_job.ANSWERS_KEY: {first_key: {"data": kept[first_key]["data"], "model_call_id": []}}}
+        result={
+            l3_job.ANSWERS_KEY: {first_key: {"data": kept[first_key]["data"], "model_call_id": []}}
+        }
     )
     services.retry(trip, job.pk)
     assert tasks.run(str(job.pk)) == Status.SUCCEEDED, support.fresh(job).reason
