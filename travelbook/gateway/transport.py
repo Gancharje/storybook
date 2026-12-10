@@ -1087,6 +1087,14 @@ class RunwareTransport:
             check_image_endpoint(base),
         )
 
+    def check(self) -> None:
+        """(L3) What the road proves before it writes its row: the key and
+        the address this transport will read exist, and the address is one
+        the process may post to. ``ConfigError`` -- the named refusal --
+        before any row is written and before anything is held, so a road
+        that cannot be addressed is never an attempt of unknown fate."""
+        self._bearer()
+
     def infer_image(self, request: ImageRequest) -> Response:
         """One image attempt (spec/07, the graphic transport): one validated
         task, one submit, and the polling of its UUID until the picture is

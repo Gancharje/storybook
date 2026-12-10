@@ -426,6 +426,15 @@ class _ArtRoad:
         if not estimate.is_finite() or estimate <= 0:
             raise _refuse(PRICE_MISSING, budget.UNBOUNDED_MESSAGE, details={"cause": "unbounded"})
 
+        # (L3) The address the transport will read is proved before the row:
+        # a configuration that cannot serve the call is refused here, with
+        # its name -- and no row is written, nothing reserved, no attempt of
+        # unknown fate. A transport that reads no address (the offline
+        # adapter, a script) names no check.
+        check = getattr(self.transport, "check", None)
+        if check is not None:
+            check()
+
         # The UUID names this attempt at the provider from its first byte on.
         # It is made now, validated with the request, and written with the
         # row: one attempt, one task, one write.

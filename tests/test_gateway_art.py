@@ -1055,6 +1055,36 @@ def test_a_palette_picture_is_read_as_the_colours_it_carries(settings, tmp_path,
 # --- The gates of the road -----------------------------------------------------------------
 
 
+@pytest.mark.parametrize("base", ["", "http://api.runware.ai/v1"])
+def test_a_road_that_cannot_be_addressed_is_refused_before_the_row(
+    settings, tmp_path, trip, guard, base
+):
+    """L3: a base the configuration cannot serve sends nothing and must not
+    end a row UNKNOWN with the estimate held: the named refusal comes before
+    the row is written, before anything is reserved. The transport here is
+    the live one over a replaced HTTP step -- the road proves its address
+    before its row."""
+    configure(settings, tmp_path)
+    settings.RUNWARE_API_KEY = SENTINEL
+    settings.RUNWARE_BASE_URL = base
+
+    def http(url, headers, body, timeout):
+        raise AssertionError("nothing was sent: the road was refused before its row")
+
+    transport = RunwareTransport(
+        client=object(),
+        http=http,
+        submit_timeout=2.0,
+        poll_timeout=1.0,
+        poll_deadline=10.0,
+        poll_interval=0.01,
+    )
+    with pytest.raises(config.ConfigError, match="RUNWARE_BASE_URL"):
+        ask(road(transport, guard=guard), trip=trip)
+    assert ModelCall.objects.count() == 0  # no row was written
+    assert budget.unended() == []  # and nothing is held
+
+
 def test_the_disabled_mode_makes_no_transport_and_no_socket(settings, tmp_path, monkeypatch):
     configure(settings, tmp_path)
     settings.LLM_MODE = "offline"
