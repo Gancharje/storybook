@@ -77,7 +77,7 @@ TEXT_OPERATIONS = ("l1", "l2", "l3", "l4", "l5_plan", "l5_write", "l5_review")
 # the answer of that call names every photo -- the themes with their member
 # ids and the titles and summaries of what unites them, the relations, and
 # the montage and group requests. On the estimator of ``knowledge.l2`` the
-# ids of the whole corpus alone are about 4800 estimated tokens (a canonical
+# ids of the whole corpus alone are about 5600 estimated tokens (a canonical
 # ``asset:<uuid>`` costs 24), so a bound of 6000 could not hold them with
 # what is left of the answer -- the number here is an estimate the live gate
 # did not measure (two calls, no answer), and PR-32 calibrates. The setting
