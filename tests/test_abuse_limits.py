@@ -391,33 +391,36 @@ def test_another_account_is_never_held_for_one_accounts_quota():
 def test_two_requests_of_one_account_at_once_cannot_pass_the_quota_together():
     """The check and the insert are one step under the account's row lock: of
     two requests that arrive with one place left, one makes the trip and the
-    other is refused."""
-    maria = User.objects.create_user("maria", password=PHRASE)
-    fill(maria, rules.TRIPS_PER_OWNER - 1)
-    barrier = threading.Barrier(2)
-    outcomes: list = [None, None]
+    other is refused. The race is run five times, with an account of its own
+    each: a single race can pass by the scheduling of two short transactions
+    alone, and the lock is what makes the answer certain."""
+    for round_number in range(5):
+        maria = User.objects.create_user(f"maria-{round_number}", password=PHRASE)
+        fill(maria, rules.TRIPS_PER_OWNER - 1)
+        barrier = threading.Barrier(2)
+        outcomes: list = [None, None]
 
-    def create(index: int) -> None:
-        from django.db import connection
+        def create(index: int) -> None:
+            from django.db import connection
 
-        try:
-            barrier.wait(timeout=30)
-            outcomes[index] = services.create_trip(maria, language="en", consent=True)
-        except Exception as error:  # what a thread raised is what the test reads
-            outcomes[index] = error
-        finally:
-            connection.close()
+            try:
+                barrier.wait(timeout=30)
+                outcomes[index] = services.create_trip(maria, language="en", consent=True)
+            except Exception as error:  # what a thread raised is what the test reads
+                outcomes[index] = error
+            finally:
+                connection.close()
 
-    threads = [threading.Thread(target=create, args=(index,)) for index in (0, 1)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    made = [item for item in outcomes if isinstance(item, Trip)]
-    refused = [item for item in outcomes if isinstance(item, services.ApiError)]
-    assert len(made) == 1 and len(refused) == 1, [repr(item) for item in outcomes]
-    assert (refused[0].status, refused[0].code) == (429, "throttled")
-    assert Trip.objects.filter(owner=maria, active=True).count() == rules.TRIPS_PER_OWNER
+        threads = [threading.Thread(target=create, args=(index,)) for index in (0, 1)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        made = [item for item in outcomes if isinstance(item, Trip)]
+        refused = [item for item in outcomes if isinstance(item, services.ApiError)]
+        assert len(made) == 1 and len(refused) == 1, [repr(item) for item in outcomes]
+        assert (refused[0].status, refused[0].code) == (429, "throttled")
+        assert Trip.objects.filter(owner=maria, active=True).count() == rules.TRIPS_PER_OWNER
 
 
 def test_the_quota_answers_through_the_api_in_the_one_error_shape():
