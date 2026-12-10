@@ -1439,3 +1439,37 @@ def test_the_bounded_scenario_pins_its_nodes():
     assert placed["d2_caption"] == "c1"  # the subject's own caption, not an S2 one
     assert result.unused == ("c3", "dB")
     assert result.nodes == 8
+
+
+def test_a_first_descent_that_leaves_the_must_use_out_backtracks_to_place_it():
+    """The leaf check's own bound, the one the re-pinned first descents no
+    longer exercise: a binding-constrained pool whose first descent fills
+    every slot and leaves the must-use zz out. The details of the first
+    descent are the two S1 ones (dA, dB -- the stable id's order), both
+    caption bands bind to their detail (A01: ``d1_caption`` to d1,
+    ``d2_caption`` to d2), so zz (S2) is rejected at each and c2 takes the
+    second band; at the leaf zz is still unused, and the check unwinds the
+    descent: d2 takes the S2 detail, zz places at ``d2_caption``. This one
+    backtracking bound the file lacked is F5's residue, pinned here: with
+    the leaf check deleted the first descent stands at 8 nodes with zz
+    unused."""
+    template = library.template("A01")
+    candidates = (
+        a_candidate("t", "T01", "title"),
+        a_candidate("h", "V06", "header_art"),
+        a_candidate("imp", "T05", "impression"),
+        a_candidate("hero", "V01", "hero"),
+        a_candidate("dA", "V01", "detail", subject="S1", scope="s0", story="t0"),
+        a_candidate("dB", "V10", "detail", subject="S1", scope="s0", story="t0"),
+        a_candidate("dS2", "V02", "detail", subject="S2", scope="s0", story="t0"),
+        a_candidate("zz", "T03", "caption", subject="S2", scope="s0", story="t0"),
+        a_candidate("c1", "T03", "caption", subject="S1", scope="s0", story="t0"),
+        a_candidate("c2", "T04", "caption", subject="S1", scope="s0", story="t0"),
+    )
+    unit = the_unit(template, must_use=("zz",))
+    result = matcher.match_unit(unit, template, candidates)[0]
+    assert matched(result)
+    placed = {placement.slot_id: placement.candidate_id for placement in result.placements}
+    assert placed["d2_caption"] == "zz"
+    assert result.unused == ("c2", "dB")
+    assert result.nodes == 13
