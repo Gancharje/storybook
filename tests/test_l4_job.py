@@ -23,6 +23,7 @@ is called.
 import uuid
 
 import pytest
+from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from tests import l4 as mine
@@ -40,10 +41,10 @@ from tests.test_interview_kit import (
 )
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.contracts.problems import Problem, refusal
-from travelbook.core.errors import ApiError
+from travelbook.core.errors import THROTTLED, ApiError
 from travelbook.interview import l4, l4_job, services
 from travelbook.interview.models import Extraction
-from travelbook.jobs import registry, runner
+from travelbook.jobs import reconcile, registry, runner
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import analysis
 from travelbook.knowledge.models import Claim, ObjectCandidate, PhotoAnalysis
@@ -805,3 +806,123 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     )
     assert failure.input_hash == hash_
     assert failure.model_call_ids == [kept["model_call_id"]]
+
+
+# --- One road of the extraction for a trip (J3) -------------------------------------
+
+
+def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_asked(
+    book, broker, settings
+):
+    """The road of a trip's extraction is one attempt: a job of ``l4`` that
+    finds another job of its trip running under a lease that has not run out
+    raises the runner's own ``busy`` wait before any call -- the stand-in of
+    the gateway was asked nothing, no extraction stands, and no failure row
+    is kept (``_keep_failure`` is never reached). When the other job has
+    ended, the same handler asks once and stores one extraction."""
+    mine.walked(book)
+    [other] = Job.objects.filter(trip=book.trip, operation="l4").order_by("created_at")[:1]
+    assert runner.claim(other.id) is not None
+    gateway = Gateway(mine.response())
+    with pytest.raises(ApiError) as caught:
+        mine.run(book.trip, mine.payload_of(book), gateway)
+    error = caught.value
+    assert (error.code, error.status, error.retryable) == ("busy", THROTTLED, True)
+    assert error.details["retry_after_seconds"] == l4_job.IN_FLIGHT_RETRY_AFTER_SECONDS
+    assert 0 < l4_job.IN_FLIGHT_RETRY_AFTER_SECONDS <= settings.JOBS_RETRY_MAX_SECONDS
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).count() == 0
+    assert Extraction.objects.filter(trip=book.trip, status="failed").count() == 0
+    # The other job no longer runs: the road is free -- one call, and one
+    # applied extraction covering everything the boundary named.
+    Job.objects.filter(pk=other.pk).update(
+        status=Status.SUCCEEDED,
+        lease_owner="",
+        lease_expires_at=None,
+        finished_at=timezone.now(),
+    )
+    gateway = Gateway(mine.response())
+    mine.run(book.trip, mine.payload_of(book), gateway)
+    assert gateway.calls == 1
+    assert len(mine.applied(book.trip).answer_refs) == 5
+
+
+def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book, broker):
+    """One query decides what holds the road:
+    ``another_extraction_in_flight`` is True only for ANOTHER job of the trip
+    and of the operation ``l4``, running under a lease that has not run out.
+    A job that ended, one whose lease ran out, one of another operation, one
+    of another trip, and the job whose id is given hold nothing."""
+    now = timezone.now()
+    lease = now + timezone.timedelta(seconds=60)
+
+    def row(**given):
+        fields = dict(
+            trip=book.trip,
+            revision=book.trip.current_revision,
+            operation="l4",
+            input_hash=uuid.uuid4().hex * 2,
+            payload={},
+            max_attempts=1,
+            attempts=1,
+            status=Status.RUNNING,
+            lease_owner="worker-of-the-test",
+            lease_expires_at=lease,
+        )
+        return Job.objects.create(**{**fields, **given})
+
+    row(status=Status.SUCCEEDED, lease_owner="", lease_expires_at=None, finished_at=now)
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
+    row(lease_expires_at=now - timezone.timedelta(seconds=1))
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
+    row(operation="l3")
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
+    stranger = trips.create_trip(
+        get_user_model().objects.create_user("stranger-of-l4", password="a passphrase for a test"),
+        language="ru",
+        consent=True,
+    )
+    row(trip=stranger)
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
+    itself = row()
+    assert l4_job.another_extraction_in_flight(book.trip, itself.id) is False
+    row()
+    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is True
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_the_real_runner(
+    book, registered, broker
+):
+    """Through the real runner: two boundaries of one trip leave two queued
+    jobs of ``l4``. The first is claimed and not run -- it is in flight. The
+    second is executed and raises the runner's ``busy`` wait: it ends failed
+    and retryable, with one wait and no attempt spent, the gateway was asked
+    nothing and no extraction stands. The first ends; the second's wait
+    passes, the reconciler hands it over, and it runs once for everything
+    both boundaries named -- one paid call, one applied extraction."""
+    gateway = Gateway(mine.response(act=mine.action(reason="Эпизод сохранён; дальше не нужно.")))
+    registered(gateway)
+    mine.walk(book)
+    services.story(book.trip, text=STORY, idempotency_key=new_key())
+    [first, second] = Job.objects.filter(trip=book.trip, operation="l4").order_by(
+        "created_at", "pk"
+    )
+    held = runner.claim(first.id)
+    assert held is not None
+    assert runner.execute(second.id) == Status.FAILED
+    row = Job.objects.get(pk=second.pk)
+    assert (row.status, row.retryable, row.attempts, row.waits) == (Status.FAILED, True, 1, 1)
+    assert row.retry_after is not None
+    assert gateway.calls == 0
+    assert Extraction.objects.filter(trip=book.trip).count() == 0
+    # The first ends as succeeded; the road is free.
+    assert runner.finish(held, {"ok": True}) == Status.SUCCEEDED
+    # The second's wait has passed; the reconciler queues it again.
+    Job.objects.filter(pk=second.pk).update(
+        retry_after=timezone.now() - timezone.timedelta(seconds=1)
+    )
+    assert reconcile.reconcile(now=timezone.now())["resumed"] == 1
+    assert runner.execute(second.id) == Status.SUCCEEDED
+    assert gateway.calls == 1
+    assert len(mine.applied(book.trip).answer_refs) == 5
