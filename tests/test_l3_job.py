@@ -1225,6 +1225,18 @@ def test_a_blank_model_id_is_refused_when_the_maker_is_made(trip):
     assert Plan.objects.count() == 0
 
 
+def test_the_handler_refuses_to_pay_inside_a_transaction(book):
+    """The paid call is made outside any transaction (spec/01): entered from
+    inside one, the handler says so before any call, whoever entered it. The
+    transaction of the caller is broken by the refusal, not used. (The twin
+    of L2's ``test_the_handler_refuses_to_pay_inside_a_transaction``.)"""
+    gateway = Model(about)
+    with pytest.raises(RuntimeError, match="outside any transaction"), transaction.atomic():
+        run(book.trip, gateway)
+    assert gateway.calls == 0
+    assert Plan.objects.count() == 0
+
+
 def test_the_service_validators_of_the_job_check_the_trip_too(book):
     trip = book.trip
     validate = l3_job.make_validator(trip, 1, book.snapshot().shown)

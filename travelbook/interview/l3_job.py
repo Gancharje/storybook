@@ -37,7 +37,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
-from django.db import transaction
+from django.db import connection, transaction
 
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
@@ -260,6 +260,15 @@ def make_handler(
 
     def plan(job: Job) -> Mapping[str, Any]:
         trip = job.trip
+        if connection.in_atomic_block:
+            # The paid call is made outside any transaction: entered from
+            # inside one, the reads of the revision in force would hold the
+            # row lock of the trip across the call (spec/01). Refused here,
+            # before anything is read, whoever entered the handler -- as L1
+            # and L2 refuse their own.
+            raise RuntimeError(
+                "a call of L3 is paid for outside any transaction; the handler was entered inside one"
+            )
         versions = planning.versions_in_force(model_id)
         # The payload is validated before anything is written: a refused
         # payload is the caller's mistake, and no failure row is kept for it.
