@@ -433,8 +433,10 @@ def _read(trip, revision: int, entries: list[Entry], payload: Mapping[str, Any])
     are not grouped as they are now is still extracted from what it holds."""
     kept = analysis.accepted_in_force(trip, analysis.versions_in_force())
     # The objects of the photos, read once for the whole context: the
-    # candidates the accepted analyses in force left, by their photo.
-    objects_of = services.object_inputs(trip, kept.values())
+    # candidates the accepted analyses in force left, by their photo. The list
+    # is the form the planner passes (`planning.snapshot`); `__in` is never
+    # given a view.
+    objects_of = services.object_inputs(trip, list(kept.values()))
     topics: list[dict] = []
     assets: dict[str, dict] = {}
     objects: set[str] = set()
