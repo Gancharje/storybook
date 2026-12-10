@@ -1581,7 +1581,9 @@ def extraction_state(trip) -> dict[str, Any]:
             "id": str(newest["id"]),
             "status": newest["status"],
             "retryable": newest["retryable"],
-            "retry_after": iso(newest["retry_after"]) if newest["retry_after"] is not None else None,
+            "retry_after": (
+                iso(newest["retry_after"]) if newest["retry_after"] is not None else None
+            ),
             "reason": newest["reason"],
         },
     }

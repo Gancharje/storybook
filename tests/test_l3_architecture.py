@@ -104,15 +104,16 @@ def assert_the_seam(module: str) -> None:
     taken = {
         (base, name)
         for base, name in imported
-        if base.startswith(("travelbook.jobs", "travelbook.gateway"))
-        and base not in THE_INTERFACES
+        if base.startswith(("travelbook.jobs", "travelbook.gateway")) and base not in THE_INTERFACES
     }
-    assert taken <= TAKES_OF_THE_RUNNER[module], (module, sorted(taken - TAKES_OF_THE_RUNNER[module]))
+    assert taken <= TAKES_OF_THE_RUNNER[module], (
+        module,
+        sorted(taken - TAKES_OF_THE_RUNNER[module]),
+    )
     forbidden = sorted(
         (base, name)
         for base, name in imported
-        if base.split(".")[0] in CELERY_ROOTS
-        or (base, name) in THE_BASES_OF_THE_WORLD_OUTSIDE
+        if base.split(".")[0] in CELERY_ROOTS or (base, name) in THE_BASES_OF_THE_WORLD_OUTSIDE
     )
     assert forbidden == [], (module, forbidden)
 
@@ -156,7 +157,7 @@ def test_the_output_of_one_l4_call_is_tied_to_the_bound_the_gateway_names():
     from travelbook.gateway import config as gateway_config
     from travelbook.interview import l4 as interview_l4
 
-    assert interview_l4.OUTPUT_RESERVE == gateway_config.output_bound(interview_l4.OPERATION)
+    assert gateway_config.output_bound(interview_l4.OPERATION) == interview_l4.OUTPUT_RESERVE
 
 
 def test_knowledge_never_reaches_the_interview():

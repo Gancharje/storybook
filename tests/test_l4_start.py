@@ -6,8 +6,8 @@ runner's own checkpoint, as the plan's registration does.
 
 Until the two parts are merged the start of the extraction fails in this
 copy -- the ``checkpoint`` parameter of the merged contract is not in this
-copy's ``l4_job`` yet -- and the start of the whole session with it: these
-tests are RED here, and they wait for J1.
+copy's ``l4_job`` yet -- and nothing of ``l4`` is registered at the start:
+these tests are RED here, and they wait for J1.
 """
 
 import pytest
