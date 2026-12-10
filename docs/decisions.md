@@ -2064,6 +2064,77 @@ message and the contract. `L2_INPUT_TOKENS`, `L2_OUTPUT_TOKENS` and
 of at least one is refused by the validation of the settings when Django
 starts. No topic is made by the host, to fill a gap or for any other reason.
 
+The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
+authorized total of 5.00 USD, for the live gate of L2, under the owner's
+confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
+тебе потребуется на любом шаге" (I confirm the limit; use as much as you
+need at any step).
+
+**The final round (2026-12-10): the live run, the timeouts, the bound and
+the module map.**
+
+- The seconds one call of the gateway may take are the deployment's
+  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
+  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
+  read by `travelbook/gateway/transport.py` at the transport's start — the
+  live run of 2026-12-10 needed a diagnostic timeout an operator could not
+  set, because the constants of the transport were compiled in. A value that
+  is not a positive number is refused when Django starts, as the rest of what
+  the gateway reads is; a setting that is absent stands at the transport's
+  own constant, and what a caller passes counts over both (R2). The output
+  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
+  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
+  setting 16 000 (the reasons in Decision 1 above). One call held
+  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
+  tokens per answer.
+- What the live run showed and what it did not. The Lead's live gate of
+  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
+  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
+  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
+  4 by the one repair; the desert scene's photo refused twice and was
+  removed — those 6 refused calls were still paid and settled at the rows'
+  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
+  verified live: two calls, no answer. Job 1 paused at the barrier
+  `analysis_incomplete` (one photo had no accepted analysis at that moment);
+  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
+  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
+  call, whose row estimates 0.00404978: the hold adds the reserve of a
+  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
+  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
+  not charged (settled at 0.00000000); the attempts were exhausted, and a
+  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
+  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
+  as not verified; the follow-up is a new live gate of L2 once the timeouts
+  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
+  reserve against a verified context.
+- The probe of L2 reaches the trip through its own module: the command
+  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
+  `travelbook.trips.models` — `_corpus_of` takes the trip from
+  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
+  for a trip that has no analysis or does not exist), in the way
+  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
+  refused before anything is asked or written with the sentence "--trip names
+  a trip without an analysis of L1: give their photos their analyses first."
+  (R5; the module map of spec/09 keeps the models of a module reachable
+  through its own services only).
+
+**The merge-gate round (2026-12-10).**
+
+- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
+  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
+  the kept grouping's `model_call_ids` are this run's call rows — a row made
+  by this job or after it, never an older one; otherwise it says which state
+  the job ended in and exits 1 (M1).
+- A kept answer of L2 that cannot be read again is not kept and the call is
+  asked again (W4): a container that is not a mapping is empty, and the read
+  of an entry catches `AttributeError` too — the guard PR-10 built for L3.
+- A job queued again counts its waits anew: `waits = 0` where the job is
+  queued for a new series (L1).
+- The guard's "still with its worker" window is
+  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
+  read in ONE function (`gateway.budget.worker_window()`); the default
+  window is 120 s, was the constant 90 (L8).
+
 ## ADR-0039 — The plan of the interview: its shape, its budget, and what stands around it (PR-10)
 
 *Status: accepted (PR-10)*
@@ -2280,6 +2351,26 @@ range is sent within the budget of one call, and a trip that no rung
 brings within it is refused before the call, with nothing paid. The rules
 version makes a change of a host rule a new configuration, so plans made
 under the old rules are planned again rather than half-checked.
+
+**The final move (2026-12-10).**
+
+- N1's proof: the guard of the answers container at `l3_job.py:323-324`
+  (the numbers of the head that merges) is proved by the sibling of the twin,
+  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
+  which damages the job's `result` into an `l3_answers` that is a list
+  that is not empty — an empty one would be absorbed by the read's own
+  `or {}` at `:322` before the guard is reached. RED first with the guard
+  deleted (the second run FAILED with an `AttributeError`, the job was
+  FAILED), green with it (SUCCEEDED, two asks).
+- L5's exact sentence: `result_accepted` means a call of this job was
+  paid for and accepted already: the gateway refuses the second payment,
+  the job pauses for a person and keeps no failure row; the answer is
+  used only from the checkpoint, where the attempt that paid it wrote it.
+- The live truth: L3's contract is NOT verified live: no live gate of L3
+  has run; the module is tested offline against the contracts of PR-03
+  and stand-ins for the gateway; two tests write their own asset rows,
+  and the tests without stand-ins drive the real runner (PR-05) and the
+  real completer over a scripted transport.
 
 ## ADR-0040 — PR-11: the interview session, what is shown and what an answer makes
 
@@ -2833,96 +2924,6 @@ files of PR-12 → 256 passed (the two real modules 15 of them, none
 skipped), PR-10's seven files → 257 passed, PR-11's nine files and
 `test_migrations.py` → 233 passed, all exit 0, the test files of PR-10 and
 PR-11 byte-identical to the base.
-The stage PR-09 (cap 0.10) was created by the Lead on 2026-12-10 inside the
-authorized total of 5.00 USD, for the live gate of L2, under the owner's
-confirmation of 2026-12-10 — "Подтверждаю лимит, используй столько сколько
-тебе потребуется на любом шаге" (I confirm the limit; use as much as you
-need at any step).
-
-**The final round (2026-12-10): the live run, the timeouts, the bound and
-the module map.**
-
-- The seconds one call of the gateway may take are the deployment's
-  settings: `RUNWARE_TEXT_TIMEOUT_SECONDS` (default 60) and
-  `RUNWARE_VISION_TIMEOUT_SECONDS` (default 90), in `travelbook/settings/base.py`,
-  read by `travelbook/gateway/transport.py` at the transport's start — the
-  live run of 2026-12-10 needed a diagnostic timeout an operator could not
-  set, because the constants of the transport were compiled in. A value that
-  is not a positive number is refused when Django starts, as the rest of what
-  the gateway reads is; a setting that is absent stands at the transport's
-  own constant, and what a caller passes counts over both (R2). The output
-  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
-  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
-  setting 16 000 (the reasons in Decision 1 above). One call held
-  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
-  tokens per answer.
-- What the live run showed and what it did not. The Lead's live gate of
-  2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
-  `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
-  `L-0042`): L1 accepted 11 of the 12 drawn photos (7 at the first attempt,
-  4 by the one repair; the desert scene's photo refused twice and was
-  removed — those 6 refused calls were still paid and settled at the rows'
-  actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
-  verified live: two calls, no answer. Job 1 paused at the barrier
-  `analysis_incomplete` (one photo had no accepted analysis at that moment);
-  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
-  transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
-  call, whose row estimates 0.00404978: the hold adds the reserve of a
-  quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
-  scratch 240 s timeout, ended `rate_limited` after about 4 minutes and was
-  not charged (settled at 0.00000000); the attempts were exhausted, and a
-  fifth run on gemma was refused at start-up, the snapshot pinning L2 to
-  `deepseek:v4@flash`. The Lead ruled that the lane merges with this recorded
-  as not verified; the follow-up is a new live gate of L2 once the timeouts
-  of R2 are deployed, and PR-32 measures the tokens a grouping needs and the
-  reserve against a verified context.
-- The probe of L2 reaches the trip through its own module: the command
-  `travelbook/knowledge/management/commands/l2_probe.py` no longer imports
-  `travelbook.trips.models` — `_corpus_of` takes the trip from
-  `analysis.trip_of(trip_id)` (the trip reached through its analyses; None
-  for a trip that has no analysis or does not exist), in the way
-  `l1_overlay` already reaches it, and a trip without an analysis of L1 is
-  refused before anything is asked or written with the sentence "--trip names
-  a trip without an analysis of L1: give their photos their analyses first."
-  (R5; the module map of spec/09 keeps the models of a module reachable
-  through its own services only).
-
-**The merge-gate round (2026-12-10).**
-
-- The gate of the grouping (`l2_probe`) exits 0 only when the job's row
-  reads `succeeded`, THIS process claimed and ran the job (`ran_here`), and
-  the kept grouping's `model_call_ids` are this run's call rows — a row made
-  by this job or after it, never an older one; otherwise it says which state
-  the job ended in and exits 1 (M1).
-- A kept answer of L2 that cannot be read again is not kept and the call is
-  asked again (W4): a container that is not a mapping is empty, and the read
-  of an entry catches `AttributeError` too — the guard PR-10 built for L3.
-- A job queued again counts its waits anew: `waits = 0` where the job is
-  queued for a new series (L1).
-- The guard's "still with its worker" window is
-  `max(RUNWARE_TEXT_TIMEOUT_SECONDS, RUNWARE_VISION_TIMEOUT_SECONDS) + 30`,
-  read in ONE function (`gateway.budget.worker_window()`); the default
-  window is 120 s, was the constant 90 (L8).
-
-**The final move (2026-12-10).**
-
-- N1's proof: the guard of the answers container at `l3_job.py:323-324`
-  (the numbers of the head that merges) is proved by the sibling of the twin,
-  `tests/test_l3_job.py::test_an_answers_container_that_is_a_list_is_treated_as_empty`,
-  which damages the job's `result` into an `l3_answers` that is a list
-  that is not empty — an empty one would be absorbed by the read's own
-  `or {}` at `:322` before the guard is reached. RED first with the guard
-  deleted (the second run FAILED with an `AttributeError`, the job was
-  FAILED), green with it (SUCCEEDED, two asks).
-- L5's exact sentence: `result_accepted` means a call of this job was
-  paid for and accepted already: the gateway refuses the second payment,
-  the job pauses for a person and keeps no failure row; the answer is
-  used only from the checkpoint, where the attempt that paid it wrote it.
-- The live truth: L3's contract is NOT verified live: no live gate of L3
-  has run; the module is tested offline against the contracts of PR-03
-  and stand-ins for the gateway; two tests write their own asset rows,
-  and the tests without stand-ins drive the real runner (PR-05) and the
-  real completer over a scripted transport.
 
 ## ADR-0042 — The suite of CI in three processes, a database for each
 
