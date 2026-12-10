@@ -34,7 +34,7 @@ import os
 import socket
 import threading
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 
 from django.conf import settings
@@ -176,6 +176,12 @@ def extend(job_id, token: str, *, now: datetime | None = None, lease=None) -> bo
     )
 
 
+def _default_pause(stop: threading.Event, interval: float) -> None:
+    """The wait of one beat: on the heart's own stop event, so a stop that
+    arrives mid-wait ends the wait at once."""
+    stop.wait(interval)
+
+
 class Heartbeat:
     """Extends the lease of a claimed job while its handler runs.
 
@@ -184,10 +190,28 @@ class Heartbeat:
     extended the job is lost to this worker (``lost``) — its finish and its
     checkpoints are fenced all the same. When the database does not answer,
     the lease may run out; the reconciler then gives the job to another
-    worker, and this one is fenced.
+    worker, and this one is fenced. A pause that raises ends the heart the
+    same way — logged by the kind of the failure, the job lost, the thread
+    over: a heart that cannot wait cannot keep the lease either.
+
+    The wait between two beats is the heart's own: the default pause is
+    exactly ``stop.wait(interval)`` — a stop that arrives mid-wait wakes the
+    heart at once. Another pause may be given, to the construction
+    (``pause=...``) or to the class, where a test gives one that moves the
+    clock of the jobs instead of waiting (``clock.py``): no beat of a test
+    races a wall.
     """
 
-    def __init__(self, job_id, token: str, *, lease: timedelta | None = None):
+    pause = staticmethod(_default_pause)
+
+    def __init__(
+        self,
+        job_id,
+        token: str,
+        *,
+        lease: timedelta | None = None,
+        pause: Callable[[threading.Event, float], None] | None = None,
+    ):
         self.job_id = job_id
         self.token = token
         self.lease = lease_length() if lease is None else lease
@@ -196,6 +220,9 @@ class Heartbeat:
         self.interval = max(0.02, self.lease.total_seconds() / 3)
         self.lost = threading.Event()
         self._stop = threading.Event()
+        # Through the class, never the instance: a function there stays the
+        # plain callable it is, and none of the two is read as a method.
+        self._pause = type(self).pause if pause is None else pause
         self._thread = threading.Thread(
             target=self._loop, name=f"jobs-lease-{str(job_id)[:8]}", daemon=True
         )
@@ -213,7 +240,27 @@ class Heartbeat:
 
     def _loop(self) -> None:
         try:
-            while not self._stop.wait(self.interval):
+            while not self._stop.is_set():
+                try:
+                    self._pause(self._stop, self.interval)
+                except Exception as error:
+                    # The kind of the failure alone: a message of the pause
+                    # may hold an address. A heart that cannot wait cannot
+                    # keep the lease either; the lost event marks the death
+                    # for whoever watches the heart, and the runner itself
+                    # never reads it -- the fence of the handler's finish is
+                    # the reconciler's, which queues the expired job again,
+                    # so a finish meets a job this worker no longer holds
+                    # instead of running on a lease nobody keeps.
+                    logger.warning(
+                        "The pause of job %s raised (%s); the lease is lost.",
+                        self.job_id,
+                        type(error).__name__,
+                    )
+                    self.lost.set()
+                    return
+                if self._stop.is_set():
+                    break
                 try:
                     kept = extend(self.job_id, self.token, lease=self.lease)
                 except Exception as error:

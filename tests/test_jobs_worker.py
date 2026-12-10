@@ -1236,30 +1236,80 @@ def test_the_backoff_uses_the_settings(monkeypatch, settings):
 # --- The heartbeat -----------------------------------------------------------------
 
 
-def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(trip, broker, handlers, monkeypatch):
-    """With the real clock, for less than a second: the lease lasts 0.3 s and
-    the handler runs for 0.6 s. Without a heartbeat the reconciler would take
-    the job back at 0.4 s; with it there is nothing to take."""
+def test_the_heartbeat_keeps_the_lease_while_the_handler_runs(
+    trip, broker, handlers, frozen, monkeypatch
+):
+    """On the clock of the jobs: the lease lasts 0.3 s and the handler runs
+    on over 0.6 s of it. Without a heartbeat the reconciler would take the
+    job back past 0.4 s; with it there is nothing to take. The beats move the
+    clock themselves -- the pause of the heart is the step of the clock -- so
+    the heart, the handler and the reconciler keep one clock, and no wall is
+    raced. The cadence is asserted too, not only the keeping: a beat waits
+    a third of the lease -- a heart that waited three leases before its first
+    beat would let the lease run out between two beats -- and no read ever
+    finds the lease within a beat of its end."""
     monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
-    seen = {}
+
+    def beat(stop: threading.Event, seconds: float) -> None:
+        """One wait of the heart: the clock moves by it, and the machine
+        yields once, so the handler's thread and the test have their turn.
+        The stop event is left alone: waiting on it is waiting on the wall,
+        and no beat of this test races one. The interval is recorded: the
+        test holds the heart to the wait it says it makes."""
+        seen["interval"] = seconds
+        frozen.advance(seconds)
+        time.sleep(0.001)
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", beat)
+    seen = {"smallest_gap": None}
+    inside = threading.Event()  # the handler is in, under the lease
+    passed = threading.Event()  # the reconciler has run; the handler may end
 
     def handler(job):
         seen["first"] = Job.objects.get(pk=job.pk).lease_expires_at
-        time.sleep(0.6)
-        seen["last"] = Job.objects.get(pk=job.pk).lease_expires_at
+        # A beat writes the expiry of its own moment on the job: this goes on
+        # only until one has moved the lease past 0.55 s -- the heart is
+        # keeping it, read from the database and not waited out on the wall.
+        # Bounded, so that a broken heart ends the test instead of hanging it.
+        # The clock is read before every read of the lease, and the smallest
+        # remaining time is kept: a lease that ever comes within one beat of
+        # its end is one the reconciler can take back between two beats.
+        limit = time.monotonic() + 10
+        while time.monotonic() < limit:
+            at = frozen.at
+            last = Job.objects.get(pk=job.pk).lease_expires_at
+            gap = last - at
+            if seen["smallest_gap"] is None or gap < seen["smallest_gap"]:
+                seen["smallest_gap"] = gap
+            seen["last"] = last
+            if seen["last"] > seen["first"] + timedelta(seconds=0.25):
+                break
+            time.sleep(0.001)
+        inside.set()
+        passed.wait(10)
         return {"ok": True}
 
     operation = handlers(handler)
     job = support.queued(trip, operation)
     worker = support.in_background(lambda: tasks.run(str(job.pk)))
     try:
-        time.sleep(0.4)
-        seen["reconciled"] = reconcile.reconcile()
+        # Longer than the bound of the handler's wait, so that a heart that
+        # never moves the lease is reported by the handler's read and the
+        # assertions of the guarantee, not by this wait.
+        assert inside.wait(30), "the handler never came in under the lease"
+        # The moment the reconciler would have taken the job back: a tenth
+        # past the expiry the claim wrote (0.3 s), while the handler runs.
+        seen["reconciled"] = reconcile.reconcile(now=seen["first"] + timedelta(seconds=0.1))
     finally:
+        passed.set()
         worker.join(10)
     assert worker.outcome == SUCCEEDED, worker.outcome
     assert seen["reconciled"] == NOTHING
     assert seen["last"] > seen["first"] + timedelta(seconds=0.25)
+    # The cadence: the beat waits the lease's third -- a tenth here --, and
+    # no read finds the lease with less than one beat of it left (0.2 s).
+    assert seen["interval"] == pytest.approx(0.3 / 3)
+    assert seen["smallest_gap"] >= timedelta(seconds=0.2)
 
 
 def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
@@ -1270,6 +1320,78 @@ def test_when_the_lease_cannot_be_extended_the_heartbeat_says_the_job_is_lost(
     with runner.Heartbeat(job.pk, "nobody-holds-this") as beat:
         assert beat.lost.wait(5) is True
     assert runner.extend(job.pk, "nobody-holds-this") is False
+
+
+def test_a_pause_that_raises_says_the_job_is_lost_and_the_handler_is_fenced(
+    trip, broker, handlers, frozen, monkeypatch, caplog
+):
+    """(fix round) A pause that raises must not kill the heart silently: a
+    heart that cannot wait cannot keep the lease either. It ends as lost --
+    the kind of the failure alone in the log -- and a handler that goes on
+    is fenced: the reconciler gives the job back a tenth past the expiry the
+    claim wrote, and the worker's finish changes nothing."""
+    monkeypatch.setattr(runner, "lease_length", lambda: timedelta(seconds=0.3))
+
+    def broken(stop: threading.Event, seconds: float) -> None:
+        raise RuntimeError("the pause of the heart is broken")
+
+    monkeypatch.setattr(runner.Heartbeat, "pause", broken)
+    job = support.queued(trip, handlers(support.ok))
+    # The heart alone, and no read of the row at all -- ``extend`` is held
+    # still, so the only thing that can say the job is lost is the pause
+    # that raises, not an extension that came back false.
+    real_extend = runner.extend
+    monkeypatch.setattr(runner, "extend", lambda *args, **kwargs: True)
+    with (
+        caplog.at_level(logging.WARNING, logger=runner.logger.name),
+        runner.Heartbeat(job.pk, "the-worker-of-this-test") as beat,
+    ):
+        assert beat.lost.wait(5) is True
+    # The death is pinned in the log: the kind of the failure alone, and
+    # none of the pause's own message, which may hold an address.
+    (death,) = [
+        record
+        for record in caplog.records
+        if record.name == runner.logger.name
+        and record.levelno == logging.WARNING
+        and str(job.pk) in record.getMessage()
+    ]
+    assert death.getMessage() == (
+        f"The pause of job {job.pk} raised (RuntimeError); the lease is lost."
+    )
+    assert "the pause of the heart is broken" not in death.getMessage()
+
+    # The sequence: the heart died at its first beat, the lease was never
+    # extended past the claim, and the handler runs on. The reconciler takes
+    # the job back; the finish meets a job this worker no longer holds.
+    seen = {}
+    inside = threading.Event()  # the handler is in, under the dead heart
+    passed = threading.Event()  # the reconciler has run; the handler may end
+
+    def handler(running):
+        seen["expiry"] = Job.objects.get(pk=running.pk).lease_expires_at
+        inside.set()
+        passed.wait(10)
+        return {"ok": True}
+
+    # The stub of ``extend`` goes, and the real read of the row comes back;
+    # everything else the test patched stands -- the clock and the broker of
+    # the test among it. The pause stays broken: this is the same heart's
+    # death, followed through the whole sequence.
+    monkeypatch.setattr(runner, "extend", real_extend)
+    operation = handlers(handler)
+    job = support.queued(trip, operation)
+    worker = support.in_background(lambda: tasks.run(str(job.pk)))
+    try:
+        assert inside.wait(10), "the handler never came in under the lease"
+        seen["reconciled"] = reconcile.reconcile(now=seen["expiry"] + timedelta(seconds=0.1))
+    finally:
+        passed.set()
+        worker.join(10)
+    assert worker.outcome == runner.FENCED, worker.outcome
+    assert seen["reconciled"] == {"requeued": 1, "failed": 0, "resumed": 0, "resent": 0, "stale": 0}
+    row = support.fresh(job)
+    assert row.status == QUEUED and row.lease_owner == "" and row.lease_expires_at is None
 
 
 # --- The test adapter --------------------------------------------------------------
