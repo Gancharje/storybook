@@ -448,6 +448,43 @@ def jobs_of(trip) -> list[dict]:
     return [_summary(row) for row in rows.order_by("-created_at", "-pk")]
 
 
+def newest_of(trip, operation) -> dict | None:
+    """The newest job of ``operation`` on the trip, whatever the revision it
+    was made for: what ``_summary`` says of it and its payload -- one row,
+    read once --, or None when the trip asked for none. For a layer whose
+    page narrows its state to what the last request named (the extraction of
+    a boundary of the interview): the job rows are reached through here and
+    never through the model."""
+    row = (
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .order_by("-created_at", "-pk")
+        .values(*FIELDS, "payload")
+        .first()
+    )
+    return None if row is None else {**_summary(row), "payload": row["payload"]}
+
+
+def another_running(trip, operation, job_id) -> bool:
+    """Whether a job of ``operation`` on the trip other than ``job_id`` is
+    running under a lease that has not run out -- read without a lock.
+
+    For a layer whose work on one trip is held by one attempt at a time,
+    whatever job asks for it: a job is running from its claim to its end,
+    and one whose worker died stops running when its lease runs out. Of two
+    jobs delivered at once the one claimed later sees the other here, asks
+    nothing, and lets the runner ask it again (a wait of the runner's)."""
+    return (
+        Job.objects.filter(
+            trip_id=trip.pk,
+            operation=operation,
+            status=Status.RUNNING,
+            lease_expires_at__gt=clock.now(),
+        )
+        .exclude(pk=job_id)
+        .exists()
+    )
+
+
 def progress(trip) -> dict:
     """Where the jobs of the trip are, read from the database alone: how many
     are in each status, the ones running, the ones failed with what the person
@@ -661,6 +698,7 @@ __all__ = [
     "FIELDS",
     "OPEN",
     "TO_RETRY",
+    "another_running",
     "cancel",
     "cancel_all",
     "checkpoint",
@@ -668,6 +706,7 @@ __all__ = [
     "input_hash",
     "job_payload",
     "jobs_of",
+    "newest_of",
     "pause",
     "progress",
     "record",

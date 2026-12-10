@@ -29,7 +29,7 @@ made -- the budget refuses it, the attempts end -- the answers stay uncovered
 and the next boundary covers them: nothing is lost, and
 ``interview.l4.extraction_state`` says so.
 
-The road of a trip's extraction is held by one attempt (J3): a job of the
+The road of a trip's extraction is held by one attempt: a job of the
 operation that finds another job of its trip running under a lease that has
 not run out raises the runner's own ``busy`` wait before any call, and the
 job is asked again at the wait it named. A job is ``running`` from its claim
@@ -43,10 +43,10 @@ applied it does not pay for.
 What this module takes of the runner is exactly the fence the seam test
 allows, said at the imports: ``PAUSE_CODES`` and ``WAIT_CODES`` of
 ``travelbook.jobs.runner`` -- the refusals of the gateway that keep no
-failure of the extraction -- the public services of ``travelbook.jobs``
-(``enqueue``, for the one job of a boundary, and ``checkpoint``, for the
-answer of a paid call), and the two names of the job store the road of the
-extraction is read from (``Job`` as ``JobRow``, and ``Status``). The
+failure of the extraction -- and two public services of ``travelbook.jobs``:
+``enqueue``, for the one job of a boundary, and ``another_running``, for the
+road of a trip's extraction. The job rows are reached through the jobs'
+services and never through their model. The
 registry, a task and the runner itself are never imported: registration at
 the start (``apps.ready``) is the app config's,
 which hands the completer of the mode -- an offline one built there, or
@@ -68,7 +68,6 @@ from django.db import transaction
 
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
-from travelbook.core.clock import utc_now
 from travelbook.core.errors import ApiError
 from travelbook.gateway.interface import Answer, Completer, Validator
 from travelbook.interview import l4
@@ -77,19 +76,16 @@ from travelbook.interview.models import Session
 # The fence of the jobs sync, exactly what this module takes of the runner
 # and nothing more: the two refusals of the gateway known here by their codes
 # -- a pause (``PAUSE_CODES``) or a wait (``WAIT_CODES``) keeps no failure of
-# the extraction -- one public service, the one job of a boundary
-# (``enqueue``), and the two names of the job store the road of the
-# extraction is read from (``Job``, ``Status``: whether another job of the
-# operation runs for the trip). The answer of a paid call is kept through
-# ``checkpoint``, which the start hands to the handler as an argument, as it
-# does for the plan; a registry, a task and the runner itself stay theirs.
-# The seam test of ``tests/test_l3_architecture`` allows exactly these five
-# names.
+# the extraction -- and two public services of the jobs, the one job of a
+# boundary (``enqueue``) and the road of a trip's extraction
+# (``another_running``: whether another job of the operation runs for the
+# trip). The answer of a paid call is kept through ``checkpoint``, which the
+# start hands to the handler as an argument, as it does for the plan; a
+# registry, a task, the job rows and the runner itself stay theirs. The seam
+# test of ``tests/test_l3_architecture`` allows exactly these four names.
 from travelbook.jobs.interface import Handler, Job
-from travelbook.jobs.models import Job as JobRow
-from travelbook.jobs.models import Status
 from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
-from travelbook.jobs.services import enqueue
+from travelbook.jobs.services import another_running, enqueue
 from travelbook.trips import services as trips
 
 # The operation as the runner knows it: the extraction of a boundary.
@@ -316,7 +312,7 @@ def _keep_failure(
         )
 
 
-# --- The road of a trip's extraction (J3) ---------------------------------------------
+# --- The road of a trip's extraction ------------------------------------------------
 
 
 # Why the wait is this long: an extraction of a boundary takes seconds to a
@@ -332,20 +328,10 @@ IN_FLIGHT_RETRY_AFTER_SECONDS = 15.0
 def another_extraction_in_flight(trip, job_id) -> bool:
     """Whether another job of the trip and of the operation ``l4`` is
     ``running`` under a lease that has not run out: the road of the trip's
-    extraction is held by one attempt (J3). Never the job whose id is given.
-    One query (``exists()``), reading no column it does not compare --
-    "now" is ``core.clock.utc_now``, the clock the runner writes its leases
-    by."""
-    return (
-        JobRow.objects.filter(
-            trip=trip,
-            operation=OPERATION,
-            status=Status.RUNNING,
-            lease_expires_at__gt=utc_now(),
-        )
-        .exclude(pk=job_id)
-        .exists()
-    )
+    extraction is held by one attempt. Never the job whose id is given. The
+    job rows are read through the jobs' service (``another_running``), one
+    query that compares the lease with the clock the runner writes it by."""
+    return another_running(trip, OPERATION, job_id)
 
 
 def _in_flight_refusal(job_id) -> ApiError:
@@ -416,7 +402,7 @@ def make_handler(
     applied extraction already covers the answers, or when nothing of the
     boundary is left to cover. A job that finds another job of its trip and
     of ``l4`` running under a lease that has not run out raises the runner's
-    own ``busy`` wait before any call (J3): the road of a trip's extraction
+    own ``busy`` wait before any call: the road of a trip's extraction
     is held by one attempt, and the job asked again reads its uncovered
     answers anew, so what the first applied it does not pay for. The paid
     calls are made outside any transaction, one per chunk, and what a chunk
@@ -444,7 +430,7 @@ def make_handler(
         # the trip's lock, the revision in force, and the uncovered answers
         # with their input, in one short transaction. Under the same
         # transaction, only when the boundary has uncovered answers, it is
-        # read whether another extraction of the trip is in flight (J3): the
+        # read whether another extraction of the trip is in flight: the
         # road of a trip's extraction is one attempt.
         with transaction.atomic():
             revision = trips.revision_in_force(trip, expected_revision=job.revision)

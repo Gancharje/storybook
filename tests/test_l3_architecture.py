@@ -61,15 +61,17 @@ THE_BASES_OF_THE_WORLD_OUTSIDE = {("travelbook", "jobs"), ("travelbook", "gatewa
 # pause or a wait, so ``l3_job`` and ``l4_job`` take the two code sets of
 # the runner; the boundary of an L4 calls the runner's ``enqueue`` for the
 # one job of the operation (``jobs.services.enqueue``), so an extraction is
-# asked for where the boundary is left; the handler of an L4 job also reads
-# the rows of its own operation to know whether another extraction of the
-# trip is in flight (``Job``, ``Status``) -- nothing else passes. ``l4``
-# reads the one row of the job store its state of the extractions pages with
-# (the payload of the newest job of the operation, and what the person can
-# do about it), and nothing else. Everything else of the runner or the
-# gateway is forbidden as before; the empty lines of ``l3`` and ``planning``
-# say that these take no service of the runner and no row of its store at
-# all.
+# asked for where the boundary is left, and the handler of an L4 job asks
+# the jobs' own read whether another job of its operation runs for the trip
+# (``jobs.services.another_running``) -- nothing else passes. ``l4`` reads
+# the newest job of its operation through the jobs' service too
+# (``jobs.services.newest_of``: the payload of the newest job, and what the
+# person can do about it), and nothing else. The job rows are reached
+# through the services of the jobs and never through their model, as the
+# module map says of every module (``tests/test_architecture``). Everything
+# else of the runner or the gateway is forbidden as before; the empty lines
+# of ``l3`` and ``planning`` say that these take no service of the runner
+# and no row of its store at all.
 TAKES_OF_THE_RUNNER = {
     "travelbook.interview.l3": frozenset(),
     "travelbook.interview.planning": frozenset(),
@@ -79,14 +81,13 @@ TAKES_OF_THE_RUNNER = {
             ("travelbook.jobs.runner", "WAIT_CODES"),
         }
     ),
-    "travelbook.interview.l4": frozenset({("travelbook.jobs.models", "Job")}),
+    "travelbook.interview.l4": frozenset({("travelbook.jobs.services", "newest_of")}),
     "travelbook.interview.l4_job": frozenset(
         {
             ("travelbook.jobs.runner", "PAUSE_CODES"),
             ("travelbook.jobs.runner", "WAIT_CODES"),
+            ("travelbook.jobs.services", "another_running"),
             ("travelbook.jobs.services", "enqueue"),
-            ("travelbook.jobs.models", "Job"),
-            ("travelbook.jobs.models", "Status"),
         }
     ),
 }
@@ -145,11 +146,11 @@ def test_the_modules_of_l4_keep_the_same_seam():
     ``from travelbook.jobs import services`` are read for what they are, and
     ``celery`` and ``kombu`` are seen with them. What the modules take of
     the runner beyond the interfaces is exactly ``TAKES_OF_THE_RUNNER``:
-    ``l4`` reads the one row of the job store its state pages with;
-    ``l4_job`` the codes of a pause and a wait for the handler of a job, the
-    runner's ``enqueue`` for the one job of a boundary, and the rows of its
-    own operation, to know whether another extraction of the trip is in
-    flight -- nothing else passes."""
+    ``l4`` the newest job of its operation, read through the jobs' service,
+    for the state its page reads; ``l4_job`` the codes of a pause and a wait
+    for the handler of a job, the runner's ``enqueue`` for the one job of a
+    boundary, and the jobs' own read of whether another job of the operation
+    runs for the trip -- nothing else passes, and no job row is imported."""
     for module in ("travelbook.interview.l4", "travelbook.interview.l4_job"):
         assert_the_seam(module)
 

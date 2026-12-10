@@ -1196,7 +1196,9 @@ def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book
 def test_the_plan_is_registered_at_the_worker_start(monkeypatch):
     """The interview app's ``ready`` registers the handler of the plan, as the
     knowledge app's start registers L1 and L2: after it, the registry holds a
-    handler for ``l3``. Offline the completer exists when the start ends, and
+    handler for ``l3`` -- and for ``l4``, the extraction of a boundary, which
+    the same start registers beside the plan (``tests/test_l4_start.py``).
+    Offline the completer exists when the start ends, and
     the start builds no network client. What is registered runs through the
     real runner: the delivered job of
     ``test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler``
@@ -1217,7 +1219,7 @@ def test_the_plan_is_registered_at_the_worker_start(monkeypatch):
     monkeypatch.setattr(job_registry, "_handlers", {})
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3"]
+    assert sorted(job_registry.registered()) == ["l3", "l4"]
 
 
 @override_settings(LLM_MODE="offline")
@@ -1260,7 +1262,7 @@ def test_in_live_mode_the_start_registers_the_plan_without_asking_for_the_comple
     monkeypatch.setattr(runtime, "default_completer", refuse)
     monkeypatch.setattr(job_registry, "_handlers", {})
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3"]
+    assert sorted(job_registry.registered()) == ["l3", "l4"]
 
 
 @override_settings(LLM_MODE="offline")
@@ -1287,7 +1289,7 @@ def test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler(
     gateway = Model(about)
     monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3"]
+    assert sorted(job_registry.registered()) == ["l3", "l4"]
 
     Grouped(world, trip, photos)
     job, made = services.enqueue(trip, operation="l3")
@@ -1318,7 +1320,7 @@ def test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs(
     gateway = Model(about)
     monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3"]
+    assert sorted(job_registry.registered()) == ["l3", "l4"]
 
     Grouped(world, trip, photos)
     real_apply = planning.apply

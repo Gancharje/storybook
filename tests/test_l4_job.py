@@ -29,7 +29,6 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from tests import l4 as mine
-from tests import test_jobs_support as support
 from tests.l1 import Gateway
 from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -60,20 +59,11 @@ pytestmark = [pytest.mark.django_db, runs_the_handler]
 CUE = mine.CUE_TEXT
 STORY = mine.STORY_TEXT
 
-# The broker of a test, from the base the jobs' tests share: the fence of
-# the enqueue test of J1-3, where a boundary's message must not run by
-# itself (the eager delivery of the test profile would end the job before
-# the test reads its row).
-broker = support.broker
-
-
-@pytest.fixture(autouse=True)
-def nothing_runs_by_itself(broker):
-    """The handler under test is the test's stand-in (``mine.run``), and the
-    eager delivery of the test profile would run the app's registered handler
-    at every boundary of a walk, leaving rows the test never asked for; a
-    test of the real road hands the message to a worker itself
-    (``mine.deliver``)."""
+# The job of a boundary is never handed to a worker by itself in a test
+# (``tests.conftest``, ``HELD_BACK``): the handler under test is the test's
+# stand-in, or the one the test registered. A test of the road hands the
+# message to a worker itself (``mine.deliver(handed_over)``), or takes
+# ``road_at_the_commit`` and has the profile deliver it at the commit.
 
 
 @pytest.fixture
@@ -406,7 +396,7 @@ def test_the_state_of_the_extractions_as_it_moves(book):
     mine.walked(book)
     state = l4.extraction_state(book.trip)
     # The four answers of the funnel and the story of the example; the job
-    # of the boundary is queued -- handed to the broker, not run.
+    # of the last boundary is queued -- no worker received its message.
     assert state["pending"] == 5
     assert (state["failed"], state["last"]) == (0, None)
     assert state["job"]["status"] == "queued"
@@ -611,9 +601,9 @@ def test_the_split_of_the_answers_is_computed_once(book, monkeypatch):
 # --- The jobs sync: a boundary asks, the runner runs, nothing is paid twice --------
 
 
-def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book, broker):
+def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book):
     """The boundary asks for the one job of the operation ``l4`` inside the
-    transaction that stored the answer (J1-3); a structured click alone --
+    transaction that stored the answer; a structured click alone --
     an option chosen, a photo picked -- enqueues none. The same answers
     named again are the same job, and a story is a boundary of its own."""
     shown = current(book)
@@ -646,9 +636,9 @@ def test_a_boundary_enqueues_one_job_and_a_structured_click_enqueues_none(book, 
 def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pending(
     book,
     registered,
-    broker,
+    handed_over,
 ):
-    """A budget refusal is no failure of the extraction (J1-2): the runner
+    """A budget refusal is no failure of the extraction: the runner
     pauses the job with its reason, and nothing is kept for it -- no row of a
     failure, and the answers wait for the resume."""
     registered(
@@ -666,9 +656,9 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
     say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
     before = mine.counts(book.trip)
     mine.walk_rest(book)
-    # The message of the boundary is with the broker: a worker runs the job
-    # and the budget refusal pauses it.
-    assert mine.deliver(broker) == ["paused"]
+    # The message of the boundary was held back: a worker receives it, runs
+    # the job, and the budget refusal pauses it.
+    assert mine.deliver(handed_over) == ["paused"]
     [job] = Job.objects.filter(trip=book.trip, operation="l4")
     assert job.status == Status.PAUSED
     assert "budget" in job.reason
@@ -681,7 +671,7 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
 
 
 @pytest.mark.django_db(transaction=True)
-def test_the_whole_road_through_the_real_runner(book, registered, broker):
+def test_the_whole_road_through_the_real_runner(book, registered, road_at_the_commit):
     """One answer that ends a funnel, the job it enqueues at the commit, the
     extraction it applies, and what the answer then reports: the road a
     person's evening takes, once, with nothing asked twice."""
@@ -693,18 +683,17 @@ def test_the_whole_road_through_the_real_runner(book, registered, broker):
     say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
     assert gateway.calls == 0
     ended = say(book, text=CUE)
-    # What the answer reports is the state its own transaction saw: the job
-    # it asked for is queued, its message with the broker, and nothing was
-    # asked yet. The worker's run applies the extraction, and the page reads
-    # the state again after.
+    # What the answer reports is the state as its own transaction saw it: the
+    # job it asked for stands queued. The message left at the commit and the
+    # worker's run applied the extraction; the page reads the state again
+    # after.
     state = ended["job_state"]
     assert state["job"]["status"] == "queued"
     assert (state["pending"], state["failed"]) == (4, 0)
-    assert gateway.calls == 0
-    assert mine.deliver(broker) == ["succeeded"]
     assert gateway.calls == 1
     now = l4.extraction_state(book.trip)
     assert (now["pending"], now["failed"]) == (0, 0)
+    assert now["job"]["status"] == "succeeded"
     assert now["last"]["status"] == "applied"
     assert now["last"]["covered"] == 4
     extraction = mine.applied(book.trip)
@@ -717,7 +706,7 @@ def test_the_whole_road_through_the_real_runner(book, registered, broker):
 def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     book,
     registered,
-    broker,
+    handed_over,
 ):
     """A message delivered twice is one job, claimed once (the twin of the
     plan's delivered-twice test): the second delivery runs nothing and asks
@@ -725,9 +714,9 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     gateway = Gateway(mine.response())
     registered(gateway)
     mine.walk(book)
-    # The message of the boundary is with the broker: a worker runs the job
-    # and the extraction is stored.
-    assert mine.deliver(broker) == ["succeeded"]
+    # A worker receives the message of the boundary: the job runs and the
+    # extraction is stored.
+    assert mine.deliver(handed_over) == ["succeeded"]
     [job] = Job.objects.filter(trip=book.trip, operation="l4")
     assert job.status == Status.SUCCEEDED
     assert gateway.calls == 1
@@ -737,7 +726,7 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     assert Extraction.objects.filter(trip=book.trip).count() == 1
 
 
-# --- The checkpoint of a paid call (J1-1) -------------------------------------------
+# --- The checkpoint of a paid call --------------------------------------------------
 
 
 def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(book, monkeypatch):
@@ -840,11 +829,11 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     assert failure.model_call_ids == [kept["model_call_id"]]
 
 
-# --- One road of the extraction for a trip (J3) -------------------------------------
+# --- One road of the extraction for a trip ------------------------------------------
 
 
 def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_asked(
-    book, broker, settings
+    book, settings
 ):
     """The road of a trip's extraction is one attempt: a job of ``l4`` that
     finds another job of its trip running under a lease that has not run out
@@ -879,8 +868,8 @@ def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_a
     assert len(mine.applied(book.trip).answer_refs) == 5
 
 
-def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book, broker):
-    """One query decides what holds the road:
+def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
+    """One read decides what holds the road:
     ``another_extraction_in_flight`` is True only for ANOTHER job of the trip
     and of the operation ``l4``, running under a lease that has not run out.
     A job that ended, one whose lease ran out, one of another operation, one
@@ -924,7 +913,7 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book, brok
 
 @pytest.mark.django_db(transaction=True)
 def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_the_real_runner(
-    book, registered, broker
+    book, registered
 ):
     """Through the real runner: two boundaries of one trip leave two queued
     jobs of ``l4``. The first is claimed and not run -- it is in flight. The

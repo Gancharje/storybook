@@ -1,13 +1,10 @@
 """What the start of the interview registers for the extraction of a
 boundary: the handler of ``l4`` beside the plan's, as L3's own registration
-is. The contract with the other part fixes ``l4_job.register(registry,
-completer, *, model_id=None, checkpoint=None)``; the start hands it the
-runner's own checkpoint, as the plan's registration does.
-
-Until the two parts are merged the start of the extraction fails in this
-copy -- the ``checkpoint`` parameter of the merged contract is not in this
-copy's ``l4_job`` yet -- and nothing of ``l4`` is registered at the start:
-these tests are RED here, and they wait for J1.
+is. ``l4_job.register(registry, completer, *, model_id=None,
+checkpoint=None)``: the start hands it the runner's own checkpoint, as the
+plan's registration does. The start's registration of the plan is proved in
+``tests/test_l3_job.py``; what is registered for ``l4`` runs through the
+real runner in ``tests/test_l4_job.py``.
 """
 
 import pytest

@@ -88,11 +88,13 @@ def boundary(book) -> dict:
     return l4_job.boundary(book.trip, session_of(book))
 
 
-def deliver(broker) -> list[str]:
-    """Hand every message a walk's boundaries left to a worker, in order, as
-    a worker process receives it (``runner.execute``); answer the statuses.
-    The list is emptied: what was delivered is delivered."""
-    messages, broker[:] = broker[:], []
+def deliver(handed_over) -> list[str]:
+    """Hand every message that was held back to a worker, in order, as a
+    worker process receives it (``runner.execute``); answer the statuses.
+    ``handed_over`` is the fixture of ``tests.conftest``: what a walk's
+    boundaries queued and no worker received. The list is emptied: what was
+    delivered is delivered."""
+    messages, handed_over[:] = handed_over[:], []
     return [runner.execute(message) for message in messages]
 
 

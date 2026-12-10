@@ -21,7 +21,6 @@ from django.test import override_settings
 
 from tests import handoff
 from tests import l4 as mine
-from tests import test_jobs_support as support
 from tests.l1 import Gateway
 from tests.l2 import Model, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -40,19 +39,10 @@ from travelbook.trips import services as trips
 # tests run outside one, as the tests of L1 and L2 do.
 pytestmark = [pytest.mark.django_db, runs_the_handler]
 
-# The broker of a test, from the base the jobs' tests share: a message is
-# handed to a list and nothing runs, as a worker process receives it.
-broker = support.broker
-
-
-@pytest.fixture(autouse=True)
-def nothing_runs_by_itself(broker):
-    """The handler under test is the test's stand-in (``mine.run``), and the
-    eager delivery of the test profile would run the app's registered handler
-    at every boundary of a walk, leaving rows the test never asked for; a
-    test of the real road hands the message to a worker itself
-    (``mine.deliver``)."""
-
+# The job of a boundary is never handed to a worker by itself in a test
+# (``tests.conftest``, ``HELD_BACK``): the handler under test is the
+# test's stand-in, and the rows a walk leaves are the rows the test asked
+# for.
 
 CUE = mine.CUE_TEXT
 
