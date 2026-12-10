@@ -85,6 +85,20 @@ def test_the_owners_of_the_kinds_are_registered_when_the_application_starts():
     assert refs.registered() == kinds_resolved_by_this_pull_request()
 
 
+def test_the_kinds_the_snapshot_reads_are_answered_per_kind():
+    """The read of the plan's input asks the owners once per kind: the photos
+    (PR-04), the answers (PR-11) and the topics (PR-09) have their owner at
+    start-up, and the builder reads every kind once for the kind (PR-15, the
+    count test of the two hundred photos holds the read to fourteen). The
+    funnel of the trip context is the reserved scope: it is asked of no
+    resolver, and a displayed funnel is named inside its plan, so no resolver
+    answers for ``funnel`` -- the kind is left as it is."""
+    for kind in ("asset", "answer", "topic"):
+        assert kind in refs.registered(), kind
+    assert "funnel" not in refs.registered()
+    assert refs.resolve(uuid.uuid4(), TRIP_CONTEXT, revision=1).verdict is Verdict.RESERVED
+
+
 def test_a_reference_is_a_kind_and_an_id():
     ref = Ref.parse("object:cup")
     assert (ref.kind, ref.id, str(ref)) == ("object", "cup", "object:cup")
