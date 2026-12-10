@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import pytest
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
-from django.test import Client
+from django.test import Client, override_settings
 
 from tests import interview_standin as standin
 from travelbook.core.errors import ApiError, unprocessable
@@ -841,36 +841,37 @@ def test_an_empty_story_is_no_story_and_is_said_to_be_so(session, en_trip):
 # ---------------------------------------------------------------- the limits --
 
 
+@override_settings(MAX_STORY_CHARS=777)
 def test_the_length_limits_are_on_the_page(monkeypatch, session, en_trip):
     """Both text fields carry the limit of the revision the trip is in — the
     same snapshot the session checks, not whatever the settings say by then —
-    and the hint says it in the language of the trip."""
+    and the hint says it in the language of the trip. The trip is moved to a
+    revision made under one limit, and the page says that one: 777."""
     installed(monkeypatch, steps=({**standin.PLAN[0], "free_text": True},))
     client = page_client(en_trip.owner)
+    revise(en_trip, 2)
     page = screen(en_trip, client)
-    limit = str(trips.limits_of(en_trip).max_story_chars)
     (area,) = page.controls("answer", "textarea", "text")
-    assert area.get("maxlength") == limit
+    assert area.get("maxlength") == "777"
     assert area.get("aria-describedby") == "iv-answer-hint"
-    assert page.said(
-        WORDS["en"]["hint"].format(limit=limit_of(en_trip, "en")), "p", **{"id": "iv-answer-hint"}
-    )
+    assert page.said(WORDS["en"]["hint"].format(limit="777"), "p", **{"id": "iv-answer-hint"})
     (story_area,) = page.controls("story", "textarea", "text")
-    assert story_area.get("maxlength") == limit
+    assert story_area.get("maxlength") == "777"
     assert story_area.get("aria-describedby") == "iv-story-hint"
-    assert page.said(
-        WORDS["en"]["hint"].format(limit=limit_of(en_trip, "en")), "p", **{"id": "iv-story-hint"}
-    )
+    assert page.said(WORDS["en"]["hint"].format(limit="777"), "p", **{"id": "iv-story-hint"})
 
 
+@override_settings(MAX_STORY_CHARS=777)
 @pytest.mark.parametrize("language", ["en", "ru"])
 def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, owner, language):
     """The form refuses before the session is asked; the words are not
-    dropped: they come back once, in their field, with the notice on it."""
+    dropped: they come back once, in their field, with the notice on it. The
+    limit is the revision's, made here under 777 — and the notice says 777."""
     trip = trips.create_trip(owner, language=language, consent=True)
     client = page_client(trip.owner)
+    revise(trip, 2)
     fields = screen(trip, client).fields("story")
-    story = "И" * (trips.limits_of(trip).max_story_chars + 1)
+    story = "И" * 778
     response = client.post(page_url(trip, "story"), {**fields, "text": story})
     assert response.status_code == 422
     assert "story" not in [name for name, _given in session.calls]
@@ -878,7 +879,7 @@ def test_a_story_one_character_over_the_limit_is_refused_on_the_page(session, ow
     assert page.story() == "open"
     assert page.written("textarea", **{"id": "iv-story-text"}) == ["\n" + story]
     assert page.said(
-        WORDS[language]["too_long"].format(limit=limit_of(trip, language)),
+        WORDS[language]["too_long"].format(limit="777"),
         "p",
         **{"class": "iv-field-notice"},
     )
@@ -1131,12 +1132,15 @@ def test_the_context_words_are_said_once_when_the_stage_label_names_the_flag(
 # ------------------------------------------------ the words said in russian --
 
 
+@override_settings(MAX_STORY_CHARS=777)
 def test_the_other_strings_are_asserted_in_russian_too(monkeypatch, session, owner):
     """``not_resumed``, the words to copy, the hint of the limits and the
-    lead of the waiting screen — each in the language of the trip."""
+    lead of the waiting screen — each in the language of the trip. The hint
+    is the limit of the revision, made here under 777: it says 777."""
     trip = trips.create_trip(owner, language="ru", consent=True)
     client = page_client(trip.owner)
     words = WORDS["ru"]
+    revise(trip, 2)
 
     # A refused resume on a screen that does not run: the stopped one.
     assert send(client, trip, "stop").status_code == 302
@@ -1157,10 +1161,8 @@ def test_the_other_strings_are_asserted_in_russian_too(monkeypatch, session, own
     assert page.said(words["unsent"], "p")
     assert page.written("div", **{"class": "iv-unsent"}) == [typed]
 
-    # The hint of the limits.
-    assert page.said(
-        words["hint"].format(limit=limit_of(trip, "ru")), "p", **{"id": "iv-story-hint"}
-    )
+    # The hint of the limits — the revision's, said as the number it holds.
+    assert page.said(words["hint"].format(limit="777"), "p", **{"id": "iv-story-hint"})
 
     # The lead of the waiting screen, from a state that says not begun.
     monkeypatch.setattr(services, "interaction", lambda trip: None)
@@ -1397,7 +1399,10 @@ def test_each_command_lands_on_the_barrier_screen_after_its_redirect(monkeypatch
 def test_a_second_press_of_the_same_form_stores_once(monkeypatch, en_trip, replay):
     """The hidden nonce is the idempotency key. The second POST reaches the
     session, which answers it as a replay or as a 409; either way one answer
-    is stored and the screen shows where the interview is."""
+    is stored and the screen shows where the interview is. The real session
+    answers the same key with the same body as a replay — a 409 for it is a
+    divergence the contract allows a service, a defensive state a screen of
+    the page survives."""
     session = installed(monkeypatch, replay=replay)
     client = page_client(en_trip.owner)
     fields = screen(en_trip, client).fields("answer")
@@ -1796,27 +1801,43 @@ def test_a_thumbnail_is_loaded_lazily_with_its_size(session, en_trip):
         assert img.get("width") and img.get("height")
 
 
-def test_what_the_session_adds_to_its_answers_never_reaches_the_page(monkeypatch, session, en_trip):
+def test_what_the_session_adds_to_its_answers_never_reaches_the_page(
+    monkeypatch, session, en_trip
+):
     """The page is given the contract's members alone: what the session adds —
-    an internal key, a cost — stays with the session."""
+    an internal key, a cost — stays with the session. The state is read on
+    the waiting screen alone, so the interview is stopped to bring it out, and
+    its added member never reaches the page either."""
+    client = page_client(en_trip.owner)
 
     def leaky(trip):
-        return {
-            **session.interaction(trip),
-            "storage_key": "trips/x/originals/y.jpg",
-            "cost_eur": 1,
-        }
+        shown = session.interaction(trip)
+        if shown is None:
+            return None
+        return {**shown, "storage_key": "trips/x/originals/y.jpg", "cost_eur": 1}
+
+    monkeypatch.setattr(services, "interaction", leaky)
+    # While a question is asked, the state is not read at all.
+    response = client.get(page_url(en_trip))
+    assert response.status_code == 200
+    html = response.content.decode("utf-8")
+    assert "storage_key" not in html and "cost_eur" not in html
+    assert [name for name, _given in session.calls] == ["interaction"]
+    session.calls.clear()
+
+    # The stopped screen reads the state; what it adds is stripped too.
+    assert send(client, en_trip, "stop").status_code == 302
+    before = len(session.calls)
 
     def leaky_state(trip):
         return {**session.state(trip), "queue_name": "interview-analysis"}
 
-    monkeypatch.setattr(services, "interaction", leaky)
     monkeypatch.setattr(services, "state", leaky_state)
-    response = page_client(en_trip.owner).get(page_url(en_trip))
+    response = client.get(page_url(en_trip))
     assert response.status_code == 200
-    html = response.content.decode("utf-8")
-    for member in ("storage_key", "cost_eur", "queue_name", "originals"):
-        assert member not in html
+    for member in ("queue_name", "originals"):
+        assert member not in response.content.decode("utf-8")
+    assert [name for name, _given in session.calls[before:]] == ["interaction", "state"]
 
 
 # ----------------------------------------------------------- what is not shown --
