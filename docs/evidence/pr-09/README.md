@@ -24,7 +24,7 @@ against the lane's own database. One pytest process at a time; the full
 suite is not run locally, for CI.
 
 ## 2. Targeted tests (one process per command; the code head of the merge-gate
-round is `2a414ade` and the records commit follows it)
+round is `a88be440` and the records commits follow it)
 
 ```
 bash lanes/t.sh B tests/test_l2_grouping.py …
@@ -414,7 +414,7 @@ before its change, then green.
   photos with canonical ids makes ONE call, and the bound is at least the
   4 999 estimated tokens of those ids plus 8 000. RED against the untouched
   6 000 default: `assert 6000 >= (4999 + 8000)` failed (that run: 5 failed,
-  59 passed). GREEN — its count not recorded.
+  59 passed). GREEN: in part A's four-file run below (259 passed, 1 skipped).
 - **M1 `d37575da`** — `travelbook/gateway/runtime.py` (`call_ids_of`, the
   call rows of this process),
   `travelbook/knowledge/management/commands/l2_probe.py`,
@@ -481,6 +481,23 @@ before its change, then green.
   `test_an_unreadable_snapshot_does_not_swallow_a_bad_timeout`. RED:
   `tests/test_gateway_config.py:529` — only `['MODEL_CONFIG_PATH: cannot be
   read']` was named. GREEN: 2 passed.
+- **Part C `111ed4ce`, `f5cb3790`** — the ruling of PR-10's L3 applied to L2
+  (a damaged entry is not kept, W4): `travelbook/knowledge/l2_job.py` — an
+  answers container that is not a mapping is treated as empty, and the read
+  of a kept entry catches `AttributeError` too, so no exception escapes the
+  handler and the call is asked again. Tests in `tests/test_l2_job.py`:
+  `test_a_kept_answer_whose_model_call_id_is_a_list_is_not_kept_and_the_call_is_asked_again`
+  (RED on the code before the change: the job FAILED with
+  `AttributeError: 'list' object has no attribute 'replace'`; the assertion
+  `assert tasks.run(str(job.pk)) == Status.SUCCEEDED` failed) and
+  `test_an_answers_container_that_is_a_list_is_treated_as_empty`. The second
+  test's damage is a list that is not empty (`["damaged"]`): with an empty
+  list it passed without the guard too (the read's own `or {}` absorbs an
+  empty container), so the Lead strengthened it and saw it RED under the
+  mutation "the two guard lines deleted" — the second run FAILED with
+  `AttributeError` (`assert Status.FAILED == Status.SUCCEEDED`); the file
+  restored byte-for-byte (`git diff` empty). GREEN: the whole
+  `tests/test_l2_job.py`, 25 passed.
 
 The proof of the round, as the two coding reports recorded it:
 
@@ -490,9 +507,12 @@ The proof of the round, as the two coding reports recorded it:
 - Part B (lane B9)'s five-file run (`tests/test_jobs_worker.py
   tests/test_jobs_services.py tests/test_architecture.py
   tests/test_budget_guard.py tests/test_gateway_config.py`): 311 passed.
-- The two halves joined in `2a414ade` (a merge, no conflict).
+- The two halves joined in `2a414ade` (a merge, no conflict); CI run
+  48551578288 was green on it, all six jobs (the Lead read it).
+- Part C joined in `a88be440` (a merge, no conflict).
 - The five static commands of each part green.
-- CI: not claimed here — the Lead pushes the head and reads CI.
+- CI of the head that merges: named in the pull request by the Lead, who
+  pushes it and reads the run; nothing later is claimed here.
 
 Open item (decided in this round): no photo cap per chunk and no per-call
 derivation of the bound — PR-32's calibration may build it.

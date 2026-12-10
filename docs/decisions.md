@@ -2081,10 +2081,11 @@ the module map.**
   is not a positive number is refused when Django starts, as the rest of what
   the gateway reads is; a setting that is absent stands at the transport's
   own constant, and what a caller passes counts over both (R2). The output
-  bound of `l2` is sized to the answer one call of the grouping needs —
-  `OUTPUT_TOKENS["l2"]` and the `L2_OUTPUT_TOKENS` setting stand at 6000
-  (R2; the reasons in Decision 1 above): one held 0.00506223 USD while it
-  was uncertain at the old reserve of 16000 estimated tokens per answer.
+  bound of `l2`: R2 of the final round stood it at 6000; the merge-gate round
+  returned it — `OUTPUT_TOKENS["l2"]` 8 000 and the `L2_OUTPUT_TOKENS`
+  setting 16 000 (the reasons in Decision 1 above). One call held
+  0.00506223 USD while it was uncertain at the reserve of 16000 estimated
+  tokens per answer.
 - What the live run showed and what it did not. The Lead's live gate of
   2026-12-10 (02:47-03:15 MSK, head `f7e7fd2`; the rows and the counts in
   `docs/evidence/pr-09/README.md`, section 9; ledger entries `L-0024` …
@@ -2094,7 +2095,7 @@ the module map.**
   actual amounts, PR-09 settled_actual 0.00569880 USD). L2's contract is NOT
   verified live: two calls, no answer. Job 1 paused at the barrier
   `analysis_incomplete` (one photo had no accepted analysis at that moment);
-  job 2's the third and the fourth run — the third ended UNKNOWN `timeout` at the
+  job 2's third and fourth runs — the third ended UNKNOWN `timeout` at the
   transport's 60 s (the gateway's budget ledger HOLDS 0.00506223 USD for the
   call, whose row estimates 0.00404978: the hold adds the reserve of a
   quarter; it awaits the person's decision, `budget_resolve`); the fourth, a
