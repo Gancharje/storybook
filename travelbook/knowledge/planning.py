@@ -75,6 +75,13 @@ FAILED = Plan.Status.FAILED
 # The members of an option that are kept, as the validated response gave them.
 OPTION_MEMBERS = ("id", "label", "status", "claim_drafts", "request_drafts")
 
+# What the 422 ``plan_input`` message names of the heroes that are no assets
+# of the input: a fixed count of them, each cut to a fixed length -- the
+# strings are the caller's, and the message is caller-visible (F9). The
+# details carry the heroes whole.
+HEROES_NAMED = 5
+HERO_NAMED_MAX_LENGTH = 80
+
 
 def versions_in_force(model_id: str | None = None) -> l3.Versions:
     """The versions a plan counts under: the prompt as deployed, the contract
@@ -209,10 +216,16 @@ def snapshot(
     if unknown:
         # Not a mistake of the caller to be asked again (L6): a hero that is
         # no asset of the input -- an excluded photo, a removed one -- makes no
-        # valid plan, and the refusal says so without a retry.
+        # valid plan, and the refusal says so without a retry. The message is
+        # bounded: a fixed count of the caller's strings, each cut (F9); the
+        # details carry the heroes whole.
+        named = [hero[:HERO_NAMED_MAX_LENGTH] for hero in unknown[:HEROES_NAMED]]
+        more = len(unknown) - len(named)
         raise ApiError(
             "plan_input",
-            "a hero chosen is an active photo of the trip: " + ", ".join(unknown),
+            "a hero chosen is an active photo of the trip: "
+            + ", ".join(named)
+            + (f"; and {more} more" if more else ""),
             UNPROCESSABLE,
             {"heroes": unknown},
             retryable=False,

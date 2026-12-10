@@ -1202,6 +1202,32 @@ def test_a_hero_the_person_excluded_later_is_a_named_refusal(book):
     assert caught.value.details == {"heroes": [book.aliases[P02]]}
 
 
+def test_the_refusal_names_the_unknown_heroes_bounded(book):
+    """The ``plan_input`` message joins the caller's strings, and it is
+    caller-visible (F9): a fixed count of the heroes is named, each cut to a
+    fixed length, the rest counted -- the details carry them whole."""
+    heroes = [f"asset:{index:03d}" + "x" * 200 for index in range(7)]
+    with pytest.raises(ApiError) as caught:
+        planning.snapshot(
+            book.trip,
+            grouping.versions_in_force(),
+            selected_heroes=heroes,
+        )
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == (
+        "plan_input",
+        UNPROCESSABLE,
+        False,
+    )
+    assert caught.value.details == {"heroes": heroes}
+    named = caught.value.message.removeprefix("a hero chosen is an active photo of the trip: ")
+    assert named.endswith("; and 2 more")
+    listed = named.removesuffix("; and 2 more").split(", ")
+    assert len(listed) == planning.HEROES_NAMED
+    assert [hero[: planning.HERO_NAMED_MAX_LENGTH] for hero in heroes[: planning.HEROES_NAMED]] == (
+        listed
+    )
+
+
 def test_a_call_about_a_branch_names_its_scope_and_the_plan_it_hangs_on(book):
     book.remember()
     trip = book.trip
