@@ -172,10 +172,10 @@ changed because of them:
    id. The schema and the validator are unchanged. This is a new prompt
    version: the revision is recorded in `tests/handoff.PROMPT_REVISIONS`, the
    v1.3 baseline stays the immutable A/B baseline
-   (`docs/handoff-baseline.sha256`), and the revision's own hash moved from
-   `10ae7b9a…` to `e3873986…` — superseded by the ninth round's `cd4c788a…`;
-   the version that runs, the prompt version on every row, is the pinned
-   `289bdc39…` (`tests/test_l1_prompt.py`).
+   (`docs/handoff-baseline.sha256`). The version that runs moved
+   `10ae7b9a…` → `e3873986…` → `289bdc39…` (pinned at
+   `tests/test_l1_prompt.py:30`); the `l1.md` copy's own hash moved
+   `f70152c4…` → `1a4cbf1b…` → `cd4c788a…`.
 3. **The repair answered `{}`** (MEDIUM, open). With one thing refused, the
    repair answered an empty object (3 output tokens) and was refused
    `missing_field`. Nothing changed in the gateway's repair this round:
@@ -227,8 +227,9 @@ The three findings, and what the ninth round changed because of them:
    About 110 tokens per object in the trip's language (Russian): a full
    object list does not fit in 500. Changed: `OUTPUT_TOKENS["l1"]` is 2000
    (`travelbook/gateway/config.py`, the reasoning in the comment at the
-   table), and the L1 prompt is a NEW version (`cd4c788a…` after
-   `e3873986…`; the v1.3 baseline stays the immutable A/B baseline, the
+   table), and the L1 prompt is a NEW version (`289bdc39…`, pinned at
+   `tests/test_l1_prompt.py:30`; the `l1.md` copy's own hash `cd4c788a…`
+   after `1a4cbf1b…`; the v1.3 baseline stays the immutable A/B baseline, the
    revision is recorded in `tests/handoff.PROMPT_REVISIONS`) that states the
    size it is asked for — at most 8 observations, at most 8 objects, at most
    3 requests — where "a few meaningful" invited an exhaustive answer. The

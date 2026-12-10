@@ -1715,12 +1715,13 @@ found that the pipeline could not pass live:
 2. **The prompt states the form of a new local id.** With the format asked,
    the answer came back bare JSON and the validator refused one thing: the
    model wrote `obs:1` — a colon is the mark of a typed id that already
-   exists (`asset:p01`). Ruled: the prompt (a new revision, `e3873986…` after
-   `10ae7b9a…`, superseded by N1's `cd4c788a…`; the version that runs — the
-   prompt version on every row — is the pinned `289bdc39…` of
-   `tests/test_l1_prompt.py`; the v1.3 baseline stays the immutable A/B
-   baseline of `docs/handoff-baseline.sha256`, the revision is recorded in
-   `tests/handoff.PROMPT_REVISIONS`) states the form in one sentence with
+   exists (`asset:p01`). Ruled: the prompt (a new revision; the v1.3 baseline
+   stays the immutable A/B baseline of `docs/handoff-baseline.sha256`, the
+   revision is recorded in `tests/handoff.PROMPT_REVISIONS`). The version
+   that runs moved `10ae7b9a…` → `e3873986…` → `289bdc39…` (pinned at
+   `tests/test_l1_prompt.py:30`); the `l1.md` copy's own hash moved
+   `f70152c4…` → `1a4cbf1b…` → `cd4c788a…`. It states the form in one
+   sentence with
    examples (`obs_1`, `obj_1`, `req_1`): letters, digits, `_` or `-` only.
    The schema and the validator are unchanged.
 3. **The accepted answer is checkpointed before it is committed** (M6). A
@@ -1775,7 +1776,8 @@ photo and its analysis (the run-by-run table and the evidence:
    and a bound that is too low costs a repair that cannot mend a cut-off
    (the repair of run 4 answered `{}`). Ruled: `OUTPUT_TOKENS["l1"]` is
    2000 — the reasoning at the table of `gateway/config.py` — and the
-   prompt is a NEW version (`cd4c788a…` after `e3873986…`; the v1.3
+   prompt is a NEW version (`289bdc39…`, pinned at `tests/test_l1_prompt.py:30`;
+   the `l1.md` copy's own hash `cd4c788a…` after `1a4cbf1b…`; the v1.3
    baseline stays the immutable A/B baseline of
    `docs/handoff-baseline.sha256`, the revision in
    `tests/handoff.PROMPT_REVISIONS`) that states the size in numbers the

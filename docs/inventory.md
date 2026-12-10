@@ -173,7 +173,7 @@ licence of each package is recorded in `docs/dependency-licenses.json`):
 ## 10. Budget and gates
 
 Live development budget: $5.00 authorized in total (stage caps PR-07 $0.25,
-PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75), tracked in
+PR-08 $0.10, PR-22 $0.50, PR-32 $1.50, PR-33 $2.00, fix reserve $0.75), tracked in
 `docs/budget-ledger.json`. Spent so far: $0.00551595 — the ledger's spent
 total (settled $0.00501595, estimated $0.00050), the Lead's authorized live
 runs of PR-07 and PR-08. No paid call was made for this inventory.
