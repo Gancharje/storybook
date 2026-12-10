@@ -187,6 +187,11 @@ python -I tools/check_engineering_kit.py .        -> engineering kit: PASS exit 
   directly in the catalog offers an option that can only be refused --
   `tests/test_interview_effects.py::test_a_draft_that_no_longer_names_a_
   record_refuses_the_whole_answer` pins today's behaviour.
+- Carried (open, the eighth review's residual): a story naming a deactivated
+  memory still carries the reference in `entry_of`.
+- Carried (open, the eighth review's residual): the L5 snapshot carries
+  every selectable request with no excluded-record filter
+  (`travelbook/editorial/snapshot.py:310-312`) -- PR-16's lane to rule.
 - Full suite: not run locally, for CI (the Lead pushes the head; the result
   is CI's, and no number is invented here).
 
@@ -998,3 +1003,81 @@ Commits of the round: `9d9bb0f` (F1), `6580fb4` (F2), `72e2e25` (F3),
 (F9), and this section with `PROGRESS.md` and `docs/decisions.md` as the
 records commit. The wider files and the full suite: CI. The full truthing of
 ADR-0044 and `PROGRESS.md` stays the lane's final move before the merge.
+
+## 16. The eighth review round (2026-12-10, rulings N1–N5 of
+`zcode-env/reviews/pr-15-review-v7.md`, head `061a10c`)
+
+One commit per ruling, records last. The minimum local proof through
+`t2.sh`, each ruled test alone; red once under the named mutation, the file
+restored byte-for-byte (`git diff -- <file>` empty), green once.
+
+- N1 — the three barred legs of `planning._requests` are reached by
+  requests the closure did not take: the person excludes first, the request
+  stands after the command, still a candidate, and the leg alone keeps it
+  out of the input. `test_a_request_whose_subject_the_exclusion_bars_is_no_
+  available_one`, `test_a_request_whose_scope_the_exclusion_bars_is_no_
+  available_one` and the sources leg
+  `test_a_request_whose_sources_the_exclusion_bars_is_no_available_one`
+  (`tests/test_l3_plan.py`); the sixth round's L2 test and the F4 test
+  re-stood their requests after the command, neither claiming a pin it does
+  not make. The sources leg seen red once under its named mutation -- the
+  sources condition removed at `travelbook/knowledge/planning.py:294-298`,
+  the file restored byte-for-byte -- 1 failed
+  (`tests/test_l3_plan.py:524`: the sources-bearing request still in
+  `available_requests`); the four tests green once, 4 passed, exit 0.
+- N2 — `tests/test_l4_job.py:658` and `docs/decisions.md:1965` say six now
+  (the boundary named six answers, F8 trued the count), and the docstring
+  of `test_a_hero_the_person_excluded_later_is_a_named_refusal`
+  (`tests/test_l3_plan.py`) says what the runner answers: FAILED,
+  `retryable: False` -- the interview has no path that plans, it refuses
+  through `planning.barrier`. The two tests green, 2 passed, exit 0.
+- N3 — `test_the_refusal_names_the_unknown_heroes_bounded` asserts a
+  literal ceiling on `len(caught.value.message)` (<= 500) besides the
+  module's constants: 1 passed, exit 0. Wording only: no red available.
+- N4 — `test_citing_excluded_reads_each_place_alone_and_nothing_else`
+  (`tests/test_catalog.py`) pins the public read `catalog.citing_excluded`:
+  the ref is matched in each of its three places alone, a request of
+  another trip is not matched, a request that can still be chosen is not
+  matched. Red once under a scratch mutation -- the `.filter(status=EXCLUDED)`
+  removed, the file restored byte-for-byte -- 1 failed
+  (`tests/test_catalog.py:130`: the candidate row was matched, an extra
+  item in the found set); green once, 1 passed, exit 0.
+- N5 — wording and cites say what the code does:
+  `travelbook/knowledge/services.py:960-964` (a request excluded over the
+  catalog with no command behind it names nothing here while nothing it
+  cites is named by a command; the read adds it when one of its citations
+  is), the plans bullet of the module docstring of `knowledge.corrections`
+  and its `invalidated_plans` docstring (a request the closure stood
+  `excluded` joins the list a draft can name, F2), the stray line break of
+  the `planning.snapshot` docstring joined, and the stale cite
+  `travelbook/catalog/services.py:343-355` trued to `citing` (`:323-340`)
+  and `exclude` (`:363-375`). Wording only: no test changed.
+
+Proof (one run, the files of the rulings and the modules the wording
+touched):
+
+```
+bash lanes/t2.sh B15 tests/test_l3_plan.py tests/test_corrections.py \
+     tests/test_interview_effects.py tests/test_knowledge.py \
+     tests/test_l4_job.py tests/test_catalog.py \
+     tests/test_architecture.py -q
+276 passed                                             exit 0
+```
+
+Checks (final state of the branch):
+
+```
+python -m ruff check .            -> All checks passed!                 exit 0
+python -m ruff format --check .   -> 306 files already formatted        exit 0
+python manage.py makemigrations --check --dry-run -> No changes detected exit 0
+python -I tools/test_check_engineering_kit.py -> OK (35 tests)          exit 0
+python -I tools/check_engineering_kit.py .    -> engineering kit: PASS  exit 0
+```
+
+Commits of the round: `86b00df` (N1), `61060cc` (N2), `c434e5b` (N3),
+`ddcefe6` (N4), `0d80300a` (N5), and this section as the records commit.
+`PROGRESS.md:60` and the round-7 F4 record in this file were trued with N1
+(the round's only PROGRESS edit), and the two carried residuals of the
+eighth review join the open items of section 5. The wider files and the
+full suite: CI. The full truthing of ADR-0044 and `PROGRESS.md` stays the
+lane's final move before the merge.
