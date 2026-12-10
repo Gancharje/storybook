@@ -659,6 +659,51 @@ def test_the_budget_refusing_the_call_pauses_the_job_and_the_answers_stay_pendin
     assert state["last"] is None
 
 
+@pytest.mark.django_db(transaction=True)
+def test_the_whole_road_through_the_real_runner(book, registered):
+    """One answer that ends a funnel, the job it enqueues at the commit, the
+    extraction it applies, and what the answer then reports: the road a
+    person's evening takes, once, with nothing asked twice."""
+    gateway = Gateway(mine.response(act=mine.action(reason="Эпизод сохранён; дальше не нужно.")))
+    registered(gateway)
+    shown = current(book)
+    assert say(book, shown, option_ids=["s1_taste"])["job_state"] is None
+    say(book, current(book), option_ids=["s2_spicy"])
+    say(book, current(book), asset_id=current(book)["photos"][0]["ref"])
+    assert gateway.calls == 0
+    ended = say(book, text=CUE)
+    # What the answer reports is the state as its own transaction saw it: the
+    # extraction runs at the commit, and the page reads it again after.
+    state = ended["job_state"]
+    assert (state["pending"], state["failed"]) == (4, 0)
+    assert gateway.calls == 1
+    now = l4.extraction_state(book.trip)
+    assert (now["pending"], now["failed"]) == (0, 0)
+    assert now["last"]["status"] == "applied"
+    assert now["last"]["covered"] == 4
+    extraction = mine.applied(book.trip)
+    [row] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert extraction.answer_refs == [entry["ref"] for entry in row.payload["answers"]]
+    assert extraction.action["reason"] == "Эпизод сохранён; дальше не нужно."
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(book, registered):
+    """A message delivered twice is one job, claimed once (the twin of the
+    plan's delivered-twice test): the second delivery runs nothing and asks
+    nothing -- the extraction the first stored is the only one."""
+    gateway = Gateway(mine.response())
+    registered(gateway)
+    mine.walk(book)
+    [job] = Job.objects.filter(trip=book.trip, operation="l4")
+    assert job.status == Status.SUCCEEDED
+    assert gateway.calls == 1
+    # Delivered once more after it ended: nothing to claim, nothing asked.
+    assert runner.execute(job.id) is None
+    assert gateway.calls == 1
+    assert Extraction.objects.filter(trip=book.trip).count() == 1
+
+
 # --- The checkpoint of a paid call (J1-1) -------------------------------------------
 
 
