@@ -114,7 +114,7 @@ def test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_sessio
     page = Screen(followed.content.decode("utf-8"))
     assert page.notices() == [
         WORDS["en"]["not_analysed"],
-        f'{WORDS["en"]["saved"]} {WORDS["en"]["stripped"]}',
+        f"{WORDS['en']['saved']} {WORDS['en']['stripped']}",
     ]
     kept = Answer.objects.get(trip=en_trip, kind=Answer.Kind.STORY).text
     assert "\u00ad" not in kept and "\u200b" not in kept
@@ -223,9 +223,7 @@ def test_the_four_stages_of_the_page_walk_against_the_real_plan(spicy):
             ]
             # The hero is answered with the second radio the stage shows.
             hero = photos[1]["value"]
-        assert page.images() == [
-            (photo["thumb_url"], photo["alt"]) for photo in shown["photos"]
-        ]
+        assert page.images() == [(photo["thumb_url"], photo["alt"]) for photo in shown["photos"]]
         asked.append(fields)
         response = send(
             client, spicy.trip, "answer", **({"asset": hero} if photos else first_choice(page))
