@@ -209,6 +209,24 @@ def test_the_release_command_lets_a_name_sign_in_again():
     assert sign_in(client, "maria", PHRASE).status_code == 302
 
 
+# --- The rows the window cannot count any more --------------------------------------
+
+
+def test_the_rows_older_than_the_window_go_at_the_next_write():
+    """The table stays as small as the window is: when the next refusal is
+    written, the rows the window cannot count any more are taken away."""
+    stale = accounts_models.Attempt.objects.create(
+        kind=accounts_models.Attempt.Kind.SIGN_IN, identity="maria"
+    )
+    accounts_models.Attempt.objects.filter(pk=stale.pk).update(
+        created_at=timezone.now() - accounts.SIGN_IN_FAILURE_WINDOW - timedelta(seconds=1)
+    )
+    accounts.record_sign_in_failure("maria", address="203.0.113.7")
+    kept = accounts_models.Attempt.objects.filter(identity="maria")
+    assert kept.count() == 1
+    assert kept.get().address_hash != ""  # the new refusal alone
+
+
 # --- The throttle in front of signing up -------------------------------------------
 
 
