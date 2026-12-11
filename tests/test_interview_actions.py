@@ -24,6 +24,8 @@ from django.db import connection, transaction
 from tests import handoff
 from tests import l4 as mine
 from tests.l1 import Gateway
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import MODEL, visual
 from tests.test_interview_kit import (
     P01,
@@ -58,7 +60,11 @@ from travelbook.jobs.models import Job
 from travelbook.trips import services as trips
 from travelbook.trips.models import Revision
 
-pytestmark = pytest.mark.django_db
+# The kit's photos are analysed and grouped by the real jobs of L1 and L2,
+# the extractions are paid, and the branch's targeted call is driven by the
+# real runner: the handlers refuse a paid call inside a transaction, so the
+# tests run outside one, as the tests of the interview do on main.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 MEMORY = "memory:m01"
 STORY = "Мы сидели у воды, пока не стемнело, и продавец предложил блинчик."
@@ -439,12 +445,14 @@ def test_a_switch_to_the_plans_funnel_is_not_refused_for_a_branch_of_the_same_na
 def test_a_switch_does_not_walk_the_funnel_of_a_branch_the_budget_refused(
     planned, targeted, monkeypatch
 ):
-    """A branch whose funnel was made but whose start the budget refused
-    (``cap``) leaves a funnel that shares its local id with the plan's: the
-    switch names the plan's funnel, and the branch's is never walked for its
-    name -- that would release steps this walk never reserved (the lows
-    round). The budget that refused the branch closes the interview after it:
-    nothing it could still admit was left to show."""
+    """A branch of the plan's own name that the budget closed on shows nothing
+    either: a plan over the cap of the revision in force is out of force, and
+    the interview refuses before it displays anything -- ``plan_stale`` with
+    the cause ``cap`` from the walk, and the switch that names a funnel of the
+    stale plan refused for what this call was shown (``ref``). The branch
+    dispatch that was made is made no further: no funnel, no prompt, nothing
+    walked (the caps of the revision are a rule of ``main``'s planning, which
+    the lane's base lacked)."""
     targeted(Gateway(branch_answer(planned, local="aside")))
     propose(planned, branch_action(planned))
     refused(services.interaction, "branch_pending", 409, planned.trip)  # dispatched; nothing shown
@@ -460,23 +468,31 @@ def test_a_switch_does_not_walk_the_funnel_of_a_branch_the_budget_refused(
         backlog=["aside"],
     )
     # The revision the re-plan made keeps the caps of its own: under it the
-    # branch's four global steps do not fit any more -- the budget closed
+    # plan of the trip -- its one active funnel -- takes more steps than the
+    # revision keeps, so the plan is no longer in force; the budget closed
     # while the call was in the air. Nothing was shown yet, so nothing waits.
     cap_revision(planned, max_system_steps=3)
-    propose(planned, mine.action("switch_funnel", target_ref="funnel:aside"))
 
-    current(planned.trip)  # the branch gives up cap; the switch takes the plan's funnel
+    held = planning.latest(planned.trip)
+    assert planning.in_force(planned.trip) is None  # the plan is over the cap
+    assert planning.stale_cause(planned.trip, held) == "cap"
 
-    branch_row = Dispatch.objects.filter(kind="create_funnel").first()
-    assert (branch_row.invalidated, branch_row.funnel_id is not None) == (True, True)
-    assert branch_row.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
-    switched = Dispatch.objects.get(trip=planned.trip, kind="switch_funnel")
-    assert (switched.position, switched.invalidated) == (0, False)
-    assert switched.funnel_id is not None
-    assert switched.funnel_id != branch_row.funnel_id  # the plan's funnel, not the branch's
-    assert not Interaction.objects.filter(funnel_id=branch_row.funnel_id).exists()
-    session = session_of(planned)
-    assert (session.branches_started, session.extra_steps_started) == (0, 0)
+    # The switch names a funnel of the plan that is no longer in force:
+    # nothing of it was shown, and the action is refused for what this call
+    # was shown (``ref``) -- it never reaches the plan's funnel or the walk.
+    with pytest.raises(ApiError) as caught:
+        propose(planned, mine.action("switch_funnel", target_ref="funnel:aside"))
+    assert caught.value.code == "invalid_contract"
+    assert [problem["code"] for problem in caught.value.details["problems"]] == ["ref"]
+
+    # The walk refuses the same way, before the branch dispatch is taken:
+    # nothing of the branch's funnel was ever shown.
+    error = refused(services.interaction, "plan_stale", 409, planned.trip)
+    assert error.details == {"reason": "stale", "cause": "cap"}
+    branch_row = Dispatch.objects.get(trip=planned.trip, kind="create_funnel")
+    assert (branch_row.state, branch_row.invalidated, branch_row.refusals) == ("waiting", False, [])
+    assert branch_row.funnel_id is None
+    assert not Interaction.objects.filter(trip=planned.trip).exists()
 
 
 def test_a_skip_with_nothing_in_progress_is_refused(planned):

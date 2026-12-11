@@ -22,6 +22,8 @@ from django.utils import timezone
 
 from tests import handoff
 from tests.l1 import Gateway
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.l3 import MODEL, Repairing, context_funnel, move_on, visual
 from tests.test_interview_kit import Book
 from tests.test_interview_kit import book as book
@@ -35,7 +37,11 @@ from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Status
 from travelbook.trips import services as trips
 
-pytestmark = pytest.mark.django_db
+# The kit's photos are analysed and grouped by the real jobs of L1 and L2,
+# and the branch's targeted call is paid: the handler refuses a paid call
+# inside a transaction, so the tests run outside one, as the tests of the
+# interview do on main.
+pytestmark = [pytest.mark.django_db, runs_the_handler]
 
 BRANCH = "branch"
 
@@ -477,9 +483,12 @@ def test_no_backlog_and_no_trip_context_in_a_branch(planned):
         with pytest.raises(ApiError) as caught:
             run(planned, Gateway(answer))
         refused.append([problem["code"] for problem in caught.value.details["problems"]])
+    # ``empty_plan`` is a rule of ``main`` the lane's base lacked: a plan
+    # that displays no funnel is refused -- a branch that carries only the
+    # trip context is such a plan (main's ``l3`` stands whole).
     assert refused == [
         ["ref", "branch_scope"],
-        ["scope", "ref", "branch_scope", "branch_scope"],
+        ["scope", "empty_plan", "ref", "branch_scope", "branch_scope"],
     ]
 
 
