@@ -484,6 +484,13 @@ def test_a_story_that_cannot_be_stored_is_refused_and_line_breaks_are_words(book
         ("a\x00b", "U+0000"),
         ("a\x07b", "U+0007"),
         ("a\u202eb", "U+202E"),
+        # Every format character: the soft hyphen and the zero-width ones too.
+        # And of two refused in one text, the first is named.
+        ("a\u00adb", "U+00AD"),
+        ("a\u200bb", "U+200B"),
+        ("a\u200cb", "U+200C"),
+        ("a\u202eb\u00adc", "U+202E"),
+        ("a\u00adb\u202ec", "U+00AD"),
     ):
         error = refused(
             services.story, "invalid_input", 422, book.trip, text=bad, idempotency_key=new_key()
