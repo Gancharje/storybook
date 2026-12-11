@@ -1372,6 +1372,13 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     assert runner.execute(second.id) == Status.SUCCEEDED
     assert gateway.calls == 1
     assert len(mine.applied(book.trip).answer_refs) == 5
+    # And the first was never ended: it is RUNNING still, under the lease
+    # that ran out -- the road was freed by the lease alone.
+    first_row = Job.objects.get(pk=first.pk)
+    assert (first_row.status, first_row.lease_expires_at < timezone.now()) == (
+        Status.RUNNING,
+        True,
+    )
 
 
 def test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road(
