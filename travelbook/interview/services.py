@@ -51,12 +51,12 @@ from typing import Any
 from django.db import transaction
 
 from travelbook.catalog import services as catalog
-from travelbook.contracts.checks import named, unstorable
 from travelbook.contracts.problems import Problems
 from travelbook.contracts.reading import Reader
 from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
 from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unprocessable
 from travelbook.core.refs import Ref
+from travelbook.core.text import named
 from travelbook.interview import l3, l4, l4_job, planning, refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
@@ -1142,7 +1142,13 @@ def _text_problems(text: str, limits) -> None:
     that can be stored, and no longer than the revision of the trip keeps. A
     text of format characters alone -- zero-width, bidi controls, the soft
     hyphen -- is an empty text: ``str.strip`` does not remove them. 422
-    ``invalid_input`` naming the text."""
+    ``invalid_input`` naming the text and the first character refused.
+
+    The session is stricter than the shared rule of ``core.text`` (which
+    keeps a soft hyphen, a zero-width space and a joiner as typed): it
+    refuses every format character, because the page strips them before it
+    sends and the words it keeps hold none (PR-12). One rule of a storable
+    text for the two is still owed."""
     words = "".join(char for char in text if unicodedata.category(char) != "Cf")
     if not words.strip():
         raise unprocessable("invalid_input", EMPTY_TEXT, {"text": [EMPTY_TEXT]})
@@ -1152,11 +1158,20 @@ def _text_problems(text: str, limits) -> None:
             TEXT_TOO_LONG.format(limit=limits.max_story_chars),
             {"text": [TEXT_TOO_LONG.format(limit=limits.max_story_chars)]},
         )
-    if (character := unstorable(text)) is not None:
+    refused = next(
+        (
+            char
+            for char in text
+            if unicodedata.category(char) in ("Cs", "Cf")
+            or (unicodedata.category(char) == "Cc" and char not in "\n\t\r")
+        ),
+        None,
+    )
+    if refused is not None:
         raise unprocessable(
             "invalid_input",
             TEXT_UNSTORABLE,
-            {"text": [f"{TEXT_UNSTORABLE} ({named(character)})"]},
+            {"text": [f"{TEXT_UNSTORABLE} ({named(refused)})"]},
         )
 
 
