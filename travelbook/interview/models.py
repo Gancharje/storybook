@@ -464,12 +464,11 @@ class Session(models.Model):
     counts the clarifications. They are raised and released by the dispatch
     (``interview.actions``, PR-14), under the same lock as the rest.
 
-    ``stopped_at`` and ``resumed_at`` are when the session last entered
-    ``stopped`` and when it last left it. What a person said while the session
-    was stopped is stored as their words are (``services.story``), and the
-    dispatch of what the extraction of those words proposes is refused: the
-    interview asks nothing of its own for words given after a stop, until the
-    person resumes.
+    ``stopped_at`` and ``resumed_at`` record the last stop and resume.
+    ``stop_generation`` advances only on a real stop. Every answer carries
+    the generation in which it was given; a covered answer from an older
+    generation or given while stopped defeats the extraction's actions,
+    without losing the words or the extracted evidence.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -499,6 +498,7 @@ class Session(models.Model):
     clarifications_started = models.PositiveSmallIntegerField(default=0)
     stopped_at = models.DateTimeField(null=True, blank=True)
     resumed_at = models.DateTimeField(null=True, blank=True)
+    stop_generation = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -678,6 +678,8 @@ class Answer(Stamped):
     # (PR-14); a question cannot be answered while stopped, so the mark is
     # False for every answer to a prompt.
     given_while_stopped = models.BooleanField(default=False)
+    # Captured with the answer, under the same lock as the session.
+    stop_generation = models.PositiveIntegerField(default=0)
     idempotency_key = models.CharField(max_length=rules.KEY_MAX_LENGTH)
     request_hash = models.CharField(max_length=HASH_MAX_LENGTH)
 

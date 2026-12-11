@@ -306,10 +306,13 @@ def stop(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
         revision, session = _locked(trip, expected)
         if session is None:
             # Stopped before anything was answered: the stop is what begins.
-            session = Session.objects.create(trip=trip, status=STOPPED, stopped_at=timezone.now())
+            session = Session.objects.create(
+                trip=trip, status=STOPPED, stopped_at=timezone.now(), stop_generation=1
+            )
         elif session.status == OPEN:
             actions.invalidate_for_stop(session)
             session.status = STOPPED
+            session.stop_generation += 1
             session.stopped_at = timezone.now()
             session.save()
         return {
@@ -1276,6 +1279,7 @@ def _store(
         session=session,
         interaction=current,
         kind=Answer.Kind.QUESTION,
+        stop_generation=session.stop_generation,
         status=choice.status,
         option_ids=choice.option_ids,
         hero_ref=choice.hero_ref,
@@ -1449,6 +1453,7 @@ def story(
             # Decided here, under the lock, where the words are stored: the
             # interview was stopped as they were given (PR-14).
             given_while_stopped=session.status == STOPPED,
+            stop_generation=session.stop_generation,
             idempotency_key=key,
             request_hash=fingerprint,
         )

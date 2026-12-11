@@ -215,7 +215,9 @@ def pending_switch(trip, revision, session: Session, plan) -> Dispatch | None:
                 _refuse_effect(older, "superseded")
         # Execution validates the stored FK itself. Never resolve a deferred
         # command's local name in the replacement plan.
-        if holder.revision_id != revision.pk:
+        if _given_during_a_stop(session, holder.extraction):
+            problem = ApiError("after_stop", "", CONFLICT)
+        elif holder.revision_id != revision.pk:
             problem = ApiError("unknown_target", "", CONFLICT)
         else:
             problem = _switch_funnel_problem(session, plan, holder.funnel)
@@ -293,6 +295,9 @@ def _take_holder(trip, revision, limits, session, plan, holder):
         return None
     # A fallback may have skipped the pending stage or ended the interview.
     pending = _services()._pending(session)
+    if holder.kind in INVITES or holder.kind == BRANCH:
+        if _given_during_a_stop(session, holder.extraction):
+            return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "after_stop")
     if holder.kind == BRANCH:
         if pending is not None and session.plan_id == plan.id:
             return None  # the prompt that waits is answered first
@@ -829,17 +834,16 @@ def _depth_of(session: Session, extraction) -> int:
 
 
 def _given_during_a_stop(session: Session, extraction) -> bool:
-    """Whether the extraction covers words the person gave while the session
-    was stopped. Decided where the words were stored (``services.story`` wrote
-    the mark under the lock, reading the session as it was at that moment),
-    never by readings of the clock at the dispatch. Their words are stored;
-    the interview asks nothing of its own for them -- the action of such an
-    extraction is refused whole (spec/03: the action is ignored), and nothing
-    of the interview is reopened."""
+    """An extraction loses all its actions if any covered answer predates
+    the last stop or was given while stopped. Evidence remains untouched.
+    Both stamps were written under the session lock, not inferred from clocks.
+    """
     named = [ref for ref in extraction.answer_refs if isinstance(ref, str)]
-    return Answer.objects.filter(
-        session=session, pk__in=[Ref.parse(ref).id for ref in named], given_while_stopped=True
-    ).exists()
+    return (
+        Answer.objects.filter(session=session, pk__in=[Ref.parse(ref).id for ref in named])
+        .filter(Q(stop_generation__lt=session.stop_generation) | Q(given_while_stopped=True))
+        .exists()
+    )
 
 
 # --- What a branch does at its turns -----------------------------------------------
@@ -919,12 +923,16 @@ def _release_and_fall_back(
         _refuse_effect(holder, code)
     items = [holder.extraction.action, *holder.extraction.fallback_actions]
     refusals = list(holder.refusals)
+    after_stop = _given_during_a_stop(session, holder.extraction)
     for index in range(holder.position + 1, len(items)):
         item = items[index]
         kind = item.get("type") if isinstance(item, dict) else None
         named = {"index": index, "type": kind if isinstance(kind, str) else None}
         if kind not in Dispatch.Kind.values:
             refusals.append({**named, "code": "unknown_action"})
+            continue
+        if after_stop:
+            refusals.append({**named, "code": "after_stop"})
             continue
         limits = trips.limits_of(trip)
         taken = _take(
