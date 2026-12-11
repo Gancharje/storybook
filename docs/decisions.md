@@ -3054,7 +3054,7 @@ Read this record in three parts. Items 1–9 and the passages between them
 are the pre-integration lane, its items trued to the present tense of this
 head; "The integration onto PR-11's head" is the round of 2026-12-09, kept
 as it happened; and the last passage -- the move onto `main` and the jobs
-sync, 2026-12-10 -- is what holds on this head. Where an earlier passage
+sync, 2026-12-10 and 2026-12-11 -- is what holds on this head. Where an earlier passage
 and the last one differ, the last one is the truth.
 **Context.** The interview stores every answer with its original text
 (ADR-0040), but nothing yet reads what a person said. Spec/01 and spec/03
@@ -3227,15 +3227,18 @@ boundary happens.
    period of sixty seconds, so one wait costs ten to eighty seconds; after
    twenty waits (`MAX_WAITS`, a bound of the runner) the runner pauses the
    job with its own reason for a person. Every paid attempt is made under
-   the gateway's frame for a JSON output, with the lease and the revision
-   asked before it -- the repair included, so a trip edited while a refused
+    the gateway's frame for a JSON output, the revision asked before it
+    (the lease is the runner's, fenced at the checkpoint and at the finish)
+    -- the repair included, so a trip edited while a refused
    answer was on its way pays for no repair -- and the handler refuses to
    run inside a transaction. The answer of a chunk is kept with the job the
    moment it is paid (`jobs.services.checkpoint`, under
    `result["l4_answers"]`, by the input hash of the chunk, with the three
-   versions it was accepted under), before the write that uses it: a worker
-   that dies between the call and the write is followed by a redelivery
-   that reads the checkpoint and pays nothing again; an answer kept under
+    versions it was accepted under), before the write that uses it: a worker
+    that dies after the checkpoint and before the write is followed by a
+    redelivery that reads the checkpoint and pays nothing again (a death
+    while the call runs or between its return and the checkpoint pays once
+    for nothing -- the consequences say it); an answer kept under
    other versions is not used, and its chunk is asked again. The lease is
    the runner's -- the handler runs outside any transaction, the heartbeat
    holds the lease while it runs, and the finish is fenced to its token --
@@ -3266,8 +3269,10 @@ for them; nothing said is lost to a failed call or a stopped interview, and
 the only chunks paid for twice are the ones the spending item tells: a death
 while the call runs or between its return and the checkpoint, and a chunk a
 cancelled or terminal job paid for. Two boundaries of one trip delivered to
-two workers at once cost the later job one wait of ten to eighty seconds,
-and nothing twice. The plan in force is read (`planning.in_force`) and the
+two workers at once: the job that started later waits -- ten to eighty
+seconds each time it is asked again while the first still runs -- and asks
+nothing; a wait pays for nothing. The plan in force is read
+(`planning.in_force`) and the
 answers are read through the reference registry, so this module imports no
 record of the interview; the pending count counts what the newest boundary
 named, and an answer given after it is not counted until a later boundary
@@ -3363,7 +3368,7 @@ write-once of the row and the twin's catch, the reads of the memories in
 force in one query, the correction that follows `supersedes`, and the
 one-text rule that names the character it refuses (A20), now shared by the
 cue and the story.
-**The move onto `main` and the jobs sync (2026-12-10).** This passage says
+**The move onto `main` and the jobs sync (2026-12-10, 2026-12-11).** This passage says
 what stands on the head this pull request is merged from; where an earlier
 passage of this record and this one differ, this one is the truth. A merge
 of `main` into the lane would have conflicted in 123 paths -- the lane was
@@ -3372,7 +3377,9 @@ applied on `main` instead: its 65 own commits (`7a0e4ee4`, kept whole on
 `tb/backup-pr-13-pre-main`) as one commit, `4db3c848`, on PR-12's head
 `bdcb55a1`; 25 files, 25 of the 26 applied cleanly, the one conflict a
 comment of `interview/apps.py`, resolved as `main`'s registration of the
-plan. On `main` the runner (PR-05), the gateway (PR-06) and the budget
+plan; `main`'s next head `27886ea4` (the change of CI #50) was merged into
+the lane before the proof, and the two backups are on `origin`
+(2026-12-11). On `main` the runner (PR-05), the gateway (PR-06) and the budget
 (PR-07) are real commits, and the lease, the attempts, the redelivery and
 the waits are the runner's: there is no `job_deferred` on `main` and no
 road of a trip, and nothing was added to the runner for this layer -- two
@@ -3387,8 +3394,9 @@ twice is one job (`58f1a851`). The checkpoint of a paid call (`8f4a5840`):
 the answer of a chunk is kept with the job the moment it is paid, under
 `result["l4_answers"]` by the input hash of the chunk and with the three
 versions it was accepted under (`43698766`), before the write that uses
-it; a worker that dies between the call and the write is followed by a
-redelivery that reads it and pays nothing again. The lease before every
+it; a worker that dies after the checkpoint and before the write is
+followed by a redelivery that reads it and pays nothing again. The lease
+before every
 call and write is three things now, each tested where it lives: the lease
 itself is the runner's -- the claim, the heartbeat and a finish fenced to
 the token (`tests/test_jobs_worker.py`); before every paid attempt the
@@ -3406,7 +3414,7 @@ plan's, and `register` takes the registry, the completer, the model id and
 the runner's own checkpoint (`0459aa08`). The runner-section tests stand
 in `tests/test_l4_job.py`, on the road the runner runs: the budget
 refusing the call, the whole road, a job delivered twice, a worker that
-dies between the call and the write, and three of the road of a trip (the
+dies after the checkpoint and before the write, and three of the road of a trip (the
 evidence README, section 10, counts them).
 The jobs sync was built in four parts on disjoint files and joined by
 merges (`00d3d8df`, `bbef1b64`, `34d1681e`): the handler, the state with
@@ -3470,9 +3478,9 @@ checkpoint kept by the handler the start registers, on the road the runner
 runs; the state narrowed by the newest job and a retry keeping the answers
 waiting; the road by the order of the starts, through the real runner, and
 the pause after twenty waits with the runner's reason; and a replay that
-answers the state as it stands. The tests of the fixes were red on the
-head before the fixes, each for the reason its ruling named; three that pin
-what the code already does were red under a mutation -- the start passing
+answers the state as it stands. The tests that needed the fixes were red
+on the head before them, each for the reason its ruling named; three that
+pin what the code already does were red under a mutation -- the start passing
 no checkpoint, the state reading no job, the boundary enqueueing nothing
 --; the rest pin what the runner does.
 The proof then found what a clean apply had hidden: the third run, over
@@ -3480,8 +3488,10 @@ the nine other files that walk the interview, was red on one --
 `tests/test_web_interview_real.py::test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session`
 -- because the lane's own hunk of `_text_problems`, written on PR-11's
 base, had replaced the rule PR-12 put on `main` (the page strips every
-format character before it sends, and the session refused exactly those)
-by the softer shared rule of `core.text`. The set of the base is restored
+format character before it sends; the session refused every `Cs`, every
+`Cf` and every `Cc` but newline, tabulator and return) by
+the softer shared rule of `core.text`. The set
+of the base is restored
 in `670f0b58` with the naming of the first character refused. The lesson
 stands: a hunk that applies cleanly can still undo the base, and the proof
 of a move is one process over every module that walks the interview.
@@ -3494,10 +3504,11 @@ in-app browser (the owner's trial of the browser as the reviewer, model
 "6.2 High"): FIX FIRST -- both tables of the road had lost the job that
 starts after the asked one -- and, on the fix (`72d09a5c`, `2556c809`,
 seen red under the mutation that lets a later job hold the road), MERGE.
-The rule of a storable text was read by ChatGPT too: MERGE, three lows,
-built (`751b810e`, `fec89027`). The proof of the head that merges
-(`dc88ebe7`) is one process over twenty-five files; its counts are in
-section 10 of the evidence.
+The rule of a storable text was read by ChatGPT too: MERGE, three lows --
+two built (`751b810e`, `fec89027`), the third, the page keeping a lone
+surrogate that the session refuses, owed from `main`. The proof of the
+head that merges (`dc88ebe7`) is one process over twenty-five files:
+1237 passed, 1 skipped; its story is in section 10 of the evidence.
 Lows, told and not fixed here, each the jobs' to true from `main` in a
 small follow-up: the reason the runner writes on a job paused after twenty
 waits names the gateway, and a job of this layer that waited for the road

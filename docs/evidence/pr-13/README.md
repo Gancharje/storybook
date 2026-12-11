@@ -1,7 +1,7 @@
 # PR-13 evidence
 
 Commands run on the development machine (Windows x64) on 2026-12-08,
-2026-12-09 and 2026-12-10 against the lane's own databases (`lane_b13`, and
+2026-12-09, 2026-12-10 and 2026-12-11 against the lane's own databases (`lane_b13`, and
 `lane_b13m` for section 10; PostgreSQL 16 on `127.0.0.1:5433`), through the
 lane wrapper. Nothing here contains secrets, server addresses or personal
 paths. No live model call was made: the gateway is stood in for by
@@ -12,10 +12,12 @@ Sections 1–6 are the pre-integration lane, and the commit hashes they name
 (`9a36e45` … `9c77e32`, `d5b3cc7` … `68f945c`, and `68f945c` before them) are
 that lane's, preserved on `tb/backup-pr-13-pre-integration`. The sentence
 that the base carried PR-05, PR-06 and PR-07 as their contracts only was
-true of the base the lane had when those sections were written -- not of
-this head: the runner, the gateway and the budget are on this head, as real
-commits of `main`, and what those sections defer "to the jobs sync" is built
-(section 10). Sections 7 and 9 are two moves that happened -- onto PR-11's
+true of one head alone -- `40b84a9`, PR-11's, the base of section 7 --:
+neither of that lane (its base had the gateway and the budget merged in,
+and its section 4 runs the jobs files) nor of this head, where the runner,
+the gateway and the budget are real commits of `main` and what those
+sections defer "to the jobs sync" is built (section 10). Sections 7 and 9
+are two moves that happened -- onto PR-11's
 head, onto PR-12's head --, kept as they happened. Section 10, the move onto
 `main` and the jobs sync, is what holds on this head: where an earlier
 section and it differ, section 10 is the truth.
@@ -495,9 +497,10 @@ bash lanes/t2.sh B13 tests/test_knowledge.py tests/test_contracts.py \
 
 ## 10. The move onto `main` and the jobs sync (2026-12-10, 2026-12-11)
 
-What holds on the head this pull request is merged from. The base is `main`
-`27886ea4` (PR-00 … PR-12, the fix pull requests #44, #47, #48 and the
-changes of CI #49, #50), merged into the lane before the push. The database
+What holds on the head this pull request is merged from. The move was made
+on PR-12's squash `bdcb55a1`; `main`'s next head `27886ea4` (PR-00 … PR-12,
+the fix pull requests #44, #47, #48 and the changes of CI #49, #50) was
+merged into the lane before the proof. The database
 of this section is the lane's own (`lane_b13m`, `lane_b13t` for the fixes,
 `lane_b13u` for the tests of the fix round), through the lane wrapper; no
 live model call was made.
@@ -516,7 +519,7 @@ git diff --binary f72bbaa9...7a0e4ee4 -- <the 26 own files that are not records>
 `travelbook/interview/apps.py`, resolved as `main`'s registration of the
 plan. The old history is kept whole: `tb/backup-pr-13-pre-main` at
 `7a0e4ee4` and `tb/backup-pr-13-pre-integration` at `bc6ff86e`, both pushed
-to `origin`. The proof on `4db3c848` (the three test files of L4, the files
+to `origin` on 2026-12-11. The proof on `4db3c848` (the three test files of L4, the files
 the move touches, the migrations and the architecture): 656 passed, 1
 skipped, 1 failed — `tests/test_l3_architecture.py::test_the_module_of_l3_reaches_the_model_only_through_the_interfaces`,
 the seam said on pairs forbidding what `main`'s `l3_job` legitimately takes
@@ -698,7 +701,7 @@ move, section 2); `tests/test_jobs_services.py` 88;
 — 281 in the seven files (`--collect-only -q` through the lane wrapper,
 in `lanes/B13U` on the same files at `2556c809`).
 
-**The proof, in two runs, one process at a time.** The first over the ten
+**The first two partial runs, one process at a time.** The first over the ten
 files the tests of the round do not touch, on the head that holds the
 fixes and not yet those tests (`48765111`: `main` `27886ea4` with the
 fixes merged):
@@ -724,11 +727,14 @@ bash lanes/t2.sh B13M tests/test_l4_job.py tests/test_l4_records.py \
 940 passed and 1 skipped over the sixteen files, in 622 s.
 
 **The third run found what a clean apply had hidden (`670f0b58`).** The other
-nine files that walk the interview (the list of the full proof below without
-the sixteen), on the same head:
+nine files that walk the interview — the list of the full proof below
+without the sixteen; they collect 295 — on the same head:
 
 ```
-bash lanes/t2.sh B13M <the nine other files that walk the interview> -q
+bash lanes/t2.sh B13M tests/test_interview_session.py tests/test_interview_effects.py \
+     tests/test_interview_transitions.py tests/test_interview_budget.py \
+     tests/test_api_interview.py tests/test_api_interview_real.py \
+     tests/test_web_interview.py tests/test_web_interview_real.py tests/test_surface.py -q
 1 failed, 294 passed in 177.52s (0:02:57)                    exit 1
 ```
 
@@ -736,10 +742,11 @@ The red: `tests/test_web_interview_real.py::test_invisible_characters_are_stripp
 — `DID NOT RAISE ApiError`. The cause was in the move: the lane's own hunk
 of `_text_problems` (`travelbook/interview/services.py`), written on PR-11's
 base, replaced the rule PR-12 had put on `main` — the page strips every
-format character before it sends, and the session refused exactly those — by
-the softer shared rule of `core.text`; a story holding a soft hyphen and a
+format character before it sends, and the session refused every `Cs`, every
+`Cf` and every `Cc` but newline, tabulator and return — by the
+softer shared rule of `core.text`; a story holding a soft hyphen and a
 zero-width space was accepted where the page expects a refusal. The apply had
-been clean (the hunk touched no line of PR-12), and the first three runs did
+been clean (the hunk touched no line of PR-12), and the first two runs did
 not walk the page. Built: the set of the base again — every `Cs`, every `Cf`,
 every `Cc` but newline, tabulator and return — with the naming of the first
 character refused, which the lane adds; the test of the family emoji, whose
@@ -749,7 +756,8 @@ joiners are format characters, expects the refusal; `named` is imported from
 applies cleanly can still undo the base; the proof below is one process over
 every module that walks the interview, on the head that merges.
 
-**The proof, in one process, on the head that merges.** Twenty-five files
+**The proof, in one process, on the head that merges (`dc88ebe7`, 13:22–13:32
+MSK, a test database made new for it).** Twenty-five files
 — every file this pull request touches and every module that walks the
 interview, the nine of the third run among them:
 
@@ -849,5 +857,6 @@ session, and the joiners that hold a family emoji together are format
 characters; one rule for the two is a follow-up. No live model call was
 made for this pull request: L4's prompt and contract have met no real
 model. (The live demonstration of `main` of 2026-12-11, outside this pull
-request, found the model of L1 refusing four photographs in ten and the
-answer of L2 cut off at its output bound — PR-32's calibration.)
+request, found the model of L1 accepting 30 of 48 photographs and refusing
+18 — a refused analysis is final, two paid attempts for one request — and
+the answer of L2 cut off at its output bound — PR-32's calibration.)
