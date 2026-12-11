@@ -1142,7 +1142,8 @@ def _text_problems(text: str, limits) -> None:
     that can be stored, and no longer than the revision of the trip keeps. A
     text of format characters alone -- zero-width, bidi controls, the soft
     hyphen -- is an empty text: ``str.strip`` does not remove them. 422
-    ``invalid_input`` naming the text and the first character refused.
+    ``invalid_input`` naming the text, and the first character refused when
+    a character is the reason.
 
     The session is stricter than the shared rule of ``core.text`` (which
     keeps a soft hyphen, a zero-width space and a joiner as typed): it
