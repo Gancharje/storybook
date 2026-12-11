@@ -642,8 +642,8 @@ class Answer(Stamped):
 
     Written once. The model refuses to change a row, the query set refuses an
     update, and a trigger of the database refuses every ``UPDATE`` and any
-    ``DELETE`` of a row whose trip still exists. A correction is a new answer
-    (PR-13), never a change of this one.
+    ``DELETE`` of a row whose trip still exists. A correction is a separate
+    editorial operation (PR-15), never another answer or a change of this one.
     """
 
     class Kind(models.TextChoices):

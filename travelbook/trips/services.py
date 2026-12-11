@@ -57,7 +57,7 @@ from travelbook.core.storage import (
     parse_key,
 )
 from travelbook.jobs import services as jobs
-from travelbook.trips import images
+from travelbook.trips import corpus, images
 from travelbook.trips.limits import Limits, as_json, current, load
 from travelbook.trips.models import (
     PHASE_MOVES,
@@ -459,6 +459,26 @@ def _advance(trip: Trip, reason: str, moves: tuple[tuple[str, str], ...]) -> Rev
     # queued before this change is marked here, one made after is made for
     # the new revision.
     jobs.revision_advanced(trip, number)
+    return revision
+
+
+def advance_editorial(trip: Trip, operation: str, *, photographic: bool) -> Revision:
+    """Advance the editorial fence and stale jobs in the shared writer transaction."""
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Editorial changes require the trip transaction.")
+    revision_in_force(trip)
+    reasons = {
+        "correct": Revision.Reason.CORRECTION,
+        "exclude": Revision.Reason.EXCLUSION,
+        "protect": Revision.Reason.PROTECTION,
+    }
+    moves = ()
+    if photographic:
+        moves = (("editorial_correction", Phase.DRAFT),)
+    elif trip.phase in (Phase.PRODUCING, Phase.RENDERED, Phase.APPROVED):
+        moves = (("editorial_correction", Phase.EDITING),)
+    revision = _advance(trip, reasons[operation], moves)
+    corpus.changed(trip)
     return revision
 
 

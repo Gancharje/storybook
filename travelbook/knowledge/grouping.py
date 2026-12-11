@@ -145,19 +145,28 @@ def snapshot(trip, l1_versions: l1.Versions) -> Snapshot:
     observations, the objects.
     """
     analysis.barrier(trip, l1_versions)
-    accepted = analysis.accepted_in_force(trip, l1_versions)
+    excluded = trip_corpus.exclusions(trip)
+    accepted = {
+        ref: row
+        for ref, row in analysis.accepted_in_force(trip, l1_versions).items()
+        if ref not in excluded
+    }
     kept = list(accepted.values())
     seen: dict[uuid.UUID, list[dict]] = {row.id: [] for row in kept}
     found: dict[uuid.UUID, list[dict]] = {row.id: [] for row in kept}
     for row in Observation.objects.filter(analysis__in=kept, active=True).order_by(
         "created_at", "pk"
     ):
+        if str(refs.observation_ref(row)) in excluded:
+            continue
         seen[row.analysis_id].append(
             {"id": str(refs.observation_ref(row)), "text": row.text, "certainty": row.certainty}
         )
     for row in ObjectCandidate.objects.filter(analysis__in=kept, active=True).order_by(
         "created_at", "pk"
     ):
+        if str(refs.object_ref(row)) in excluded:
+            continue
         found[row.analysis_id].append(
             {
                 "id": str(refs.object_ref(row)),

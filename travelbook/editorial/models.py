@@ -2,9 +2,11 @@
 
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 from travelbook.core import db
+from travelbook.core.refs import REF_MAX_LENGTH
 
 
 class KnowledgeSnapshot(models.Model):
@@ -48,4 +50,51 @@ class KnowledgeSnapshot(models.Model):
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise RuntimeError("A knowledge snapshot is written once.")
+        super().save(*args, **kwargs)
+
+
+class Correction(models.Model):
+    """One owner operation, with its predecessor and complete affected set.
+
+    The three operations share one append-only history. Nothing changes the
+    answer, claim or memory that supplied the original.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE)
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    operation = models.CharField(max_length=7)
+    target_ref = models.CharField(max_length=REF_MAX_LENGTH)
+    field = models.CharField(max_length=9)
+    original = models.JSONField()
+    replacement = models.JSONField()
+    provenance = models.JSONField()
+    affected_refs = models.JSONField(default=list)
+    supersedes = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["trip", "revision"], name="editorial_correction_once"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(operation="correct", field__in=("text", "value", "summary"))
+                    | models.Q(operation="exclude", field="excluded")
+                    | models.Q(operation="protect", field="protected")
+                ),
+                name="editorial_correction_operation",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["trip", "target_ref", "operation"], name="editorial_correction_target"
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial correction is written once.")
         super().save(*args, **kwargs)

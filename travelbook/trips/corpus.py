@@ -47,3 +47,18 @@ def photos(trip) -> list[dict]:
 def expected_refs(trip) -> set[str]:
     """All asset IDs, including the removed assets."""
     return {f"asset:{pk}" for pk in trip.assets.values_list("pk", flat=True)}
+
+
+def exclusions(trip) -> set[str]:
+    """The effective explicit editorial exclusions; physical assets stay intact."""
+    return set(Trip.objects.values_list("editorial_exclusions", flat=True).get(pk=trip.pk))
+
+
+def set_exclusions(trip, refs: set[str]) -> None:
+    """Called by the revision-changing command while it holds the trip lock."""
+    if not connection.in_atomic_block:
+        raise RuntimeError("Editorial exclusions must change in the trip transaction.")
+    trip.editorial_exclusions = sorted(refs)
+    Trip.objects.filter(pk=trip.pk, active=True).update(
+        editorial_exclusions=trip.editorial_exclusions
+    )

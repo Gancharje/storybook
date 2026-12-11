@@ -10,6 +10,7 @@ from travelbook.catalog import corpus as catalog
 from travelbook.catalog import registry
 from travelbook.contracts import loader
 from travelbook.core.refs import TRIP_CONTEXT
+from travelbook.editorial import overlay
 from travelbook.editorial.models import KnowledgeSnapshot
 from travelbook.interview import corpus as interview
 from travelbook.knowledge import corpus as knowledge
@@ -33,7 +34,7 @@ DIAGNOSTICS = {
         "info", "A later or different input has replaced this record.", "Use current material.",
     ),
     "excluded": (
-        "info", "This request was excluded.", "Restore it explicitly if needed.",
+        "info", "This record was excluded.", "Restore it explicitly if needed.",
     ),
     "failed_analysis": (
         "info", "This analysis attempt failed.", "Use an accepted attempt.",
@@ -270,11 +271,15 @@ def project(trip) -> dict:
         )
         row["_requires"] = []
     rows = {row["ref"]: row for row in [*photos, *kept["rows"], *answers, *requests]}
-    protected = {row["hero_ref"] for row in answers if row["hero_ref"]}
+    history = overlay.history(trip)
+    protected = overlay.apply(rows, answers, kept["evidence"], kept["links"], history)
     issues = _available(rows, expected, protected)
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
     doc["protected_refs"] = sorted(protected)
+    if history:
+        # Historical values remain in the append-only rows, not selectable L5 text.
+        doc["correction_history_digest"] = _digest(overlay.manifest(history))
     evidence = kept["evidence"]
     # Even nonselectable material participates in the input identity. Only its
     # hash, not its text or unresolved dependencies, is exposed in the document.

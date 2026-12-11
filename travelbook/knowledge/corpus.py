@@ -3,8 +3,10 @@
 from collections import defaultdict
 from dataclasses import asdict
 
-from travelbook.knowledge import analysis, grouping
+from travelbook.contracts.problems import Problems, refusal
+from travelbook.knowledge import analysis, grouping, services
 from travelbook.knowledge.models import (
+    MEMORY_SUMMARY_MAX_LENGTH,
     Claim,
     Evidence,
     Memory,
@@ -243,3 +245,18 @@ def expected_refs(trip) -> set[str]:
         for kind, model in models
         for pk in model.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
     }
+
+
+def validate_replacement(field: str, value: object) -> None:
+    """Apply the owning module's existing claim and summary value rules."""
+    problems = Problems()
+    if field == "value":
+        services._value_problems(value, "$.replacement.value", problems)
+    elif field == "summary":
+        services._text(value, "$.replacement.value", field, MEMORY_SUMMARY_MAX_LENGTH, problems)
+        if isinstance(value, str) and not value.strip():
+            problems.add("$.replacement.value", "text", "The summary must not be blank.")
+    else:
+        raise ValueError("Not a knowledge correction field.")
+    if problems:
+        raise refusal(problems)
