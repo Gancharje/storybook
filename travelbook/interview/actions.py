@@ -286,10 +286,10 @@ def take_turn(trip, revision, limits, session: Session, plan, *, pending) -> dic
             # extraction was allowed here, the walk goes on at once.
             if holder is not None and holder.position is None:
                 holder = None
-    return _take_holder(trip, revision, limits, session, plan, holder)
+    return take_holder(trip, revision, limits, session, plan, holder)
 
 
-def _take_holder(trip, revision, limits, session, plan, holder):
+def take_holder(trip, revision, limits, session, plan, holder):
     """Execute the chosen holder, including a fallback, before another extraction."""
     if holder is None or holder.invalidated or session.status != Session.Status.OPEN:
         return None
@@ -895,7 +895,7 @@ def _fall_back_at_turn(trip, revision, limits, session, plan, holder, code):
     next_holder = _release_and_fall_back(
         trip, revision, session, plan, holder, code, pending=pending
     )
-    return _take_holder(trip, revision, limits, session, plan, next_holder)
+    return take_holder(trip, revision, limits, session, plan, next_holder)
 
 
 def _refuse_effect(holder: Dispatch, code: str) -> None:

@@ -834,33 +834,37 @@ def interaction(trip) -> dict[str, Any] | None:
         document = actions.take_turn(trip, revision, limits, session, plan, pending=current)
         if document is not None:
             return document
-        holder = actions.turn_holder(session)
-        # Read again after the dispatch: what it closed -- a stage skipped, the
-        # interview finished -- is not served (R4).
-        current = _pending(session)
-        if current is not None and session.plan_id == plan.id:
-            # A prompt that waits is served before anything else decides the
-            # turn: a branch that holds it waits for the next fetch that has
-            # nothing waiting, and does not lock the interview. What was shown
-            # does not change; the revision the prompt is served under is the
-            # one in force, and an answer names it.
-            served = dict(current.shown)
-            served["revision"] = revision.number
-            return served
-        if (
-            holder is not None
-            and holder.kind == actions.BRANCH
-            and holder.funnel_id is None
-            and (session.funnel_id is None or session.plan_id != plan.id)
-        ):
-            # The branch holds the turn and its call is still on its way.
-            # The refusal leaves the transaction: what it reserved stands.
-            # The details say what the job is doing (third round) -- a screen
-            # that knows a job is paused says a person must lift the pause.
-            waiting_status = holder.job.status if holder.job_id is not None else ""
-        else:
+        while session.status == OPEN:
+            holder = actions.turn_holder(session)
+            # Read again after the dispatch: what it closed is not served.
+            current = _pending(session)
+            if current is not None and session.plan_id == plan.id:
+                served = dict(current.shown)
+                served["revision"] = revision.number
+                return served
+            if (
+                holder is not None
+                and holder.kind == actions.BRANCH
+                and holder.funnel_id is None
+                and (session.funnel_id is None or session.plan_id != plan.id)
+            ):
+                # Leave the transaction before refusing: the reservation and
+                # its job must commit before the client asks again.
+                waiting_status = holder.job.status if holder.job_id is not None else ""
+                break
             shown = _next_prompt(trip, revision, limits, session, plan)
-            return dict(shown.shown) if shown is not None else None
+            if shown is not None:
+                return dict(shown.shown)
+            # A switch may have been refused at the boundary, and its
+            # fallback now holds the turn. Execute that holder, not another
+            # extraction. The next iteration handles its wait or resumes
+            # the walk if the fallback had no remaining effect.
+            holder = actions.turn_holder(session)
+            if holder is None or session.status != OPEN:
+                return None
+            document = actions.take_holder(trip, revision, limits, session, plan, holder)
+            if document is not None:
+                return document
     if waiting_status is not None:
         raise _refused(
             actions.BRANCH_PENDING,
