@@ -2322,3 +2322,226 @@ def test_replacement_does_not_skip_same_local_id_of_new_plan(planned, targeted, 
     assert Interaction.objects.get(pk=shown["interaction_id"]).funnel_id == new_root.pk
     assert holder.replaced_funnel_id == old_root.pk
     assert not old_root.interactions.exists()
+
+
+# --- Deferred refusals and switches ---------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("ended", ("missing", "no_funnel"))
+def test_terminal_branch_without_funnel_releases_and_falls_back(planned, targeted, ended):
+    targeted(Gateway(branch_answer(planned)))
+    extraction = propose(
+        planned,
+        branch_action(planned),
+        fallbacks=[
+            mine.action("close_topic", target_ref=memory_ref(planned)),
+            mine.action("invite_story"),
+        ],
+    )
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    holder = Dispatch.objects.get(extraction=extraction)
+    assert holder.job.status == "succeeded"
+    if ended == "missing":
+        holder.job.delete()
+    else:
+        Job.objects.filter(pk=holder.job_id).update(
+            result={**holder.job.result, "funnel_local_id": "absent"}
+        )
+    # A later extraction must not displace this extraction's fallback.
+    later = propose(planned, mine.action("finish_interview"), text="A later story.")
+
+    shown = current(planned.trip)
+    assert shown["kind"] == "invite"
+    holder.refresh_from_db()
+    assert (holder.position, holder.kind, holder.invalidated) == (2, "invite_story", False)
+    assert holder.refusals == [
+        {"index": 0, "type": "create_funnel", "code": "branch_failed"},
+        {"index": 1, "type": "close_topic", "code": "unknown_target"},
+    ]
+    assert Invite.objects.get(pk=shown["interaction_id"]).dispatch_id == holder.pk
+    assert not Dispatch.objects.filter(extraction=later).exists()
+    session = session_of(planned)
+    assert (session.branches_started, session.extra_steps_started, session.steps_reserved) == (
+        0, 0, 0
+    )
+    assert current(planned.trip) is None
+    holder.refresh_from_db()
+    assert len(holder.refusals) == 2
+    assert session_of(planned).extra_steps_started == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_empty_branch_takes_remaining_fallbacks_in_order(planned, targeted, monkeypatch):
+    targeted(Gateway(branch_answer(planned)))
+    extraction = propose(
+        planned,
+        mine.action("close_topic", target_ref=memory_ref(planned)),
+        fallbacks=[
+            branch_action(planned),
+            mine.action("close_topic", target_ref=memory_ref(planned)),
+            mine.action("invite_story"),
+        ],
+    )
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    holder = Dispatch.objects.get(extraction=extraction)
+    assert holder.position == 1
+    prompt_from = services._prompt_from
+
+    def empty_branch(funnel, *args):
+        if funnel.plan.kind == "branch":
+            return None
+        return prompt_from(funnel, *args)
+
+    monkeypatch.setattr(services, "_prompt_from", empty_branch)
+    later = propose(planned, mine.action("finish_interview"), text="A later story.")
+
+    shown = current(planned.trip)
+    assert shown["kind"] == "invite"
+    holder.refresh_from_db()
+    assert (holder.position, holder.kind, holder.invalidated) == (3, "invite_story", False)
+    assert holder.refusals == [
+        {"index": 0, "type": "close_topic", "code": "unknown_target"},
+        {"index": 1, "type": "create_funnel", "code": "shows_nothing"},
+        {"index": 2, "type": "close_topic", "code": "unknown_target"},
+    ]
+    assert Invite.objects.get(pk=shown["interaction_id"]).dispatch_id == holder.pk
+    assert not Dispatch.objects.filter(extraction=later).exists()
+    session = session_of(planned)
+    assert (session.branches_started, session.extra_steps_started) == (0, 0)
+    assert current(planned.trip) is None
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_display_refusal_takes_remaining_fallbacks(planned, kind):
+    cap_revision(planned, max_system_steps=8)
+    # First reserve four of the eight steps for an actual root.
+    first = current(planned.trip)
+    extraction = propose(
+        planned,
+        mine.action(kind, target_ref=memory_ref(planned), question="Who was there?"),
+        fallbacks=[
+            mine.action("switch_funnel", target_ref="funnel:kitchen"),
+            mine.action("finish_interview"),
+        ],
+    )
+    holder = dispatch_under_lock(planned, extraction)
+    assert holder.state == "waiting"
+    say(planned, first, option_ids=["k1_taste"])
+    shown = current(planned.trip)
+    say(planned, shown, asset_id=shown["photos"][0]["ref"])
+    say(planned, current(planned.trip), text=WORDS)
+    # Model steps consumed since admission, just before the deferred display.
+    session = session_of(planned)
+    assert (session.steps_reserved, session.steps_displayed) == (0, 3)
+    session.steps_displayed = 8
+    session.save(update_fields=["steps_displayed"])
+
+    assert current(planned.trip) is None
+    holder.refresh_from_db()
+    assert (holder.position, holder.kind, holder.invalidated) == (2, "finish_interview", False)
+    assert holder.refusals == [
+        {"index": 0, "type": kind, "code": "cap"},
+        {"index": 1, "type": "switch_funnel", "code": "already_started"},
+    ]
+    session = session_of(planned)
+    assert session.status == "finished"
+    assert (session.steps_displayed, session.extra_steps_started) == (8, 0)
+    assert session.clarifications_started == 0
+    assert not Invite.objects.filter(dispatch=holder).exists()
+
+
+def test_deferred_backlog_switch_survives_last_root(planned):
+    # Reach the last root before asking for the backlog.
+    first = current(planned.trip)
+    say(planned, first, option_ids=["k1_taste"])
+    shown = current(planned.trip)
+    say(planned, shown, asset_id=shown["photos"][0]["ref"])
+    say(planned, current(planned.trip), text=WORDS)
+    shown = current(planned.trip)
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "street"
+    extraction = propose(planned, mine.action("switch_funnel", target_ref="funnel:homeward"))
+    holder = dispatch_under_lock(planned, extraction)
+    assert holder.funnel.local_id == "homeward"
+    assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+
+    say(planned, shown, option_ids=["st1_seen"])
+    say(planned, current(planned.trip), option_ids=["st2_walked"])
+    say(planned, current(planned.trip), text=WORDS)
+    next_shown = current(planned.trip)
+    assert next_shown is not None
+    assert Interaction.objects.get(pk=next_shown["interaction_id"]).funnel_id == holder.funnel_id
+    assert session_of(planned).funnels_started == 3
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("changed", ("closure", "replacement", "replan"))
+def test_deferred_switch_is_revalidated(planned, targeted, monkeypatch, changed):
+    first = current(planned.trip)
+    extraction = propose(planned, mine.action("switch_funnel", target_ref="funnel:street"))
+    holder = dispatch_under_lock(planned, extraction)
+    old_root = holder.funnel
+    assert not old_root.interactions.exists()
+    if changed == "closure":
+        change = propose(
+            planned,
+            mine.action("close_topic", target_ref=topic_ref(planned, "street")),
+            text="A different story.",
+        )
+        dispatch_under_lock(planned, change)
+    elif changed == "replacement":
+        targeted(Gateway(branch_answer(planned)))
+        change = propose(
+            planned,
+            branch_action(planned, replace_unstarted_funnel_ref="funnel:street"),
+            text="A different story.",
+        )
+        dispatch_under_lock(planned, change)
+    else:
+        monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
+        planned.group([planned.uploads])
+        funnels = planned.funnels("transitions.json")
+        planned.plan(funnels["kitchen"], funnels["street"], active=["kitchen", "street"])
+        new_root = planning.in_force(planned.trip).funnels.get(local_id="street")
+        assert new_root.pk != old_root.pk
+        shown = current(planned.trip)
+        assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
+
+    if changed != "replan":
+        say(planned, first, option_ids=["k1_taste"])
+        shown = current(planned.trip)
+        say(planned, shown, asset_id=shown["photos"][0]["ref"])
+        say(planned, current(planned.trip), text=WORDS)
+        if changed == "replacement":
+            answer_branch(planned)
+        assert current(planned.trip) is None
+
+    holder.refresh_from_db()
+    assert holder.invalidated
+    assert holder.refusals == [
+        {"index": 0, "type": "switch_funnel", "code": "unknown_target"},
+    ]
+    assert not old_root.interactions.exists()
+
+
+def test_newer_deferred_switch_supersedes_older(planned):
+    first = current(planned.trip)
+    old = propose(planned, mine.action("switch_funnel", target_ref="funnel:homeward"))
+    older = dispatch_under_lock(planned, old)
+    new = propose(
+        planned,
+        mine.action("switch_funnel", target_ref="funnel:street"),
+        text="A different story.",
+    )
+    newer = dispatch_under_lock(planned, new)
+    older.refresh_from_db()
+    assert older.invalidated
+    assert older.refusals == [
+        {"index": 0, "type": "switch_funnel", "code": "superseded"},
+    ]
+
+    assert current(planned.trip)["interaction_id"] == first["interaction_id"]
+    walk(planned, first_option)
+    assert newer.funnel.interactions.exists()
+    assert not older.funnel.interactions.exists()
+    assert session_of(planned).status == "finished"
