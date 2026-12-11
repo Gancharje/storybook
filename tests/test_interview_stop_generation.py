@@ -217,8 +217,6 @@ def test_deferred_fallback_rechecks_stop_generation(planned, targeted, monkeypat
     holder.refresh_from_db()
     assert holder.position is None
     assert holder.invalidated
-    assert holder.refusals[-1] == {
-        "index": 1, "type": "finish_interview", "code": "after_stop"
-    }
+    assert holder.refusals[-1] == {"index": 1, "type": "finish_interview", "code": "after_stop"}
     assert session_of(planned).status == "open"
     assert session_of(planned).extra_steps_started == 0

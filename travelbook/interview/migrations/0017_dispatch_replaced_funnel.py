@@ -17,7 +17,6 @@ migrations own their own data and schema when reversing to 0012.
 import django.db.models.deletion
 from django.db import migrations, models
 
-
 # The existing append-only trigger is suspended only for this transactional
 # backfill of the newly added field, and restored before migration commit.
 BACKFILL = """
