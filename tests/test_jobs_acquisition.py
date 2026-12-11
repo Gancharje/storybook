@@ -127,9 +127,7 @@ def test_live_lease_finishes_as_before(trip, broker, frozen, handlers, outcome, 
 
 @pytest.mark.parametrize("successor", (False, True), ids=("expired", "reclaimed"))
 @pytest.mark.parametrize("entry", ("claim", "execute"))
-def test_claim_read_is_bound_to_its_acquisition(
-    trip, broker, frozen, handlers, successor, entry
-):
+def test_claim_read_is_bound_to_its_acquisition(trip, broker, frozen, handlers, successor, entry):
     ran = []
 
     def handler(record):
