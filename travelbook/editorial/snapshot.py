@@ -117,49 +117,57 @@ def _blocking(code):
     return DIAGNOSTICS[code][0] == "blocker"
 
 
-def _required_request(row, protected):
-    """Only a request serving an actual protected hero is required here.
+def _support_issue(sources, known, issues):
+    """No usable supporting evidence is different from a lost association.
 
-    Candidate illustrations and story requests do not create protection by
-    their role or priority alone. Actual selections are fenced separately.
+    Explicit row dependencies remain mandatory. Where evidence rows exist,
+    at least one must still support the target; an unavailable additional
+    association is diagnosed separately without discarding supported material.
+    A record with no evidence rows is governed by its explicit dependencies.
     """
-    return row["role"] == "hero" and row["subject_ref"] in protected
+    if not sources or any(source in known and source not in issues for source in sources):
+        return None
+    if any(source not in known or _blocking(issues[source]) for source in sources):
+        return "unresolved_evidence"
+    return "retired_evidence"
 
 
-def _available(rows, expected, protected):
-    """Resolve local dependencies transitively, including those of answers.
+def _available(rows, expected, evidence):
+    """Resolve mandatory dependencies and supporting evidence to a fixed point.
 
-    First find every unavailable row; then propagate blockers to a fixed
-    point. This makes classification independent of traversal order and
-    preserves the distinction between historical and broken dependencies.
+    Asset protection is checked on the actual protected ref after resolution,
+    not inferred for every hero-role component request. Historical requests
+    retire like other historical material, even if their photo is protected.
     """
     issues = {ref: row["_issue"] for ref, row in rows.items() if row["_issue"]}
     known = expected | {CONTEXT}
-    for ref, row in rows.items():
-        if ref not in issues and not set(row["_requires"]) <= known:
-            issues[ref] = "unresolved_dependency"
+    supporting = {
+        ref: {item["source_ref"] for item in evidence.get(ref, ())}
+        for ref in rows
+    }
     changed = True
     while changed:
         changed = False
         for ref, row in rows.items():
-            if ref in issues:
+            previous = issues.get(ref)
+            if previous not in (None, "retired_dependency", "retired_evidence"):
                 continue
-            if any(dependency in issues for dependency in row["_requires"]):
-                issues[ref] = "retired_dependency"
-                changed = True
-    changed = True
-    while changed:
-        changed = False
-        for ref, row in rows.items():
-            if issues.get(ref) != "retired_dependency":
-                continue
-            required = _kind(ref) == "request" and _required_request(row, protected)
-            broken = any(
-                dependency in issues and _blocking(issues[dependency])
-                for dependency in row["_requires"]
-            )
-            if required or broken:
-                issues[ref] = "unresolved_dependency"
+            required = set(row["_requires"])
+            support_issue = _support_issue(supporting[ref], known, issues)
+            if not required <= known or any(
+                source in issues and _blocking(issues[source]) for source in required
+            ):
+                code = "unresolved_dependency"
+            elif support_issue == "unresolved_evidence":
+                code = support_issue
+            elif required & issues.keys():
+                code = "retired_dependency"
+            elif support_issue:
+                code = support_issue
+            else:
+                code = previous
+            if code != previous:
+                issues[ref] = code
                 changed = True
     return issues
 
@@ -273,7 +281,7 @@ def project(trip) -> dict:
     rows = {row["ref"]: row for row in [*photos, *kept["rows"], *answers, *requests]}
     history = overlay.history(trip)
     protected = overlay.apply(rows, answers, kept["evidence"], kept["links"], history)
-    issues = _available(rows, expected, protected)
+    issues = _available(rows, expected, kept["evidence"])
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
     doc["protected_refs"] = sorted(protected)
