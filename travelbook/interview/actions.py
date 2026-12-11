@@ -482,6 +482,7 @@ def _finish(session: Session) -> None:
     """The interview ends here: a prompt that waited is stale for good, the
     stages reserved and never shown are released, and everything that was
     answered stays."""
+    Invite.invalidate_pending(session, "finished", include_waiting=True)
     for stale in session.interactions.filter(pending=True):
         stale.pending = False
         stale.save(update_fields=["pending"])
@@ -1050,8 +1051,10 @@ def _display(trip, revision, limits, session: Session, plan, holder: Dispatch) -
     extra = 1 if clarify else 0
     if not services.admits(limits, session, steps=1, extra=extra, clarifications=extra):
         return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "cap")
+    # Bind this screen to the exact root plan, even before its first funnel.
+    services._follow(session, plan)
     ident = uuid.uuid4()
-    remaining = services._remaining(plan, session, None)
+    remaining = services._remaining(plan, session, None) + 1
     document = {
         "interaction_id": str(ident),
         "kind": "clarify" if clarify else "invite",
@@ -1069,7 +1072,7 @@ def _display(trip, revision, limits, session: Session, plan, holder: Dispatch) -
         },
         "stopped": False,
         "story_open": True,
-        "revision": trip.current_revision,
+        "revision": revision.number,
     }
     if clarify and holder.target_ref:
         document["about"] = {"memory_ref": holder.target_ref}
@@ -1115,6 +1118,7 @@ def invalidate_for_stop(session: Session) -> None:
     is canceled. The stopped branch is not applied to the interview; a call
     already issued may have been paid for. What was displayed or started
     before the stop stays."""
+    Invite.invalidate_pending(session, "after_stop", include_waiting=True)
     for holder in _unstarted_switches(session):
         _refuse_effect(holder, "after_stop")
     for holder in session.dispatches.filter(state=WAITING, invalidated=False):
@@ -1128,17 +1132,3 @@ def invalidate_for_stop(session: Session) -> None:
                 {"index": holder.position, "type": holder.kind, "code": "after_stop"},
             ]
             holder.save()
-
-
-def answer_linked(session: Session, answer: Answer) -> None:
-    """The words the person gave are the answer of the invitation that still
-    waits for them, if there is one: written with the moment, once."""
-    invite = (
-        session.invites.filter(answer__isnull=True).order_by("-created_at", "-pk").first()
-        if session is not None and session.pk is not None
-        else None
-    )
-    if invite is not None:
-        invite.answer = answer
-        invite.answered_at = answer.created_at
-        invite.save(update_fields=["answer", "answered_at"])

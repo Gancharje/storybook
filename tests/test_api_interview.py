@@ -892,20 +892,18 @@ def test_a_walk_through_the_four_stages_the_story_stop_and_resume_by_the_api_alo
     assert len(session.stored) == 5
 
 
-def test_a_replay_of_an_answer_after_a_stop_is_409_stopped(session, en_trip):
-    """A stop is the session's word first: an answer that was kept and sent
-    again after the stop is refused like any other answer."""
+def test_a_replay_of_an_answer_after_a_stop_returns_the_first_receipt(session, en_trip):
+    """Replay is safe, even after stop; a changed body under the key conflicts."""
     client = api(en_trip.owner)
     path = COMMANDS["answer"][0].format(trip=en_trip.id)
     body = answer_body(option_ids=["light"])
-    assert post(client, path, body).status_code == 201
+    first = post(client, path, body)
+    assert first.status_code == 201
     assert post(client, COMMANDS["stop"][0].format(trip=en_trip.id), {}).status_code == 200
     response = post(client, path, body)
-    assert response.status_code == 409
-    assert response.json() == {
-        "code": "stopped",
-        "message": standin.STOPPED,
-        "details": None,
-        "retryable": False,
-    }
+    assert response.status_code == 201
+    assert response["Idempotency-Key-Replayed"] == "true"
+    assert response.json() == first.json()
+    changed = post(client, path, {**body, "option_ids": ["other"]})
+    assert changed.status_code == 409 and changed.json()["code"] == "conflict"
     assert len(session.stored) == 1

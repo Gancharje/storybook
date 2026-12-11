@@ -458,6 +458,7 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
         "unsent": unsent,
         "story_open": story_open,
         "answer": answer,
+        "invitation": bool(shown and shown.get("kind") in ("invite", "clarify")),
         "story": story,
         "stop": CommandForm(initial={"revision": revision}) if shown else None,
         "resume": CommandForm(initial={"revision": revision})

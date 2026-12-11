@@ -1030,9 +1030,9 @@ class Invite(Stamped):
     row (``shown``, with its ``digest`` and its ``question_version``), it is
     displayed once, and it counts once (spec/01: every displayed prompt and
     separately initiated invitation counts once). It is answered with words,
-    as the person's own text always is: the story the person gave afterwards
-    is ``answer``, and ``answered_at`` was written with it, once. Nothing is
-    asked twice for it, and it is never shown again after the turn it took.
+    as the person's own text always is: only a command naming this prompt
+    and version can become its ``answer``. It remains current until answered
+    or invalidated through the dispatch, without a second display charge.
 
     Written once. The changes a row takes are ``answer`` and, with it and
     once, ``answered_at``; the model refuses any other.
@@ -1058,6 +1058,36 @@ class Invite(Stamped):
     answered_at = models.DateTimeField(null=True, blank=True)
 
     _ANSWERED = frozenset({"answer", "answered_at"})
+
+    @classmethod
+    def pending_for(cls, session):
+        """Displayed, unanswered and not invalidated, under the session lock."""
+        return cls.objects.filter(
+            session_id=session.pk, answer__isnull=True, dispatch__invalidated=False
+        )
+
+    @classmethod
+    def invalidate_pending(cls, session, code, *, include_waiting=False):
+        """Keep the immutable screens; invalidate their dispatches, not their words.
+
+        Called with the trip and session locked. Displayed steps are never refunded.
+        """
+        pending = Q(invite__isnull=False, invite__answer__isnull=True)
+        if include_waiting:
+            pending |= Q(state=Dispatch.State.WAITING)
+        for holder in Dispatch.objects.filter(
+            pending,
+            session=session,
+            invalidated=False,
+            kind__in=(Dispatch.Kind.INVITE_STORY, Dispatch.Kind.CLARIFY_MEMORY),
+        ):
+            holder.invalidated = True
+            holder.state = Dispatch.State.DONE
+            holder.refusals = [
+                *holder.refusals,
+                {"index": holder.position, "type": holder.kind, "code": code},
+            ]
+            holder.save(update_fields=["invalidated", "state", "refusals", "updated_at"])
 
     class Meta:
         constraints = [

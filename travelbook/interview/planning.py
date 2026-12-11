@@ -53,7 +53,7 @@ from travelbook.contracts.reading import Reader
 from travelbook.core.errors import CONFLICT, ApiError
 from travelbook.core.refs import KINDS, Ref, resolve
 from travelbook.interview import l3
-from travelbook.interview.models import Funnel, Plan, QuestionVariant, Stage
+from travelbook.interview.models import Funnel, Invite, Plan, QuestionVariant, Session, Stage
 from travelbook.knowledge import analysis, grouping, l1, l2, refs, services
 from travelbook.trips import services as trips
 
@@ -525,6 +525,11 @@ def apply(
                     supersedes=held or latest(trip),
                 )
                 _write(trip, plan, revision, response)
+                # A replan makes the old invitation identity permanently stale,
+                # even before the next fetch. The trip lock is already held.
+                session = Session.objects.select_for_update().filter(trip=trip).first()
+                if session is not None:
+                    Invite.invalidate_pending(session, "stale_interaction", include_waiting=True)
                 # The plan is persisted and validated: the interview may
                 # begin. Inside the transaction that wrote the plan, so that
                 # the phase and the plan are one.

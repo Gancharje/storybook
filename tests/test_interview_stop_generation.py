@@ -80,6 +80,8 @@ def test_terminal_job_releases_even_a_cached_branch_funnel(planned, targeted, en
     )
     assert actions.waiting_branch_steps(session) == 0
 
+    assert current(planned.trip) == shown
+    say(planned, shown, text="Answer to the invitation.")
     assert current(planned.trip) is None
     holder.refresh_from_db()
     assert len(holder.refusals) == 2
@@ -289,7 +291,7 @@ def test_invitation_story_keeps_its_generation_after_replay(planned, kind):
     assert invite.answer_id is None
     words = "We were there together."
     key = new_key()
-    receipt = services.story(planned.trip, text=words, idempotency_key=key)
+    receipt = say(planned, shown, text=words, key=key)
     answer = Answer.objects.get(pk=receipt["answer_id"])
     invite.refresh_from_db()
     assert invite.answer_id == answer.pk
@@ -302,7 +304,7 @@ def test_invitation_story_keeps_its_generation_after_replay(planned, kind):
     services.resume(planned.trip)
     assert session_of(planned).stop_generation == 2
     count = Answer.objects.filter(trip=planned.trip).count()
-    replay = services.story(planned.trip, text=words, idempotency_key=key)
+    replay = say(planned, shown, text=words, key=key)
     assert replay["replayed"] is True
     assert replay["answer_id"] == receipt["answer_id"]
     answer.refresh_from_db()

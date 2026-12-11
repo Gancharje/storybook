@@ -257,16 +257,18 @@ def test_an_invitation_is_shown_once_counted_once_and_answered_with_words(planne
     assert (session.extra_steps_started, session.clarifications_started) == (0, 0)
     assert Interaction.objects.filter(trip=planned.trip).count() == 0
 
-    # A reload is not a second display: the walk takes its turn instead.
+    # A reload preserves the pending invitation and charges nothing.
     again = current(planned.trip)
-    assert again is not None and again["kind"] != "invite"
-    assert session_of(planned).steps_displayed == 2  # the kitchen prompt, not the invite
+    assert again == shown
+    assert session_of(planned).steps_displayed == 1
 
-    kept = services.story(planned.trip, text=WORDS, idempotency_key=new_key())
+    kept = say(planned, shown, text=WORDS)
     invite.refresh_from_db()
     assert str(invite.answer_id) == kept["answer_id"]
     assert invite.answered_at is not None
-    assert session_of(planned).steps_displayed == 2  # a story counts as no question
+    assert session_of(planned).steps_displayed == 1  # words cost no second step
+    assert current(planned.trip)["kind"] != "invite"
+    assert session_of(planned).steps_displayed == 2
 
 
 def test_a_clarification_takes_one_extra_step_and_one_clarification(planned):
@@ -285,7 +287,8 @@ def test_a_clarification_takes_one_extra_step_and_one_clarification(planned):
     assert invite.kind == "clarify_memory"
 
     kept = services.story(
-        planned.trip, text=WORDS, memory_ref=memory_ref(planned), idempotency_key=new_key()
+        planned.trip, text=WORDS, memory_ref=memory_ref(planned), idempotency_key=new_key(),
+        interaction_id=shown["interaction_id"], question_version=shown["question_version"],
     )
     invite.refresh_from_db()
     assert str(invite.answer_id) == kept["answer_id"]
@@ -297,7 +300,9 @@ def test_the_third_clarification_is_refused_and_the_fallback_is_taken(planned):
         planned,
         mine.action("clarify_memory", target_ref=memory_ref(planned), question="Кто был с вами?"),
     )
-    assert current(planned.trip)["kind"] == "clarify"
+    shown = current(planned.trip)
+    assert shown["kind"] == "clarify"
+    say(planned, shown, text=WORDS)
 
     propose(
         planned,
@@ -935,10 +940,13 @@ def test_a_dead_branch_takes_an_invitation_fallback(planned, targeted):
         0,
         0,
     )
-    # Shown once: the next fetch walks instead of inviting again.
+    # Shown once, served again until answered.
+    assert current(planned.trip) == shown
+    assert session_of(planned).steps_displayed == 1
+    assert Invite.objects.filter(trip=planned.trip).count() == 1
+    say(planned, shown, text=WORDS)
     again = current(planned.trip)
     assert again is not None and again["kind"] != "invite"
-    assert Invite.objects.filter(trip=planned.trip).count() == 1
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1204,6 +1212,7 @@ def test_the_caps_hold_at_their_defaults(long_walk, targeted):
         session_of(long_walk).clarifications_started,
         session_of(long_walk).extra_steps_started,
     ) == (1, services.STEPS + 1)
+    say(long_walk, shown, text=WORDS)
 
     # The second branch, all four stages shown.
     propose(
@@ -1237,6 +1246,7 @@ def test_the_caps_hold_at_their_defaults(long_walk, targeted):
     assert shown["kind"] == "clarify"
     session = session_of(long_walk)
     assert (session.clarifications_started, session.extra_steps_started) == (2, 10)
+    say(long_walk, shown, text=WORDS)
 
     # The third clarification is refused: the extra steps have no room left.
     extraction = propose(
@@ -1470,10 +1480,11 @@ def test_two_screens_take_one_invitation_turn(planned):
     invites = [
         found for found in shown if isinstance(found, dict) and found.get("kind") == "invite"
     ]
-    assert len(invites) == 1
-    # The other screen sees the walk's first prompt, not the invitation again.
-    others = [found for found in shown if isinstance(found, dict) and found.get("kind") != "invite"]
-    assert len(others) == 1 and others[0]["stage"] == 1
+    assert len(invites) == 2
+    assert invites[0] == invites[1]
+    assert session_of(planned).steps_displayed == 1
+    say(planned, invites[0], text=WORDS)
+    assert current(planned.trip)["stage"] == 1
     assert session_of(planned).steps_displayed == 2
 
 
@@ -1494,7 +1505,7 @@ def test_the_turn_is_taken_before_a_stop_lands(planned):
     assert session.status == "stopped"
     (invite,) = Invite.objects.filter(trip=planned.trip)
     assert (session.steps_displayed, invite.answered_at is None) == (1, True)
-    assert Dispatch.objects.get(trip=planned.trip).invalidated is False
+    assert Dispatch.objects.get(trip=planned.trip).invalidated is True
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1521,7 +1532,7 @@ def test_an_invite_is_written_once_and_answered_once(planned):
     is its answer, written with the moment and once -- and it is not removed
     on its own (R13)."""
     propose(planned, mine.action("invite_story"))
-    current(planned.trip)  # displayed
+    shown = current(planned.trip)  # displayed
     (invite,) = Invite.objects.filter(trip=planned.trip)
 
     with pytest.raises(RuntimeError):
@@ -1531,7 +1542,7 @@ def test_an_invite_is_written_once_and_answered_once(planned):
     with pytest.raises(RuntimeError):
         invite.delete()
 
-    kept = services.story(planned.trip, text=WORDS, idempotency_key=new_key())
+    kept = say(planned, shown, text=WORDS)
     invite.refresh_from_db()
     assert str(invite.answer_id) == kept["answer_id"]
     assert invite.answered_at is not None
@@ -1986,6 +1997,7 @@ def test_clarification_and_extra_step_boundaries_are_independent(planned, bounda
         )
         shown = current(planned.trip)
         assert shown["kind"] == ("clarify" if index < maximum else "invite")
+        say(planned, shown, text=WORDS)
     dispatch = Dispatch.objects.get(extraction=extraction)
     assert dispatch.position == 1
     assert dispatch.refusals == [{"index": 0, "type": "clarify_memory", "code": "cap"}]
@@ -2005,6 +2017,7 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
         assert shown["kind"] == "invite"
         invite = Invite.objects.get(pk=shown["interaction_id"])
         assert invite.dispatch.extraction_id == extraction.pk
+        say(planned, shown, text=WORDS)
     extraction = propose(planned, branch_action(planned), text="A new branch.")
     with transaction.atomic():
         revision, session = services._locked(planned.trip, None)
@@ -2393,6 +2406,8 @@ def test_terminal_branch_without_funnel_releases_and_falls_back(planned, targete
         0,
         0,
     )
+    assert current(planned.trip) == shown
+    say(planned, shown, text=WORDS)
     assert current(planned.trip) is None
     holder.refresh_from_db()
     assert len(holder.refusals) == 2
@@ -2437,6 +2452,8 @@ def test_empty_branch_takes_remaining_fallbacks_in_order(planned, targeted, monk
     assert not Dispatch.objects.filter(extraction=later).exists()
     session = session_of(planned)
     assert (session.branches_started, session.extra_steps_started) == (0, 0)
+    assert current(planned.trip) == shown
+    say(planned, shown, text=WORDS)
     assert current(planned.trip) is None
 
 

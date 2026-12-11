@@ -175,6 +175,8 @@ def test_repeated_fallback_release_preserves_other_global_reservation(planned, t
     shown = current(planned.trip)
     assert shown["kind"] == "invite"
     assert Invite.objects.get(pk=shown["interaction_id"]).dispatch_id == dead.pk
+    assert current(planned.trip) == shown
+    say(planned, shown, text="Answer to the invitation.")
     for _ in range(2):
         refused(services.interaction, "branch_pending", 409, planned.trip)
         # Reprocess a stale instance of the first reservation explicitly.

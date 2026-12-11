@@ -17,10 +17,13 @@ sent. The free text is drawn only when the plan asks for one, and is never
 required.
 {% endcomment %}<header class="iv-head">
   {% include "web/interview/_progress.html" with progress=interaction.progress %}
-  <p class="iv-eyebrow">{% include "web/interview/_t.html" with ru="Этап" en="Stage" %} {{ interaction.stage }} · {{ interaction.stage_label }}</p>
+  <p class="iv-eyebrow">{% if not invitation %}
+    {% include "web/interview/_t.html" with ru="Этап" en="Stage" %}
+    {{ interaction.stage }} · {% endif %}{{ interaction.stage_label }}</p>
   <h1 class="iv-question{% if not notice and not story_notice %} iv-focus{% endif %}"{% if not notice and not story_notice %} tabindex="-1" data-iv-focus{% endif %}>{{ interaction.question }}</h1>
 </header>
-<form method="post" action="{% url 'interview_answer' trip_id=trip.id %}" class="iv-form" data-iv-once>
+<form method="post" action="{% url 'interview_answer' trip_id=trip.id %}"
+      class="iv-form" data-iv-once{% if invitation %} data-iv-invitation{% endif %}>
   <div class="iv-hidden">{% csrf_token %}{{ answer.interaction_id }}{{ answer.question_version }}{{ answer.revision }}{{ answer.nonce }}<input type="hidden" data-iv-action></div>
   {% if interaction.options %}
   <fieldset class="iv-group">

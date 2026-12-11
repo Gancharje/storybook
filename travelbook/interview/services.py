@@ -59,7 +59,7 @@ from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unproc
 from travelbook.core.refs import Ref
 from travelbook.core.text import named
 from travelbook.interview import actions, l3, l4, l4_job, planning, refs, rules
-from travelbook.interview.models import Answer, Interaction, Session
+from travelbook.interview.models import Answer, Interaction, Invite, Session
 from travelbook.knowledge import analysis
 from travelbook.knowledge import refs as known
 from travelbook.knowledge import services as knowledge
@@ -211,6 +211,36 @@ def _pending(session: Session | None) -> Interaction | None:
     )
 
 
+def _pending_invite(session, revision, plan) -> Invite | None:
+    if (
+        session is None
+        or session.status != OPEN
+        or plan is None
+        or session.plan_id != plan.pk
+    ):
+        return None
+    return Invite.pending_for(session).filter(revision=revision).first()
+
+
+def _invitation_for(invite, command):
+    """Validate the exact current invitation, never the newest unanswered story."""
+    if invite is None or (str(invite.pk), invite.question_version) != (
+        command["interaction_id"],
+        command["question_version"],
+    ):
+        raise _refused("stale_interaction", STALE, None)
+    return invite
+
+
+def _check_revision(revision, expected):
+    """The trip is locked; receipt lookup has already preceded this check."""
+    if expected is not None and revision.number != expected:
+        raise conflict(
+            "The trip changed since this result was made.",
+            {"revision": revision.number, "expected_revision": expected},
+        )
+
+
 def _remaining(plan, session: Session | None, pending) -> int:
     """How many prompts the plan still holds for the session, as the plan
     states them: actual reservations (including waiting branches), the prompt
@@ -290,7 +320,9 @@ def state(trip) -> dict[str, Any]:
     its session holds, and that nothing may be resumed now."""
     with transaction.atomic():
         revision, session = _locked(trip, None)
-        return _state(trip, revision, session, planning.in_force(trip), _pending(session))
+        plan = planning.in_force(trip)
+        pending = _pending_invite(session, revision, plan) or _pending(session)
+        return _state(trip, revision, session, plan, pending)
 
 
 def stop(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
@@ -830,6 +862,11 @@ def interaction(trip) -> dict[str, Any] | None:
         limits = trips.limits_of(trip)
         if session is None:
             session = Session.objects.create(trip=trip)
+        invitation = _pending_invite(session, revision, plan)
+        if invitation is not None:
+            return dict(invitation.shown)
+        # A revision or plan change cannot leave an older invitation pending.
+        Invite.invalidate_pending(session, "stale_interaction")
         current = _pending(session)
         document = actions.take_turn(trip, revision, limits, session, plan, pending=current)
         if document is not None:
@@ -1184,14 +1221,16 @@ def answer(
     a reading and not a stored result --, marked ``"replayed": True``.
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
-    wrong type or a key that is not a key; 409 ``stopped`` after a stop, for a
-    first answer and for one sent again under its key alike; 409 ``conflict``
+    wrong type or a key that is not a key; 409 ``stopped`` for a new answer
+    after a stop. A replay is checked before revision and stop; 409 ``conflict``
     for a stale ``expected_revision`` and for a key sent again with another
     body; 409 ``stale_interaction`` when the interaction or the version is not
     the current one, the interview is finished, or another plan took the place
     of the one the prompt was shown under; 422 ``invalid_input`` for a choice
     the prompt does not offer; 422 ``invalid_contract`` when the option chosen
-    cannot be stored as the plan wrote it.
+    cannot be stored as the plan wrote it. An invitation or clarification
+    uses the same identity and version with text alone, stored as a linked
+    story; its receipt has the story shape (answer_id and job_state).
     """
     command = {
         "interaction_id": _string(interaction_id, "interaction_id"),
@@ -1208,29 +1247,27 @@ def answer(
         raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
     key = _key(idempotency_key)
     fingerprint = _digest("answer", command)
-    # A stop is checked before any answer is answered, the first one and a
-    # command sent again alike (spec/01): after it there is no receipt and no
-    # next to show. The stop is read without the lock here, then asked again
-    # under it, where the answer is final. A receipt found here is answered
-    # without the trip's lock: its result is stored already and cannot
-    # change, and its ``next`` is read from the plan in force as
-    # ``interaction`` reads it. The answer that is no replay is taken under
-    # the lock, and its receipt is asked again with it.
-    held = Session.objects.filter(trip_id=trip.pk).first()
-    if held is not None and held.status == STOPPED:
-        raise _refused("stopped", STOPPED_MESSAGE, None)
-    earlier = _receipt(trip, key)
-    if earlier is not None:
-        return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
     with transaction.atomic():
-        revision, session = _locked(trip, command["expected_revision"])
-        if session is not None and session.status == STOPPED:
-            raise _refused("stopped", STOPPED_MESSAGE, None)
-        # Stored while this one read its members: the receipt is asked again.
+        revision, session = _locked(trip, None)
         earlier = _receipt(trip, key)
         if earlier is not None:
-            return _replayed(trip, earlier, fingerprint, Answer.Kind.QUESTION)
+            kind = Answer.Kind.STORY if earlier.invites.exists() else Answer.Kind.QUESTION
+            return _replayed(trip, earlier, fingerprint, kind)
+        _check_revision(revision, command["expected_revision"])
+        if session is not None and session.status == STOPPED:
+            raise _refused("stopped", STOPPED_MESSAGE, None)
         plan = planning.barrier(trip, planning.versions_in_force())
+        invitation = _pending_invite(session, revision, plan)
+        if invitation is not None:
+            _invitation_for(invitation, command)
+            # The invitation offers words, not options, a photo or a skip.
+            if command["status"] is not None:
+                raise unprocessable("invalid_input", NOT_OFFERED, {"status": [NOT_OFFERED]})
+            choice = _choice(invitation.shown, [], command, trips.limits_of(trip))
+            return _store_story(
+                trip, revision, session, key, fingerprint,
+                text=choice.text, invite=invitation,
+            )
         current = _pending(session)
         if current is None or session.plan_id != plan.id:
             raise _refused("stale_interaction", STALE, None)
@@ -1392,6 +1429,8 @@ def story(
     text,
     topic_ref=None,
     memory_ref=None,
+    interaction_id=None,
+    question_version=None,
     idempotency_key,
     expected_revision=None,
 ) -> dict[str, Any]:
@@ -1401,10 +1440,11 @@ def story(
     nothing of the interview is resumed for it. The command sent again under
     its key is answered with its first result -- ``job_state`` as it stands
     now, a reading and not a stored result --, marked ``"replayed": True``.
-    It
-    counts as no question: nothing is reserved and nothing displayed. It may
-    arrive while the interview is stopped -- before it began or after it ended
-    as well -- and is kept then too, without resuming anything.
+    It counts as no question: nothing is reserved and nothing displayed.
+    An ordinary story is never attached to a prompt. To answer an invitation,
+    name both interaction_id and question_version; the invitation must still
+    be current in the revision in force. Only ordinary stories may arrive
+    while stopped or finished, and they never resume the interview.
 
     Refused: 400 ``invalid`` (a member of the wrong type, no key); 409
     ``conflict`` (a stale ``expected_revision``, a key sent again with another
@@ -1420,56 +1460,73 @@ def story(
     }
     if command["text"] is None:
         raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
+    if interaction_id is not None or question_version is not None:
+        command["interaction_id"] = _string(interaction_id, "interaction_id")
+        command["question_version"] = _integer(question_version, "question_version")
+        if command["interaction_id"] is None:
+            raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
+        if command["question_version"] is None:
+            raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
     key = _key(idempotency_key)
     fingerprint = _digest("story", command)
-    earlier = _receipt(trip, key)
-    if earlier is not None:
-        return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
     with transaction.atomic():
-        revision, session = _locked(trip, command["expected_revision"])
+        revision, session = _locked(trip, None)
         earlier = _receipt(trip, key)
         if earlier is not None:
             return _replayed(trip, earlier, fingerprint, Answer.Kind.STORY)
-        limits = trips.limits_of(trip)
-        _text_problems(command["text"], limits)
-        _about(trip, revision, command)
-        kept = Answer.objects.filter(trip_id=trip.pk, kind=Answer.Kind.STORY).count()
-        if kept >= limits.max_story_submissions:
-            raise unprocessable(
-                "invalid_input",
-                STORY_LIMIT.format(limit=limits.max_story_submissions),
-                {"text": [STORY_LIMIT.format(limit=limits.max_story_submissions)]},
+        _check_revision(revision, command["expected_revision"])
+        invite = None
+        if "interaction_id" in command:
+            if session is not None and session.status == STOPPED:
+                raise _refused("stopped", STOPPED_MESSAGE, None)
+            invite = _invitation_for(
+                _pending_invite(session, revision, planning.in_force(trip)), command
             )
-        if session is None:
-            # The story decides nothing about the interview: the session it is
-            # kept in is open, and stays as it is.
-            session = Session.objects.create(trip=trip)
-        stored = Answer.objects.create(
-            trip=trip,
-            revision=revision,
-            session=session,
-            kind=Answer.Kind.STORY,
-            status=ANSWERED,
-            option_ids=[],
-            text=command["text"],
-            topic_ref=command["topic_ref"] or "",
-            memory_ref=command["memory_ref"] or "",
-            # Decided here, under the lock, where the words are stored: the
-            # interview was stopped as they were given (PR-14).
-            given_while_stopped=session.status == STOPPED,
-            stop_generation=session.stop_generation,
-            idempotency_key=key,
-            request_hash=fingerprint,
+        _about(trip, revision, command)
+        return _store_story(
+            trip, revision, session, key, fingerprint,
+            text=command["text"], topic_ref=command["topic_ref"], memory_ref=command["memory_ref"],
+            invite=invite,
         )
-        # The words the person gave are the answer of the invitation that
-        # still waits for them, if there is one (PR-14): written with the
-        # moment, once, and nothing of the interview is reopened for it.
-        actions.answer_linked(session, stored)
-        # A story is voluntary: it is what L4 reads, and it is extracted
-        # whether the interview runs, stands stopped or is over (PR-13). The
-        # job is asked for inside this transaction; nothing is resumed.
-        job_state = l4_job.boundary(trip, session)
-        return {"answer_id": str(stored.id), "job_state": job_state}
+
+
+def _store_story(
+    trip, revision, session, key, fingerprint, *, text, topic_ref=None, memory_ref=None,
+    invite=None,
+):
+    """Keep the words and the explicitly selected invitation in one transaction."""
+    limits = trips.limits_of(trip)
+    _text_problems(text, limits)
+    kept = Answer.objects.filter(trip_id=trip.pk, kind=Answer.Kind.STORY).count()
+    if kept >= limits.max_story_submissions:
+        raise unprocessable(
+            "invalid_input",
+            STORY_LIMIT.format(limit=limits.max_story_submissions),
+            {"text": [STORY_LIMIT.format(limit=limits.max_story_submissions)]},
+        )
+    if session is None:
+        session = Session.objects.create(trip=trip)
+    stored = Answer.objects.create(
+        trip=trip,
+        revision=revision,
+        session=session,
+        kind=Answer.Kind.STORY,
+        status=ANSWERED,
+        option_ids=[],
+        text=text,
+        topic_ref=topic_ref or "",
+        memory_ref=memory_ref or "",
+        given_while_stopped=session.status == STOPPED,
+        stop_generation=session.stop_generation,
+        idempotency_key=key,
+        request_hash=fingerprint,
+    )
+    if invite is not None:
+        invite.answer = stored
+        invite.answered_at = stored.created_at
+        invite.save(update_fields=["answer", "answered_at"])
+    job_state = l4_job.boundary(trip, session)
+    return {"answer_id": str(stored.id), "job_state": job_state}
 
 
 __all__ = ["answer", "interaction", "planning", "resume", "state", "stop", "story"]
