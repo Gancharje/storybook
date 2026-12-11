@@ -491,10 +491,17 @@ def test_a_story_that_cannot_be_stored_is_refused_and_line_breaks_are_words(book
         assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} ({code_point})"]}
     kept = services.story(book.trip, text="Строка\nтаб\tвозврат\r", idempotency_key=new_key())
     assert Answer.objects.get(id=kept["answer_id"]).text == "Строка\nтаб\tвозврат\r"
-    # Every format character is kept as typed: the family emoji above all.
-    family = "семья 👨‍👩‍👧 у воды"
-    kept = services.story(book.trip, text=family, idempotency_key=new_key())
-    assert Answer.objects.get(id=kept["answer_id"]).text == family
+    # The session refuses every format character, as the base does (PR-12):
+    # the joiners that hold a family emoji together, by name.
+    error = refused(
+        services.story,
+        "invalid_input",
+        422,
+        book.trip,
+        text="семья 👨\u200d👩\u200d👧 у воды",
+        idempotency_key=new_key(),
+    )
+    assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} (U+200D)"]}
 
 
 # The cue of the last stage answers with free text too: one rule for both.
