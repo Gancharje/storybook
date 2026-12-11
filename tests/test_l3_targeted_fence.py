@@ -89,9 +89,7 @@ def test_targeted_references_are_resolved_independently(planned, monkeypatch, ki
         found.source,
         scope=scope,
         selected_heroes=tuple(payload["selected_heroes"]),
-        budget=replace(
-            found.source.budget, spent_steps=payload["spent_steps"], trip_context=False
-        ),
+        budget=replace(found.source.budget, spent_steps=payload["spent_steps"], trip_context=False),
     )
     if kind == "hero":
         found = replace(found, source=source, assets=found.assets | {reference})
