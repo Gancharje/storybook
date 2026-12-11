@@ -231,9 +231,7 @@ def pending_switch(trip, revision, session: Session, plan) -> Dispatch | None:
 
 def refuse_switch(trip, revision, session, plan, holder, code):
     """Release a deferred switch that cannot execute at the funnel boundary."""
-    return _release_and_fall_back(
-        trip, revision, session, plan, holder, code, pending=None
-    )
+    return _release_and_fall_back(trip, revision, session, plan, holder, code, pending=None)
 
 
 def branch_funnel(holder: Dispatch, trip):
@@ -851,15 +849,11 @@ def _branch_turn(trip, revision, limits, session: Session, plan, holder: Dispatc
         # and starting it once more would ask the same questions again. The
         # branch gives up, what it reserved is given back, and the next
         # fallback is taken (third round).
-        return _fall_back_at_turn(
-            trip, revision, limits, session, plan, holder, "already_started"
-        )
+        return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "already_started")
     services = _services()
     first = services._prompt_from(funnel, 1, ())
     if first is None:
-        return _fall_back_at_turn(
-            trip, revision, limits, session, plan, holder, "shows_nothing"
-        )
+        return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "shows_nothing")
     # Transfer the reservation under the trip/session lock. The ordinary
     # start admission counts every OTHER waiting branch, not this one a
     # second time. Both writes live in one savepoint: a refused start restores

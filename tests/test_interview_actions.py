@@ -2363,7 +2363,9 @@ def test_terminal_branch_without_funnel_releases_and_falls_back(planned, targete
     assert not Dispatch.objects.filter(extraction=later).exists()
     session = session_of(planned)
     assert (session.branches_started, session.extra_steps_started, session.steps_reserved) == (
-        0, 0, 0
+        0,
+        0,
+        0,
     )
     assert current(planned.trip) is None
     holder.refresh_from_db()

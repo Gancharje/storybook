@@ -747,9 +747,7 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
             first = _prompt_from(funnel, 1, ())
             if first is None:
                 if switched is not None:
-                    actions.refuse_switch(
-                        trip, revision, session, plan, switched, "shows_nothing"
-                    )
+                    actions.refuse_switch(trip, revision, session, plan, switched, "shows_nothing")
                 else:
                     # An ordinary empty root is not started or reserved.
                     session.position += 1
