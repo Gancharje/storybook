@@ -1774,7 +1774,15 @@ def test_what_waited_through_a_stop_is_never_shown_after_the_resume(planned):
 
 
 @pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
-@pytest.mark.parametrize(("digest", "expected"), [("0" * 64, 1), ("f" * 64, (1 << 53) - 1)])
+@pytest.mark.parametrize(
+    ("digest", "expected"),
+    [
+        ("0" * 64, 1),
+        ("00000000000010" + "0" * 50, 2),
+        ("80000000000000" + "0" * 50, 1 << 52),
+        ("f" * 64, (1 << 53) - 1),
+    ],
+)
 def test_invitation_version_is_a_safe_integer(planned, kind, digest, expected, monkeypatch):
     act = mine.action(kind, target_ref=memory_ref(planned), question="Who was there?")
     propose(planned, act)
