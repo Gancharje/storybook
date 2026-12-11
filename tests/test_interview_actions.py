@@ -2041,3 +2041,261 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
         assert (session.branches_started, session.extra_steps_started) == (0, 0)
         assert not jobs_for_branch.exists()
         assert calls.calls == 0
+
+
+# --- Global reservations and exact root replacement ----------------------------
+
+
+def dispatch_under_lock(book, extraction):
+    with transaction.atomic():
+        revision, session = services._locked(book.trip, None)
+        return actions._dispatch(
+            book.trip,
+            revision,
+            trips.limits_of(book.trip),
+            session,
+            planning.in_force(book.trip),
+            extraction,
+            pending=services._pending(session),
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_global_reservation_counts_waiting_branches_and_survives_stop(planned, targeted):
+    cap_revision(planned, max_system_steps=10, max_extra_steps=20, max_extra_branches=4)
+    pause = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(pause, pause))
+    shown = current(planned.trip)
+    first = propose(planned, branch_action(planned, goal="First goal"))
+    second = propose(planned, branch_action(planned, goal="Second goal"), text="Another story.")
+    accepted = dispatch_under_lock(planned, first)
+    denied = dispatch_under_lock(planned, second)
+
+    assert (accepted.position, accepted.state, accepted.extra) == (0, "waiting", 4)
+    assert denied.position is None
+    assert denied.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
+    session = session_of(planned)
+    assert (session.steps_displayed, session.steps_reserved) == (1, 3)
+    assert (session.branches_started, session.extra_steps_started) == (1, 4)
+    assert not services.admits(trips.limits_of(planned.trip), session, steps=3)
+    assert services.admits(trips.limits_of(planned.trip), session, steps=2)
+    assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+
+    services.stop(planned.trip)
+    services.stop(planned.trip)
+    accepted.refresh_from_db()
+    accepted.job.refresh_from_db()
+    assert (accepted.state, accepted.invalidated, accepted.job.status) == ("done", True, "canceled")
+    session = session_of(planned)
+    assert (session.steps_displayed, session.steps_reserved) == (1, 3)
+    assert (session.branches_started, session.extra_steps_started) == (0, 0)
+    assert services.admits(trips.limits_of(planned.trip), session, steps=6)
+    assert Job.objects.filter(
+        trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
+    ).get().pk == accepted.job_id
+    services.resume(planned.trip)
+    assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("ready", (False, True))
+def test_branch_cannot_interrupt_a_funnel_between_prompts(planned, targeted, monkeypatch, ready):
+    cap_revision(planned, max_system_steps=8)
+    pause = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(branch_answer(planned) if ready else pause))
+    first = current(planned.trip)
+    extraction = propose(planned, branch_action(planned))
+    holder = dispatch_under_lock(planned, extraction)
+    # Model the gap between answering and fetching the next stage.
+    with monkeypatch.context() as patch:
+        patch.setattr(services, "_next_prompt", lambda *args, **kwargs: None)
+        key = new_key()
+        say(planned, first, key=key, option_ids=["k1_taste"])
+    assert not Interaction.objects.filter(trip=planned.trip, pending=True).exists()
+    shown = current(planned.trip)
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
+    holder.refresh_from_db()
+    assert holder.state == "waiting"
+    assert session_of(planned).steps_displayed + session_of(planned).steps_reserved + 4 == 7
+    say(planned, first, key=key, option_ids=["k1_taste"])
+    assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+    say(planned, shown, asset_id=shown["photos"][0]["ref"])
+    say(planned, current(planned.trip), text=WORDS)
+    if not ready:
+        refused(services.interaction, "branch_pending", 409, planned.trip)
+        services.stop(planned.trip)
+        assert session_of(planned).extra_steps_started == 0
+        return
+    shown = current(planned.trip)
+    holder.refresh_from_db()
+    session = session_of(planned)
+    assert (holder.state, session.steps_displayed, session.steps_reserved) == ("done", 4, 3)
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel_id == holder.funnel_id
+    assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+    assert session_of(planned).steps_displayed == 4
+
+
+@pytest.mark.django_db(transaction=True)
+def test_branch_failure_release_is_once_even_with_another_reservation(planned, targeted):
+    pause = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(DEAD_CALL, pause))
+    first = propose(planned, branch_action(planned, goal="First goal"))
+    second = propose(planned, branch_action(planned, goal="Second goal"), text="Another story.")
+    _take_both_extractions(planned)
+    dead = Dispatch.objects.get(extraction=first)
+    other = Dispatch.objects.get(extraction=second)
+    stale = Dispatch.objects.get(pk=dead.pk)
+    assert dead.job.status == "failed"
+    assert other.job.status == "paused"
+
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    with transaction.atomic():
+        _, session = services._locked(planned.trip, None)
+        actions._release_branch(stale, session, "branch_failed")
+    session = session_of(planned)
+    assert (session.branches_started, session.extra_steps_started) == (1, 4)
+    dead.refresh_from_db()
+    other.refresh_from_db()
+    assert dead.refusals == [{"index": 0, "type": "create_funnel", "code": "branch_failed"}]
+    assert (dead.invalidated, other.invalidated, other.state) == (True, False, "waiting")
+    services.stop(planned.trip)
+    assert session_of(planned).extra_steps_started == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_branch_transfer_restores_waiting_state_before_failure_release(planned, targeted, monkeypatch):
+    targeted(Gateway(branch_answer(planned)))
+    extraction = propose(
+        planned, branch_action(planned), fallbacks=[mine.action("finish_interview")]
+    )
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    holder = Dispatch.objects.get(extraction=extraction)
+    release = actions._release_branch
+    observed = []
+
+    def refuse_start(*args, **kwargs):
+        holder.refresh_from_db()
+        assert holder.state == "done"
+        return None
+
+    def observe_release(row, session, code):
+        row.refresh_from_db()
+        observed.append((row.state, session.steps_reserved, session.extra_steps_started))
+        return release(row, session, code)
+
+    monkeypatch.setattr(services, "start_funnel", refuse_start)
+    monkeypatch.setattr(actions, "_release_branch", observe_release)
+    assert current(planned.trip) is None
+    assert observed == [("waiting", 0, 4)]
+    session = session_of(planned)
+    assert (session.steps_displayed, session.steps_reserved, session.extra_steps_started) == (0, 0, 0)
+    assert session.branches_started == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_finish_releases_active_and_waiting_branch_reservations(planned, targeted):
+    pause = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(branch_answer(planned), pause))
+    first = propose(planned, branch_action(planned))
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    shown = current(planned.trip)
+    active = Dispatch.objects.get(extraction=first)
+    second = propose(planned, branch_action(planned, goal="Second goal"), text="Another story.")
+    waiting = dispatch_under_lock(planned, second)
+    finish = propose(planned, mine.action("finish_interview"), text="That is all.")
+    done = dispatch_under_lock(planned, finish)
+
+    assert (done.position, done.kind) == (0, "finish_interview")
+    session = session_of(planned)
+    assert session.status == "finished"
+    assert (session.steps_displayed, session.steps_reserved, session.extra_steps_started) == (1, 0, 1)
+    assert session.branches_started == 1
+    waiting.refresh_from_db()
+    waiting.job.refresh_from_db()
+    assert (waiting.state, waiting.invalidated, waiting.job.status) == ("done", True, "canceled")
+    active.refresh_from_db()
+    assert (active.state, active.invalidated) == ("done", False)
+    assert not Interaction.objects.get(pk=shown["interaction_id"]).pending
+    assert current(planned.trip) is None
+    assert session_of(planned).extra_steps_started == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_replacement_at_global_cap_reserves_actual_steps_not_planned_steps(planned, targeted):
+    cap_revision(planned, max_system_steps=8)
+    targeted(Gateway(branch_answer(planned)))
+    first = current(planned.trip)
+    plan = planning.in_force(planned.trip)
+    root = plan.funnels.get(local_id="street")
+    assert services.state(planned.trip)["progress"]["remaining"] == 8
+    extraction = propose(
+        planned, branch_action(planned, replace_unstarted_funnel_ref="funnel:street")
+    )
+    holder = dispatch_under_lock(planned, extraction)
+    assert holder.replaced_funnel_id == root.pk
+    session = session_of(planned)
+    assert (session.funnels_started, session.steps_displayed, session.steps_reserved) == (1, 1, 3)
+    assert (session.branches_started, session.extra_steps_started) == (1, 4)
+    assert services.state(planned.trip)["progress"]["remaining"] == 8
+
+    say(planned, first, option_ids=["k1_taste"])
+    shown = current(planned.trip)
+    say(planned, shown, asset_id=shown["photos"][0]["ref"])
+    say(planned, current(planned.trip), text=WORDS)
+    answer_branch(planned)
+    assert current(planned.trip) is None
+    session = session_of(planned)
+    assert (session.funnels_started, session.steps_displayed, session.steps_reserved) == (1, 6, 0)
+    assert (session.branches_started, session.extra_steps_started) == (1, 3)
+    assert not root.interactions.exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_replacement_restores_the_exact_root_and_its_estimate(planned, targeted):
+    targeted(Gateway(DEAD_CALL))
+    extraction = propose(
+        planned, branch_action(planned, replace_unstarted_funnel_ref="funnel:street")
+    )
+    root = planning.in_force(planned.trip).funnels.get(local_id="street")
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    holder = Dispatch.objects.get(extraction=extraction)
+    assert holder.replaced_funnel_id == root.pk
+    session = session_of(planned)
+    assert (session.funnels_started, session.steps_reserved, session.steps_displayed) == (0, 0, 0)
+    assert (session.branches_started, session.extra_steps_started) == (1, 4)
+    assert services.state(planned.trip)["progress"]["remaining"] == 8
+
+    shown = current(planned.trip)
+    holder.refresh_from_db()
+    assert holder.invalidated
+    assert holder.refusals == [{"index": 0, "type": "create_funnel", "code": "branch_failed"}]
+    session = session_of(planned)
+    assert (session.funnels_started, session.branches_started, session.extra_steps_started) == (1, 0, 0)
+    assert services.state(planned.trip)["progress"]["remaining"] == 8
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
+    walk(planned, first_option)
+    assert root.interactions.count() == 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_replacement_does_not_skip_same_local_id_of_new_plan(planned, targeted, monkeypatch):
+    targeted(Gateway(branch_answer(planned)))
+    extraction = propose(
+        planned, branch_action(planned, replace_unstarted_funnel_ref="funnel:street")
+    )
+    old_root = planning.in_force(planned.trip).funnels.get(local_id="street")
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    answer_branch(planned)
+    holder = Dispatch.objects.get(extraction=extraction)
+    assert (holder.state, holder.invalidated) == ("done", False)
+
+    monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
+    planned.group([planned.uploads])
+    planned.plan(visual("street", planned.aliases[TOPIC], [planned.aliases[P01]]), active=["street"])
+    new_root = planning.in_force(planned.trip).funnels.get(local_id="street")
+    assert new_root.pk != old_root.pk
+    shown = current(planned.trip)
+    assert shown is not None
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel_id == new_root.pk
+    assert holder.replaced_funnel_id == old_root.pk
+    assert not old_root.interactions.exists()
