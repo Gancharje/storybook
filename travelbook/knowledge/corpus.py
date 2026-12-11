@@ -184,6 +184,7 @@ def read(trip) -> dict:
     for row in _rows(Evidence, trip):
         evidence[row.target_ref].append(
             {
+                "evidence_id": str(row.pk),
                 "source_ref": row.source_ref,
                 "revision": row.revision.number,
                 "status": row.status,
@@ -192,15 +193,24 @@ def read(trip) -> dict:
         )
     links = [
         {
+            "ref": f"relation:{row.pk}",
             "kind": row.kind,
             "left_ref": row.left_ref,
             "right_ref": row.right_ref,
             "source_refs": row.source_refs,
             "description": row.description,
             "revision": row.revision.number,
+            "_issue": (
+                "inactive"
+                if not row.active
+                else "stale_grouping"
+                if current is None
+                else "superseded"
+                if row.grouping_id != current.pk
+                else None
+            ),
         }
         for row in _rows(Relation, trip)
-        if row.active and current is not None and row.grouping_id == current.pk
     ]
     return {
         "rows": [

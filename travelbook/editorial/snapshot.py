@@ -51,6 +51,26 @@ DIAGNOSTICS = {
     "protected_unavailable": (
         "blocker", "A selected hero is not available.", "Restore it or explicitly withdraw it.",
     ),
+    "retired_dependency": (
+        "info", "This material depends on historical or excluded input.",
+        "Keep it for audit; use current material.",
+    ),
+    "unresolved_evidence": (
+        "blocker", "An evidence source or target cannot be used in this trip.",
+        "Review or regenerate the affected evidence.",
+    ),
+    "retired_evidence": (
+        "info", "An evidence source is historical or excluded.",
+        "Keep the evidence for audit; use current sources.",
+    ),
+    "unresolved_topic_link": (
+        "blocker", "A topic link has an unavailable endpoint or required source.",
+        "Review the link or complete grouping again.",
+    ),
+    "retired_topic_link": (
+        "info", "A topic link depends on historical input.",
+        "Keep the link for audit; use current grouping.",
+    ),
 }
 
 SECTIONS = {
@@ -66,10 +86,17 @@ def _kind(ref):
     return ref.split(":", 1)[0]
 
 
-def _diagnose(found, ref, code):
+def _diagnose(found, ref, code, **details):
     severity, message, remedy = DIAGNOSTICS[code]
     found["diagnostics"].append(
-        {"ref": ref, "code": code, "severity": severity, "message": message, "remedy": remedy}
+        {
+            "ref": ref,
+            "code": code,
+            "severity": severity,
+            "message": message,
+            "remedy": remedy,
+            **details,
+        }
     )
 
 
@@ -85,12 +112,25 @@ def _append(found, section, row):
     return path
 
 
-def _available(rows, expected):
-    """Resolve dependencies against the independently enumerated local corpus.
+def _blocking(code):
+    return DIAGNOSTICS[code][0] == "blocker"
 
-    Original answers remain readable when their old scope is no longer
-    selectable. Other records cannot cite unavailable material. A fixed
-    point also handles mutually linked claims and memories.
+
+def _required_request(row, protected):
+    """Only a request serving an actual protected hero is required here.
+
+    Candidate illustrations and story requests do not create protection by
+    their role or priority alone. Actual selections are fenced separately.
+    """
+    return row["role"] == "hero" and row["subject_ref"] in protected
+
+
+def _available(rows, expected, protected):
+    """Resolve local dependencies transitively, including those of answers.
+
+    First find every unavailable row; then propagate blockers to a fixed
+    point. This makes classification independent of traversal order and
+    preserves the distinction between historical and broken dependencies.
     """
     issues = {ref: row["_issue"] for ref, row in rows.items() if row["_issue"]}
     known = expected | {CONTEXT}
@@ -101,20 +141,52 @@ def _available(rows, expected):
     while changed:
         changed = False
         for ref, row in rows.items():
-            if ref in issues or _kind(ref) == "answer":
+            if ref in issues:
                 continue
             if any(dependency in issues for dependency in row["_requires"]):
+                issues[ref] = "retired_dependency"
+                changed = True
+    changed = True
+    while changed:
+        changed = False
+        for ref, row in rows.items():
+            if issues.get(ref) != "retired_dependency":
+                continue
+            required = _kind(ref) == "request" and _required_request(row, protected)
+            broken = any(
+                dependency in issues and _blocking(issues[dependency])
+                for dependency in row["_requires"]
+            )
+            if required or broken:
                 issues[ref] = "unresolved_dependency"
                 changed = True
     return issues
 
 
-def _material(row, evidence, expected):
+def _usable_evidence(found, evidence, expected, issues):
+    """Account for each unusable evidence edge without reading foreign rows."""
+    usable = {}
+    for target, items in sorted(evidence.items()):
+        for item in items:
+            source = item["source_ref"]
+            if target not in expected:
+                ref = f"evidence:{item['evidence_id']}"
+                code = "unresolved_evidence"
+            elif source not in expected and source != CONTEXT:
+                ref, code = target, "unresolved_evidence"
+            elif source in issues:
+                ref = target
+                code = "unresolved_evidence" if _blocking(issues[source]) else "retired_evidence"
+            else:
+                usable.setdefault(target, []).append(item)
+                continue
+            _diagnose(found, ref, code, evidence_id=item["evidence_id"])
+    return usable
+
+
+def _material(row, evidence):
     material = {key: value for key, value in row.items() if not key.startswith("_")}
-    material["evidence"] = [
-        item for item in evidence.get(row["ref"], ()) if item["source_ref"] in expected
-        or item["source_ref"] == CONTEXT
-    ]
+    material["evidence"] = evidence.get(row["ref"], [])
     return material
 
 
@@ -148,11 +220,15 @@ def _document(trip):
 def _context(found):
     doc = found["document"]
     answers = {
-        row["ref"]: row for row in doc["raw_answers"] if row["status"] == "answered"
+        row["ref"]: row
+        for row in doc["raw_answers"]
+        if row["status"] == "answered" and row["selectable"]
     }
     answer_refs = {
-        ref for ref, row in answers.items() if row["scope_ref"] == CONTEXT
-        and (row["original_text"] or row["hero_ref"] or row["context_ref"])
+        ref
+        for ref, row in answers.items()
+        if row["scope_ref"] == CONTEXT
+        and (row["original_text"] or row["option_labels"] or row["hero_ref"] or row["context_ref"])
     }
     claim_refs = []
     for row in doc["claims"]:
@@ -194,9 +270,11 @@ def project(trip) -> dict:
         )
         row["_requires"] = []
     rows = {row["ref"]: row for row in [*photos, *kept["rows"], *answers, *requests]}
-    issues = _available(rows, expected)
+    protected = {row["hero_ref"] for row in answers if row["hero_ref"]}
+    issues = _available(rows, expected, protected)
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
+    doc["protected_refs"] = sorted(protected)
     evidence = kept["evidence"]
     # Even nonselectable material participates in the input identity. Only its
     # hash, not its text or unresolved dependencies, is exposed in the document.
@@ -205,6 +283,10 @@ def project(trip) -> dict:
         for ref, row in sorted(rows.items())
     }
     doc["knowledge_versions"] = kept["versions"]
+    doc["topic_link_hashes"] = {
+        link["ref"]: _digest(link) for link in kept["links"]
+    }
+    evidence = _usable_evidence(found, evidence, expected, issues)
 
     for ref, code in sorted(issues.items()):
         found["source_index"][ref] = {"status": "diagnostic"}
@@ -219,12 +301,12 @@ def project(trip) -> dict:
             continue
         analysis_id = accepted[ref]
         analysis_ref = f"analysis:{analysis_id}"
-        photo = _material(row, evidence, expected)
+        photo = _material(row, evidence)
         analysis_row = rows[analysis_ref]
         photo.update(
             description=analysis_row["description"],
             analysis_id=analysis_id,
-            analysis=_material(analysis_row, evidence, expected),
+            analysis=_material(analysis_row, evidence),
             observations=[],
             objects=[],
         )
@@ -233,25 +315,29 @@ def project(trip) -> dict:
         _index(found, analysis_ref, [*path, "analysis_id"])
 
     for ref, row in rows.items():
+        kind = _kind(ref)
+        if kind == "answer":
+            answer = _material(row, evidence)
+            answer["selectable"] = ref not in issues
+            if ref in issues:
+                # The index remains diagnostic, never a selectable source.
+                doc["raw_answers"].append(answer)
+            else:
+                _append(found, "raw_answers", answer)
+            continue
         if ref in issues:
             continue
-        kind = _kind(ref)
         if kind in ("observation", "object"):
             path = paths[row["asset_ref"]]
             section = "observations" if kind == "observation" else "objects"
             target = doc[path[0]][path[1]][section]
             _index(found, ref, [*path, section, len(target)])
-            target.append(_material(row, evidence, expected))
+            target.append(_material(row, evidence))
         elif kind in SECTIONS:
-            _append(found, SECTIONS[kind], _material(row, evidence, expected))
+            _append(found, SECTIONS[kind], _material(row, evidence))
 
-    for row in answers:
-        hero = row["hero_ref"]
-        if hero in expected:
-            doc["protected_refs"].append(hero)
-    doc["protected_refs"] = sorted(set(doc["protected_refs"]))
     for ref in doc["protected_refs"]:
-        if ref in issues:
+        if ref not in expected or ref in issues:
             _diagnose(found, ref, "protected_unavailable")
 
     if (
@@ -262,8 +348,17 @@ def project(trip) -> dict:
         _diagnose(found, "grouping:current", "stale_grouping")
     for link in kept["links"]:
         refs = {link["left_ref"], link["right_ref"], *link["source_refs"]}
-        if refs <= expected - issues.keys():
-            doc["topic_links"].append(link)
+        known = expected | {CONTEXT}
+        if link["_issue"] is not None:
+            code = "unresolved_topic_link" if _blocking(link["_issue"]) else "retired_topic_link"
+        elif not refs <= known or any(ref in issues and _blocking(issues[ref]) for ref in refs):
+            code = "unresolved_topic_link"
+        elif refs & issues.keys():
+            code = "retired_topic_link"
+        else:
+            doc["topic_links"].append({key: value for key, value in link.items() if key != "_issue"})
+            continue
+        _diagnose(found, link["ref"], code)
     _context(found)
     _diagnose(found, "editorial_preferences", "optional_missing")
     if set(found["source_index"]) != expected:
