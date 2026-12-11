@@ -9,6 +9,7 @@ from django.db import transaction
 from travelbook.catalog import corpus as catalog
 from travelbook.catalog import registry
 from travelbook.contracts import loader
+from travelbook.core.errors import conflict
 from travelbook.core.refs import TRIP_CONTEXT
 from travelbook.editorial import overlay
 from travelbook.editorial.models import KnowledgeSnapshot
@@ -295,6 +296,11 @@ def project(trip) -> dict:
         ref: _digest({"row": row, "evidence": evidence.get(ref, [])})
         for ref, row in sorted(rows.items())
     }
+    # Hash every evidence edge independently of the target's existence or
+    # selectability. A diagnostic alone cannot represent its full contents.
+    doc["evidence_content_hashes"] = {
+        ident: _digest(edge) for ident, edge in sorted(kept["evidence_manifest"].items())
+    }
     doc["knowledge_versions"] = kept["versions"]
     doc["topic_link_hashes"] = {
         link["ref"]: _digest(link) for link in kept["links"]
@@ -413,15 +419,36 @@ def _matches(row, revision, generation, digest):
     )
 
 
+def _locked_fence(trip, *, expected_revision=None, expected_corpus_generation=None):
+    """Check a worker's fence against authoritative state under the trip lock."""
+    revision = trip_services.revision_in_force(trip, expected_revision=expected_revision)
+    generation = trips.generation(trip)
+    if expected_corpus_generation is not None and generation != expected_corpus_generation:
+        raise conflict(
+            "The editorial inputs changed since this result was made.",
+            {
+                "corpus_generation": generation,
+                "expected_corpus_generation": expected_corpus_generation,
+            },
+        )
+    return revision, generation
+
+
 @transaction.atomic
-def materialize(trip) -> KnowledgeSnapshot:
+def materialize(
+    trip, *, expected_revision=None, expected_corpus_generation=None
+) -> KnowledgeSnapshot:
     """Reuse only an identical current version; otherwise append a new one.
 
-    The outer transaction holds the trip's row from before any source read
-    until after insertion. A historical digest is never looked up for reuse.
+    Workers pass both expected fence values. An unpinned call materializes
+    fresh input, not a result computed elsewhere. Check the fence before
+    projecting or allocating; hold the trip lock until after insertion.
     """
-    revision = trip_services.revision_in_force(trip)
-    generation = trips.generation(trip)
+    revision, generation = _locked_fence(
+        trip,
+        expected_revision=expected_revision,
+        expected_corpus_generation=expected_corpus_generation,
+    )
     found = project(trip)
     digest = _input_digest(revision, found)
     latest = _latest(trip)
@@ -438,15 +465,7 @@ def materialize(trip) -> KnowledgeSnapshot:
     )
 
 
-@transaction.atomic
-def current(trip) -> KnowledgeSnapshot | None:
-    """The newest snapshot if its complete input and source fence still match.
-
-    This is a read, not a materialization or a permission to call L5: a
-    consumer must also refuse blocking diagnostics and recheck under the lock.
-    """
-    revision = trip_services.revision_in_force(trip)
-    generation = trips.generation(trip)
+def _current_locked(trip, revision, generation):
     latest = _latest(trip)
     if (
         latest is None
@@ -457,3 +476,49 @@ def current(trip) -> KnowledgeSnapshot | None:
         return None
     digest = _input_digest(revision, project(trip))
     return latest if _matches(latest, revision, generation, digest) else None
+
+
+@transaction.atomic
+def current(trip) -> KnowledgeSnapshot | None:
+    """Read the newest matching snapshot, including diagnostic-only versions."""
+    revision, generation = _locked_fence(trip)
+    return _current_locked(trip, revision, generation)
+
+
+@transaction.atomic
+def require_current(
+    trip,
+    *,
+    snapshot_id,
+    version: int,
+    digest: str,
+    expected_revision: int | None = None,
+    expected_corpus_generation: int | None = None,
+) -> KnowledgeSnapshot:
+    """Refuse stale or blocked pinned input at consumption and publication.
+
+    The pin implies the stored revision and corpus generation even when the
+    caller does not supply them separately. Recompute the complete input
+    digest under the same trip lock; never materialize as a side effect.
+
+    A publishing caller must hold an outer atomic transaction around this
+    guard and its final database write, so the lock survives until commit.
+    Do not hold it across a paid call or rendering.
+    """
+    revision, generation = _locked_fence(
+        trip,
+        expected_revision=expected_revision,
+        expected_corpus_generation=expected_corpus_generation,
+    )
+    latest = _current_locked(trip, revision, generation)
+    if (
+        latest is None
+        or str(latest.pk) != str(snapshot_id)
+        or type(version) is not int
+        or latest.version != version
+        or latest.digest != digest
+    ):
+        raise conflict("The editorial snapshot is no longer current.")
+    if any(item["severity"] == "blocker" for item in latest.diagnostics):
+        raise conflict("The editorial snapshot has unresolved blocking inputs.")
+    return latest

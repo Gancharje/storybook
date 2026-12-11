@@ -183,16 +183,25 @@ def read(trip) -> dict:
     except analysis.AnalysisBlocked:
         current = None
     evidence = defaultdict(list)
+    evidence_manifest = {}
     for row in _rows(Evidence, trip):
-        evidence[row.target_ref].append(
-            {
-                "evidence_id": str(row.pk),
-                "source_ref": row.source_ref,
-                "revision": row.revision.number,
-                "status": row.status,
-                "provenance": row.provenance,
-            }
-        )
+        edge = {
+            "evidence_id": str(row.pk),
+            "source_ref": row.source_ref,
+            "revision": row.revision.number,
+            "status": row.status,
+            "provenance": row.provenance,
+        }
+        evidence[row.target_ref].append(edge)
+        # Keep the full local edge for input identity, even when its target
+        # is absent. Original payloads do not enter selectable material.
+        evidence_manifest[str(row.pk)] = {
+            **edge,
+            "target_ref": row.target_ref,
+            "original_text": row.original_text,
+            "original_data": row.original_data,
+            "supersedes_id": str(row.supersedes_id) if row.supersedes_id else None,
+        }
     links = [
         {
             "ref": f"relation:{row.pk}",
@@ -226,6 +235,7 @@ def read(trip) -> dict:
         "grouped": current is not None,
         "versions": {"L1": asdict(versions), "L2": asdict(grouping_versions)},
         "evidence": dict(evidence),
+        "evidence_manifest": evidence_manifest,
         "links": links,
     }
 
