@@ -1008,8 +1008,8 @@ def _release_dead_branches(trip, revision, session: Session, plan, *, pending):
     for holder in session.dispatches.filter(TOOK_EFFECT, kind=BRANCH, state=WAITING).order_by(
         "created_at", "pk"
     ):
-        if holder.funnel_id is not None:
-            continue
+        # A cached funnel records what was resolved, not whether the job
+        # can still support this waiting reservation. Check the job first.
         job = holder.job
         if job is not None:
             job.refresh_from_db(fields=["status", "retry_after", "result"])
