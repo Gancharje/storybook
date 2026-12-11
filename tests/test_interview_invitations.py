@@ -9,7 +9,7 @@ from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_tr
 from tests.l2 import runs_the_handler
 from tests.l3 import move_on
 from tests.test_api_interview_real import ANSWER, STORY, api, post
-from tests.test_interview_actions import dispatch_under_lock, memory_ref, propose
+from tests.test_interview_actions import cap_revision, dispatch_under_lock, memory_ref, propose
 from tests.test_interview_actions import planned as planned
 from tests.test_interview_kit import current, new_key, refused, say, session_of
 from tests.test_interview_kit import models_in_settings as models_in_settings
@@ -189,3 +189,33 @@ def test_regular_answer_replay_precedes_stop_and_stale_revision(planned):
     again = say(planned, shown, key=key, option_ids=["k1_taste"])
     assert again["replayed"] is True and again["answer_id"] == first["answer_id"]
     refused(say, "conflict", 409, planned, shown, key=key, option_ids=["other"])
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+@pytest.mark.parametrize("endpoint", ("answer", "story"))
+def test_explicit_invitation_answer_is_outside_voluntary_quota(planned, kind, endpoint):
+    shown = invitation(planned, kind)
+    stories = Answer.objects.filter(trip=planned.trip, kind=Answer.Kind.STORY)
+    count = stories.count()
+    cap_revision(planned, max_story_submissions=count + 1)
+    services.story(planned.trip, text="An ordinary story.", idempotency_key=new_key())
+    refused(
+        services.story, "invalid_input", 422, planned.trip,
+        text="Over quota.", idempotency_key=new_key(),
+    )
+    assert current(planned) == shown
+    displayed = session_of(planned).steps_displayed
+    submit = services.answer if endpoint == "answer" else services.story
+    receipt = submit(planned.trip, **command(shown), idempotency_key=new_key())
+    row = Invite.objects.get(pk=shown["interaction_id"])
+    assert str(row.answer_id) == receipt["answer_id"]
+    assert stories.count() == count + 2
+    assert session_of(planned).steps_displayed == displayed
+    # The explicit answer does not consume any future voluntary capacity.
+    cap_revision(planned, max_story_submissions=count + 2)
+    services.story(planned.trip, text="One more ordinary story.", idempotency_key=new_key())
+    assert stories.count() == count + 3
+    refused(
+        services.story, "invalid_input", 422, planned.trip,
+        text="Over quota again.", idempotency_key=new_key(),
+    )
