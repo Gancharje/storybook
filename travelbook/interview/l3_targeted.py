@@ -102,6 +102,7 @@ def _keep_failure(
     input_hash: str | None,
     model_call_ids: list,
     expected_revision: int,
+    job: Job,
 ) -> None:
     """Keep why an attempt of the branch failed, stamped as a branch: a row of
     its own that names no plan it departed from, for the call was never the
@@ -115,7 +116,8 @@ def _keep_failure(
         carried = (error.details or {}).get("model_call_id")
         if isinstance(carried, str) and carried and carried not in map(str, model_call_ids):
             model_call_ids = [*model_call_ids, carried]
-    with contextlib.suppress(Exception):
+    # A late refusal belongs to the old worker, not to the current job.
+    with contextlib.suppress(Exception), jobs.lease_fence(job):
         planning.record_failure(
             trip,
             model_id=versions.model_id,
@@ -389,6 +391,7 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                 input_hash=None,
                 model_call_ids=[],
                 expected_revision=job.revision,
+                job=job,
             )
             raise
         # The identity of a branch carries the goal and the parent the
@@ -401,7 +404,8 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
             config_version=versions.config_version,
         )
         if again is not None:
-            return _result_of(planning.Applied(again, True))
+            with jobs.lease_fence(job):
+                return _result_of(planning.Applied(again, True))
         sent, calls = None, []
         try:
             source = replace(
@@ -463,21 +467,24 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                 # a crash between the call and the commit is followed by a
                 # delivery that asks once.
                 jobs.checkpoint(job, {CHECKPOINT: {"answer": data, "call": str(call_id)}})
-            applied = planning.apply_branch(
-                trip,
-                data,
-                scope=scope,
-                new_goal=goal,
-                parent_memory_ref=parent,
-                model_call_ids=[call_id],
-                model_id=versions.model_id,
-                prompt_version=versions.prompt_version,
-                config_version=versions.config_version,
-                expected_revision=job.revision,
-                spent_steps=spent,
-                selected_heroes=heroes,
-            )
-            return _result_of(applied)
+            # The checkpoint was committed separately. A stop or a new
+            # acquisition may have won since then, including during replay.
+            with jobs.lease_fence(job):
+                applied = planning.apply_branch(
+                    trip,
+                    data,
+                    scope=scope,
+                    new_goal=goal,
+                    parent_memory_ref=parent,
+                    model_call_ids=[call_id],
+                    model_id=versions.model_id,
+                    prompt_version=versions.prompt_version,
+                    config_version=versions.config_version,
+                    expected_revision=job.revision,
+                    spent_steps=spent,
+                    selected_heroes=heroes,
+                )
+                return _result_of(applied)
         except Exception as error:
             # Kept for the branch, then handed on: what it means for the job --
             # paused, failed, terminal -- is the runner's decision.
@@ -488,6 +495,7 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                 input_hash=sent,
                 model_call_ids=calls,
                 expected_revision=job.revision,
+                job=job,
             )
             raise
 
