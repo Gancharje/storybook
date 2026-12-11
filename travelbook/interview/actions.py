@@ -1110,10 +1110,11 @@ def _question_of(holder: Dispatch) -> str:
 
 def invalidate_for_stop(session: Session) -> None:
     """A stop, before anything else is answered or shown: what the dispatch
-    still held is taken away. An invitation that waited is never displayed; a
-    branch that never started gives its reservation back and its job is
-    canceled -- nothing is paid for a funnel nobody will be asked about.
-    What was already displayed or started stays."""
+    still held is taken away. A waiting invitation is never displayed; a
+    branch that never started gives its reservation back and any open job
+    is canceled. The stopped branch is not applied to the interview; a call
+    already issued may have been paid for. What was displayed or started
+    before the stop stays."""
     for holder in _unstarted_switches(session):
         _refuse_effect(holder, "after_stop")
     for holder in session.dispatches.filter(state=WAITING, invalidated=False):
