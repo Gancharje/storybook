@@ -295,9 +295,10 @@ def _take_holder(trip, revision, limits, session, plan, holder):
         return None
     # A fallback may have skipped the pending stage or ended the interview.
     pending = _services()._pending(session)
-    if holder.kind in INVITES or holder.kind == BRANCH:
-        if _given_during_a_stop(session, holder.extraction):
-            return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "after_stop")
+    if (holder.kind in INVITES or holder.kind == BRANCH) and _given_during_a_stop(
+        session, holder.extraction
+    ):
+        return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "after_stop")
     if holder.kind == BRANCH:
         if pending is not None and session.plan_id == plan.id:
             return None  # the prompt that waits is answered first
