@@ -77,9 +77,7 @@ def test_finish_reads_the_clock_after_both_locks(trip, broker, frozen, handlers)
 
 @pytest.mark.parametrize(("outcome", "expected"), OUTCOMES)
 @pytest.mark.parametrize("explicit", (False, True), ids=("clock", "supplied-moment"))
-def test_live_lease_finishes_as_before(
-    trip, broker, frozen, handlers, outcome, expected, explicit
-):
+def test_live_lease_finishes_as_before(trip, broker, frozen, handlers, outcome, expected, explicit):
     job = support.queued(trip, handlers(support.ok))
     record = runner.claim(job.pk, "first")
     at = record.lease_expires_at - timedelta(seconds=1)
@@ -122,11 +120,7 @@ def test_claim_read_is_bound_to_its_acquisition(trip, broker, frozen, handlers, 
 
     def stall_after_claim(execute, sql, params, many, context):
         result = execute(sql, params, many, context)
-        if (
-            not observed
-            and sql.startswith('UPDATE "jobs_job"')
-            and "first" in (params or ())
-        ):
+        if not observed and sql.startswith('UPDATE "jobs_job"') and "first" in (params or ()):
             # The statement has committed but the worker has not read its
             # acquisition. Move the frozen clock without any wall-time wait.
             claimed = support.fresh(job)
