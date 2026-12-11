@@ -295,38 +295,67 @@ def test_populated_interview_migrations_preserve_0012_records(trip, with_branch)
             "model_call_ids": [str(uuid.uuid4())],
         }
         root = plan_model.objects.create(
-            **scope, **identity, status="accepted", input_hash="a" * 64,
+            **scope,
+            **identity,
+            status="accepted",
+            input_hash="a" * 64,
             active_order=["root"],
         )
         root_funnel = funnel_model.objects.create(
-            **scope, plan_id=root.pk, local_id="root", scope_kind="topic",
-            scope_ref="topic:fixture", title="A root", information_goal="What happened?",
+            **scope,
+            plan_id=root.pk,
+            local_id="root",
+            scope_kind="topic",
+            scope_ref="topic:fixture",
+            title="A root",
+            information_goal="What happened?",
             position=0,
         )
         session = session_model.objects.create(
-            trip_id=trip.pk, plan_id=root.pk, status="open",
-            funnel_id=root_funnel.pk, stage=1, steps_displayed=1, steps_reserved=3,
+            trip_id=trip.pk,
+            plan_id=root.pk,
+            status="open",
+            funnel_id=root_funnel.pk,
+            stage=1,
+            steps_displayed=1,
+            steps_reserved=3,
             funnels_started=1,
         )
         answer = answer_model.objects.create(
-            **scope, session_id=session.pk, kind="story", status="answered", option_ids=[],
-            text="A story that was there before PR-14.", idempotency_key="old-story",
+            **scope,
+            session_id=session.pk,
+            kind="story",
+            status="answered",
+            option_ids=[],
+            text="A story that was there before PR-14.",
+            idempotency_key="old-story",
             request_hash="d" * 64,
         )
         extraction = extraction_model.objects.create(
-            **scope, **identity, status="applied", input_hash="e" * 64,
-            answer_refs=[f"answer:{answer.pk}"], action={"type": "create_funnel"},
+            **scope,
+            **identity,
+            status="applied",
+            input_hash="e" * 64,
+            answer_refs=[f"answer:{answer.pk}"],
+            action={"type": "create_funnel"},
         )
         job = job_model.objects.create(
-            trip_id=trip.pk, revision=revision.number, operation="l3",
-            input_hash="f" * 64, max_attempts=4, payload={"fixture": "old"},
+            trip_id=trip.pk,
+            revision=revision.number,
+            operation="l3",
+            input_hash="f" * 64,
+            max_attempts=4,
+            payload={"fixture": "old"},
         )
         kept = [
             (old.get_model("trips", "Trip"), trip.pk),
             (old.get_model("trips", "Revision"), revision.pk),
-            (plan_model, root.pk), (funnel_model, root_funnel.pk),
-            (session_model, session.pk), (answer_model, answer.pk),
-            (extraction_model, extraction.pk), (job_model, job.pk),
+            (plan_model, root.pk),
+            (funnel_model, root_funnel.pk),
+            (session_model, session.pk),
+            (answer_model, answer.pk),
+            (extraction_model, extraction.pk),
+            (job_model, job.pk),
         ]
 
         def values():
@@ -346,40 +375,84 @@ def test_populated_interview_migrations_preserve_0012_records(trip, with_branch)
 
         if with_branch:
             branch = new_plan.objects.create(
-                **scope, **identity, status="accepted", input_hash="1" * 64,
-                kind="branch", branched_from_id=root.pk, active_order=["branch"],
+                **scope,
+                **identity,
+                status="accepted",
+                input_hash="1" * 64,
+                kind="branch",
+                branched_from_id=root.pk,
+                active_order=["branch"],
             )
             failed = new_plan.objects.create(
-                **scope, **identity, status="failed", input_hash="2" * 64,
-                kind="branch", branched_from=None, failure={"code": "invalid_contract"},
+                **scope,
+                **identity,
+                status="failed",
+                input_hash="2" * 64,
+                kind="branch",
+                branched_from=None,
+                failure={"code": "invalid_contract"},
             )
             funnel = new.get_model("interview", "Funnel").objects.create(
-                **scope, plan_id=branch.pk, local_id="branch", scope_kind="memory",
-                scope_ref="memory:fixture", title="A branch", information_goal="What else?",
+                **scope,
+                plan_id=branch.pk,
+                local_id="branch",
+                scope_kind="memory",
+                scope_ref="memory:fixture",
+                title="A branch",
+                information_goal="What else?",
                 position=0,
             )
             stage = new.get_model("interview", "Stage").objects.create(
-                **scope, funnel_id=funnel.pk, stage=1, question="What else?",
+                **scope,
+                funnel_id=funnel.pk,
+                stage=1,
+                question="What else?",
             )
             variant = new.get_model("interview", "QuestionVariant").objects.create(
-                **scope, funnel_id=funnel.pk, stage_id=stage.pk, position=0,
-                local_id="cue", guard_option_ids=[], kind="cue", question="What else?",
-                options=[], photo_ids=[], photo_context_only=False,
+                **scope,
+                funnel_id=funnel.pk,
+                stage_id=stage.pk,
+                position=0,
+                local_id="cue",
+                guard_option_ids=[],
+                kind="cue",
+                question="What else?",
+                options=[],
+                photo_ids=[],
+                photo_context_only=False,
             )
             prompt = new.get_model("interview", "Interaction").objects.create(
-                **scope, session_id=session.pk, funnel_id=funnel.pk, stage_id=stage.pk,
-                variant_id=variant.pk, question_version=1, digest="3" * 64,
-                shown={"question": "What else?"}, pending=False,
+                **scope,
+                session_id=session.pk,
+                funnel_id=funnel.pk,
+                stage_id=stage.pk,
+                variant_id=variant.pk,
+                question_version=1,
+                digest="3" * 64,
+                shown={"question": "What else?"},
+                pending=False,
             )
             branch_answer = new_answer.objects.create(
-                **scope, session_id=session.pk, interaction_id=prompt.pk,
-                kind="question", status="answered", option_ids=[], text="New branch words.",
-                idempotency_key="branch-words", request_hash="4" * 64,
+                **scope,
+                session_id=session.pk,
+                interaction_id=prompt.pk,
+                kind="question",
+                status="answered",
+                option_ids=[],
+                text="New branch words.",
+                idempotency_key="branch-words",
+                request_hash="4" * 64,
             )
             dispatch = new.get_model("interview", "Dispatch").objects.create(
-                **scope, session_id=session.pk, extraction_id=extraction.pk,
-                kind="create_funnel", position=0, action={"type": "create_funnel"},
-                state="done", funnel_id=funnel.pk, replaced_funnel_id=root_funnel.pk,
+                **scope,
+                session_id=session.pk,
+                extraction_id=extraction.pk,
+                kind="create_funnel",
+                position=0,
+                action={"type": "create_funnel"},
+                state="done",
+                funnel_id=funnel.pk,
+                replaced_funnel_id=root_funnel.pk,
             )
 
         call_command("migrate", "interview", before_name, verbosity=0)
@@ -395,7 +468,8 @@ def test_populated_interview_migrations_preserve_0012_records(trip, with_branch)
         assert new_answer.objects.get(pk=answer.pk).stop_generation == 0
         if with_branch:
             for model, pk in (
-                (new_plan, branch.pk), (new_plan, failed.pk),
+                (new_plan, branch.pk),
+                (new_plan, failed.pk),
                 (new.get_model("interview", "Funnel"), funnel.pk),
                 (new.get_model("interview", "Stage"), stage.pk),
                 (new.get_model("interview", "QuestionVariant"), variant.pk),
