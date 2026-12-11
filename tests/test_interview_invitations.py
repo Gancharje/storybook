@@ -180,15 +180,21 @@ def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
     assert Answer.objects.filter(trip=planned.trip).count() == before
 
 
-def test_regular_answer_replay_precedes_stop_and_stale_revision(planned):
+@pytest.mark.parametrize("stale", (False, True), ids=("current", "stale"))
+def test_regular_answer_replay_is_refused_by_stop(planned, stale):
     shown = current(planned)
     key = new_key()
     first = say(planned, shown, key=key, option_ids=["k1_taste"])
     services.stop(planned.trip)
-    move_on(planned.trip)
-    again = say(planned, shown, key=key, option_ids=["k1_taste"])
-    assert again["replayed"] is True and again["answer_id"] == first["answer_id"]
-    refused(say, "conflict", 409, planned, shown, key=key, option_ids=["other"])
+    if stale:
+        move_on(planned.trip)
+    before = Answer.objects.filter(trip=planned.trip).count()
+    for choice in ("k1_taste", "other"):
+        error = refused(say, "stopped", 409, planned, shown, key=key, option_ids=[choice])
+        assert error.details is None
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+    assert Answer.objects.filter(pk=first["answer_id"]).exists()
+    assert session_of(planned).status == "stopped"
 
 
 @pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))

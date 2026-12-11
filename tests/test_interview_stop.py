@@ -143,19 +143,17 @@ def test_an_old_page_cannot_open_the_interview_again_only_a_resume_does(spicy):
     assert current(spicy)["stage"] == 2
 
 
-def test_a_replay_after_a_stop_keeps_the_first_receipt_and_next(spicy):
-    """Replay is safe: a receipt is not a new answer or a new display."""
+def test_a_replay_after_a_stop_is_409_stopped_with_no_receipt_and_no_next(spicy):
+    """Spec/01: an ordinary prompt answer is refused by stop, replay included."""
     shown = current(spicy)
     key = new_key()
-    first = say(spicy, shown, option_ids=["s1_taste"], key=key)
+    say(spicy, shown, option_ids=["s1_taste"], key=key)
     services.stop(spicy.trip)
     before = counts(spicy.trip)
 
-    assert say(spicy, shown, option_ids=["s1_taste"], key=key) == {
-        **first,
-        "replayed": True,
-    }
-    refused(say, "conflict", 409, spicy, shown, option_ids=["other"], key=key)
+    error = refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=key)
+    assert (error.message, error.details) == (services.STOPPED_MESSAGE, None)
+    refused(say, "stopped", 409, spicy, shown, option_ids=["other"], key=key)
     refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=new_key())
     assert counts(spicy.trip) == before
     assert session_of(spicy).status == STOPPED
