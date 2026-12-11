@@ -213,16 +213,15 @@ def pending_switch(trip, revision, session: Session, plan) -> Dispatch | None:
         for older in _unstarted_switches(session):
             if older.pk != holder.pk:
                 _refuse_effect(older, "superseded")
-        if holder.funnel.plan_id != plan.pk or holder.revision_id != revision.pk:
-            code = "unknown_target"
+        # Execution validates the stored FK itself. Never resolve a deferred
+        # command's local name in the replacement plan.
+        if holder.revision_id != revision.pk:
+            problem = ApiError("unknown_target", "", CONFLICT)
         else:
-            taken = _switch_target(session, plan, holder.target_ref)
-            if isinstance(taken, ApiError):
-                code = taken.code
-            elif taken[1]["funnel"].pk != holder.funnel_id:
-                code = "unknown_target"
-            else:
-                return holder
+            problem = _switch_funnel_problem(session, plan, holder.funnel)
+        if problem is None:
+            return holder
+        code = problem.code
         fallback = refuse_switch(trip, revision, session, plan, holder, code)
         if fallback is not None and fallback.state == WAITING:
             return None
@@ -549,7 +548,19 @@ def _switch_target(session: Session, plan, target: str) -> tuple[str, dict] | Ap
     if ref.kind != "funnel":
         return ApiError("unknown_target", "", CONFLICT)
     funnel = plan.funnels.filter(local_id=ref.id).first()
-    if funnel is None or funnel.local_id not in (*plan.active_order, *plan.backlog_order):
+    problem = _switch_funnel_problem(session, plan, funnel)
+    if problem is not None:
+        return problem
+    return DONE, {"funnel": funnel}
+
+
+def _switch_funnel_problem(session: Session, plan, funnel) -> ApiError | None:
+    """The same exact-root eligibility check at admission and execution."""
+    if (
+        funnel is None
+        or funnel.plan_id != plan.pk
+        or funnel.local_id not in (*plan.active_order, *plan.backlog_order)
+    ):
         return ApiError("unknown_target", "", CONFLICT)
     if funnel.interactions.exists() or (
         session.funnel_id is not None and session.funnel_id == funnel.pk
@@ -561,7 +572,7 @@ def _switch_target(session: Session, plan, target: str) -> tuple[str, dict] | Ap
         return ApiError("unknown_target", "", CONFLICT)
     if _services()._prompt_from(funnel, 1, ()) is None:
         return ApiError("shows_nothing", "", CONFLICT)
-    return DONE, {"funnel": funnel}
+    return None
 
 
 def _skip(session: Session, target: str) -> tuple[str, dict] | ApiError:

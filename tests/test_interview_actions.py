@@ -2503,11 +2503,25 @@ def test_deferred_switch_is_revalidated(planned, targeted, monkeypatch, changed)
         monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
         planned.group([planned.uploads])
         funnels = planned.funnels("transitions.json")
-        planned.plan(funnels["kitchen"], funnels["street"], active=["kitchen", "street"])
-        new_root = planning.in_force(planned.trip).funnels.get(local_id="street")
+        # Regrouping left only food. The new backlog has the same local ID
+        # as the obsolete target, but a valid scope and a different identity.
+        replacement = visual("street", planned.aliases[TOPIC], [planned.aliases[P01]])
+        new_plan = planned.plan(
+            funnels["kitchen"], replacement, active=["kitchen"], backlog=["street"]
+        )
+        new_root = new_plan.funnels.get(local_id="street")
         assert new_root.pk != old_root.pk
+        assert new_plan.backlog_order == ["street"]
         shown = current(planned.trip)
-        assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
+        prompt = Interaction.objects.get(pk=shown["interaction_id"])
+        assert prompt.funnel_id == new_plan.funnels.get(local_id="kitchen").pk
+        # Finish the new active funnel, including the boundary at which a
+        # deferred switch would otherwise take the replacement backlog.
+        seen = walk(planned, first_option)
+        assert len(seen) == 3
+        assert session_of(planned).status == "finished"
+        assert not new_root.interactions.exists()
+        assert current(planned.trip) is None
 
     if changed != "replan":
         say(planned, first, option_ids=["k1_taste"])
