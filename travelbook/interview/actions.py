@@ -614,6 +614,8 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
         return ApiError(code, problem, CONFLICT)
     if not isinstance(parent_ref, str):
         return ApiError("no_parent", "", CONFLICT)
+    if len(parent_ref) > REF_MAX_LENGTH:
+        return ApiError("unknown_target", "", CONFLICT)
     try:
         parent = Ref.parse(parent_ref)
     except ValueError:
@@ -641,6 +643,8 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
     replaced = item.get("replace_unstarted_funnel_ref")
     replaced_funnel = None
     if replaced is not None:
+        if not isinstance(replaced, str) or len(replaced) > REF_MAX_LENGTH:
+            return ApiError("unknown_target", "", CONFLICT)
         try:
             root = Ref.parse(replaced)
         except ValueError:

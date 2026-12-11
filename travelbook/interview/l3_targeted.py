@@ -36,7 +36,7 @@ from django.db import connection, transaction
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
-from travelbook.core.refs import Ref
+from travelbook.core.refs import REF_MAX_LENGTH, Ref, resolve
 from travelbook.gateway.interface import Completer, response_format
 from travelbook.interview import l3, planning, rules
 from travelbook.interview.l3_job import (
@@ -145,6 +145,7 @@ def _scope_of(payload: Mapping[str, Any]) -> l3.Scope:
         not isinstance(scope, Mapping)
         or scope.get("kind") not in ("topic", "memory")
         or not isinstance(scope.get("ref"), str)
+        or len(scope["ref"]) > REF_MAX_LENGTH
     ):
         raise ApiError(
             "branch_input",
@@ -184,6 +185,8 @@ def _branch_askings(payload: Mapping[str, Any]) -> tuple[str, str]:
     if problem is not None:
         raise ApiError("branch_input", f"payload['new_goal']: {problem}", errors.UNPROCESSABLE)
     try:
+        if not isinstance(parent, str) or len(parent) > REF_MAX_LENGTH:
+            raise ValueError
         memory = Ref.parse(parent)
         if memory.kind != "memory":
             raise ValueError
@@ -200,7 +203,9 @@ def _heroes(payload: Mapping[str, Any]) -> list[str]:
     """The photos chosen as heroes so far, as the dispatch reported them."""
     heroes = payload.get("selected_heroes")
     try:
-        if not isinstance(heroes, list):
+        if not isinstance(heroes, list) or any(
+            not isinstance(hero, str) or len(hero) > REF_MAX_LENGTH for hero in heroes
+        ):
             raise ValueError
         parsed = [Ref.parse(hero) for hero in heroes]
         if any(hero.kind != "asset" for hero in parsed):
@@ -360,7 +365,8 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                         spent_steps=spent,
                         selected_heroes=heroes,
                     )
-                    if parent not in found.memories:
+                    # The snapshot supplies context, not the ownership or revision fence.
+                    if not resolve(trip.id, Ref.parse(parent), revision=job.revision).ok:
                         raise ValueError("The branch's parent must be a memory of this trip.")
                 except ValueError as error:
                     # The trip moved under the branch while the call was on
