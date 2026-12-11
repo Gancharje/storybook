@@ -260,6 +260,34 @@ def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
     assert first.status_code == 302
     row = Invite.objects.get(pk=shown["interaction_id"])
     assert row.answer_id is not None and row.answer.text == body["text"]
+    first_answer_id = row.answer_id
+
+    second_screen = invitation(planned, "clarify_memory")
+    assert second_screen["interaction_id"] != shown["interaction_id"]
+    second_page = screen_of(client, planned.trip)
+    second_fields = second_page.fields("answer")
+    assert second_fields["interaction_id"] == second_screen["interaction_id"]
+    assert int(second_fields["question_version"]) == second_screen["question_version"]
+    assert int(second_fields["revision"]) == second_screen["revision"]
+    assert second_fields["nonce"] != fields["nonce"]
+    second_words = "We returned the next morning."
+    second = script_submission(second_page, second_words)
+    assert second["action"] == submitted["action"]
+    assert second["body"] == {**second_fields, "text": second_words}
+    before_second = Answer.objects.filter(trip=planned.trip).count()
+    response = client.post(second["action"], second["body"])
+    assert response.status_code == 302
+    second_row = Invite.objects.get(pk=second_screen["interaction_id"])
+    assert second_row.answer_id is not None
+    assert second_row.answer_id != first_answer_id
+    assert second_row.answer.text == second_words
+    assert second_row.answered_at is not None
+    assert Answer.objects.filter(trip=planned.trip).count() == before_second + 1
+    row.refresh_from_db()
+    assert row.answer_id == first_answer_id and row.answer.text == words
+    assert row.answered_at is not None
+    assert Invite.objects.filter(trip=planned.trip).count() == 2
+
     before = Answer.objects.filter(trip=planned.trip).count()
     services.stop(planned.trip)
     again = client.post(submitted_again["action"], replay_body)
@@ -267,6 +295,11 @@ def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
     changed = client.post(page_url(planned.trip, "answer"), {**body, "text": "Different."})
     assert changed.status_code == 409
     assert Answer.objects.filter(trip=planned.trip).count() == before
+    row.refresh_from_db()
+    second_row.refresh_from_db()
+    assert row.answer_id == first_answer_id and row.answer.text == words
+    assert second_row.answer_id != first_answer_id and second_row.answer.text == second_words
+    assert Invite.objects.filter(trip=planned.trip).count() == 2
 
 
 @pytest.mark.parametrize("stale", (False, True), ids=("current", "stale"))
@@ -331,11 +364,14 @@ def test_explicit_invitation_answer_is_outside_voluntary_quota(planned, kind, en
         {"question_version": None},
         {"interaction_id": None, "question_version": None},
         {"interaction_id": None, "question_version": 1},
-        {"interaction_id": "some-id", "question_version": None},
+        {"interaction_id": "current", "question_version": None},
     ),
 )
 def test_story_rejects_explicit_null_invitation_identity(planned, identity):
     shown = invitation(planned)
+    if identity.get("interaction_id") == "current":
+        # A valid identity isolates refusal of the null version.
+        identity = {**identity, "interaction_id": shown["interaction_id"]}
     client = api(planned.trip.owner)
     path = STORY.format(trip=planned.trip.pk)
     before = Answer.objects.filter(trip=planned.trip).count()
