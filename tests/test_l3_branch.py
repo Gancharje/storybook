@@ -12,7 +12,7 @@ gave it -- exactly as ``gateway.complete`` would. No model is called.
 import json
 import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from uuid import UUID
 
@@ -725,12 +725,14 @@ def test_malformed_first_branch_funnel_is_reported(planned):
     ("field", "value"),
     [
         ("scope", {"kind": "trip", "ref": "funnel:trip_context"}),
+        ("scope", {"kind": "memory", "ref": 42}),
+        ("scope", {"kind": "memory", "ref": "memory:" + "x" * 101}),
         ("new_goal", "x" * 501),
         ("new_goal", "A goal\u200b"),
         ("new_goal", " "),
         ("parent_memory_ref", 1),
         ("parent_memory_ref", None),
-        ("parent_memory_ref", "memory:" + "x" * (ID_MAX_LENGTH + 1)),
+        ("parent_memory_ref", "memory:" + "x" * 101),
         ("parent_memory_ref", "memory:missing"),
         ("depth", False),
         ("depth", 0),
@@ -742,6 +744,7 @@ def test_malformed_first_branch_funnel_is_reported(planned):
         ("spent_steps", "4"),
         ("selected_heroes", "asset:p01"),
         ("selected_heroes", [False]),
+        ("selected_heroes", ["asset:" + "x" * 101]),
     ],
 )
 def test_malformed_targeted_payload_is_refused_before_payment(planned, field, value):
@@ -910,10 +913,22 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
         payload=payload,
         max_attempts=4,
     )
+    refusals = []
+
+    def recording(handler):
+        def run_and_record(job):
+            try:
+                return handler(job)
+            except ApiError as error:
+                refusals.append((error.code, error.status, error.retryable))
+                raise
+
+        return run_and_record
+
     monkeypatch.setitem(
         registry._handlers,
         operation,
-        l3_targeted.make_targeted_handler(make_completer(transport=transport)),
+        recording(l3_targeted.make_targeted_handler(make_completer(transport=transport))),
     )
     assert runner.execute(row.pk) == Status.FAILED
     row.refresh_from_db()
@@ -930,7 +945,7 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
     monkeypatch.setitem(
         registry._handlers,
         operation,
-        l3_targeted.make_targeted_handler(make_completer(transport=again)),
+        recording(l3_targeted.make_targeted_handler(make_completer(transport=again))),
     )
     jobs.retry(book.trip, row.pk)
     row.refresh_from_db()
@@ -941,6 +956,10 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
         None,
     )
     assert row.attempts == 2
+    assert refusals == [
+        ("invalid_contract", 422, False),
+        ("attempts_exhausted", 422, False),
+    ]
     assert again.requests == []
     assert ModelCall.objects.filter(job=row).count() == 2
     assert not Plan.objects.filter(trip=book.trip, kind="branch", status="accepted").exists()
@@ -952,7 +971,8 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
 
 
 @pytest.mark.parametrize("before", ("initial", "repair"))
-def test_earlier_job_appears_after_snapshot(gateway_planned, before):
+@pytest.mark.parametrize("operation", ("l3", "l4", l3_targeted.TARGETED_OPERATION))
+def test_earlier_job_appears_after_snapshot(gateway_planned, before, operation):
     from tests.test_gateway_completer import NOT_JSON
     from tests.test_gateway_transport import Scripted, answer
     from travelbook.gateway.completer import make_completer
@@ -961,6 +981,8 @@ def test_earlier_job_appears_after_snapshot(gateway_planned, before):
     book = gateway_planned
     row = row_of(book, branch_payload(book))
     earlier = row_of(book, branch_payload(book, goal="Earlier live job"))
+    earlier.operation = operation
+    earlier.save(update_fields=["operation"])
     now = timezone.now()
     row.started_at = now
     row.save(update_fields=["started_at"])
@@ -995,7 +1017,7 @@ def test_earlier_job_appears_after_snapshot(gateway_planned, before):
     assert not Plan.objects.filter(trip=book.trip, kind="branch").exists()
 
 
-@pytest.mark.parametrize("value", (None, 42, False, [], "memory:" + "x" * (ID_MAX_LENGTH + 1)))
+@pytest.mark.parametrize("value", (None, 42, False, [], "memory:" + "x" * 101))
 def test_branch_reference_parsers_refuse_invalid_type_or_length(value):
     with pytest.raises(ValueError):
         Ref.parse(value)
@@ -1004,8 +1026,11 @@ def test_branch_reference_parsers_refuse_invalid_type_or_length(value):
 
 
 def test_branch_reference_parsers_accept_maximum_length():
-    value = "memory:" + "x" * ID_MAX_LENGTH
-    assert len(value) <= REF_MAX_LENGTH
+    # The wire contract permits 100 identifier characters, not 101.
+    assert ID_MAX_LENGTH == 100
+    assert REF_MAX_LENGTH == 112
+    value = "memory:" + "x" * 100
+    assert len(value) == 107
     assert str(Ref.parse(value)) == value
     assert l3.Scope.of("memory", value).ref == value
 
@@ -1028,3 +1053,51 @@ def test_targeted_payload_accepts_positive_boundaries(planned):
     result = l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
     assert result["funnel_local_id"] == BRANCH
     assert len(gateway.answers) == 1
+
+
+@pytest.mark.parametrize("kind", ("memory", "topic", "funnel", "asset"))
+def test_branch_reference_parser_contract_limits(kind):
+    value = f"{kind}:" + "x" * 100
+    assert str(Ref.parse(value)) == value
+    with pytest.raises(ValueError):
+        Ref.parse(value + "x")
+    if kind in ("memory", "topic"):
+        assert l3.Scope.of(kind, value).ref == value
+        with pytest.raises(ValueError):
+            l3.Scope.of(kind, value + "x")
+
+
+@pytest.mark.parametrize("snapshot_includes_foreign", (False, True))
+def test_targeted_parent_must_resolve_in_its_own_trip(
+    planned, monkeypatch, snapshot_includes_foreign
+):
+    another = trips.create_trip(planned.trip.owner, language="ru", consent=True)
+    foreign = Book(another).begin()
+    memory = foreign.remember()
+    parent = foreign.aliases["memory:m01"]
+    assert memory.trip_id == another.pk
+    assert another.pk != planned.trip.pk
+    assert parent != planned.aliases["memory:m01"]
+
+    if snapshot_includes_foreign:
+        # Membership alone is not the ownership fence: independently check
+        # the parent even if a future snapshot producer broadens its inputs.
+        snapshot = planning.snapshot
+
+        def contaminated(*args, **kwargs):
+            found = snapshot(*args, **kwargs)
+            return replace(found, memories=found.memories | {parent})
+
+        monkeypatch.setattr(planning, "snapshot", contaminated)
+
+    payload = branch_payload(planned)
+    payload["parent_memory_ref"] = parent
+    row = row_of(planned, payload)
+    gateway = Gateway(branch_answer(planned))
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
+
+    assert (caught.value.code, caught.value.status) == ("branch_input", 422)
+    assert gateway.calls == 0
+    assert not Plan.objects.filter(trip=planned.trip, kind="branch", status="accepted").exists()

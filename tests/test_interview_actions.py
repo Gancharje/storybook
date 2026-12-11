@@ -1808,6 +1808,14 @@ def test_invitation_version_is_a_safe_integer(planned, kind, digest, expected, m
         ("create_funnel", "target_ref", False, "unknown_target", None),
         ("create_funnel", "target_ref", "memory:" + "x" * 101, "unknown_target", None),
         ("create_funnel", "replace_unstarted_funnel_ref", 0, "unknown_target", None),
+        (
+            "create_funnel",
+            "replace_unstarted_funnel_ref",
+            "funnel:" + "x" * 101,
+            "unknown_target",
+            None,
+        ),
+        ("create_funnel", "parent_memory_ref", "memory:" + "x" * 101, "unknown_target", None),
         ("create_funnel", "new_goal", "x" * 501, "invalid_text", None),
         ("create_funnel", "new_goal", "A goal\u200b", "invalid_text", "U+200B"),
         ("create_funnel", "new_goal", "\x0b", "invalid_text", "U+000B"),
@@ -1849,6 +1857,7 @@ def test_malformed_action_is_refused_before_any_effect(
         return (
             session.steps_displayed,
             session.steps_reserved,
+            session.funnels_started,
             session.branches_started,
             session.branch_depth,
             session.extra_steps_started,
