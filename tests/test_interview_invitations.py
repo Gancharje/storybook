@@ -225,3 +225,27 @@ def test_explicit_invitation_answer_is_outside_voluntary_quota(planned, kind, en
         services.story, "invalid_input", 422, planned.trip,
         text="Over quota again.", idempotency_key=new_key(),
     )
+
+
+@pytest.mark.parametrize(
+    "identity",
+    (
+        {"interaction_id": None},
+        {"question_version": None},
+        {"interaction_id": None, "question_version": None},
+        {"interaction_id": None, "question_version": 1},
+        {"interaction_id": "some-id", "question_version": None},
+    ),
+)
+def test_story_rejects_explicit_null_invitation_identity(planned, identity):
+    shown = invitation(planned)
+    client = api(planned.trip.owner)
+    path = STORY.format(trip=planned.trip.pk)
+    before = Answer.objects.filter(trip=planned.trip).count()
+    response = post(
+        client, path, {"text": "My words.", **identity}, key=new_key()
+    )
+    assert (response.status_code, response.json()["code"]) == (422, "invalid_input")
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+    assert Invite.objects.get(pk=shown["interaction_id"]).answer_id is None
+    assert current(planned) == shown
