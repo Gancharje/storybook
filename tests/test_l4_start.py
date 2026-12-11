@@ -58,7 +58,8 @@ def test_a_blank_runware_model_l4_ends_the_start_with_nothing_registered_for_l4(
         pytest.raises(ValueError, match="RUNWARE_MODEL_L4"),
     ):
         apps.get_app_config("interview").ready()
-    assert "l4" not in job_registry.registered()
+    # The plan's registration stands: the start ended on ``l4`` alone.
+    assert sorted(job_registry.registered()) == ["l3"]
 
 
 @override_settings(LLM_MODE="offline", L4_INPUT_TOKENS=1)

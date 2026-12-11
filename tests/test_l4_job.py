@@ -1236,15 +1236,17 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
     nothing (3), and one whose lease ran out holds nothing (4) -- that same
     row with its lease written in the future again holds the road (5, the
     one positive: the rows were real holders). The asked job itself holds
-    nothing (6), an id that is no row holds nothing (7).
+    nothing (6), an id that is no row holds nothing (7), and the same-trip
+    job that started AFTER the asked one holds nothing either, live (8).
 
     The read is the table of the road of the job the read is about -- the
     asked job -- and every row of the table is a row the RUNNER claimed,
     with its own moment after one reading of the clock: the rows were made
-    first, then each claim a millisecond apart, the asked job's LAST, so
-    the starts are ordered by the claims and each lease runs from its own
-    claim's moment (sixty seconds; the table stays inside them). A row
-    nobody claimed has no ``started_at`` and proves nothing."""
+    first, then each claim a millisecond apart, the asked job's after every
+    one but the later job's (8), so the starts are ordered by the claims
+    and each lease runs from its own claim's moment (sixty seconds; the
+    table stays inside them). A row nobody claimed has no ``started_at``:
+    it reads no road, whoever runs (9), and proves nothing as a holder."""
     stranger = trips.create_trip(
         get_user_model().objects.create_user("stranger-of-l4", password="a passphrase for a test"),
         language="ru",
@@ -1263,19 +1265,28 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
             **given,
         )
 
-    # Every row is made first; the asked job is claimed LAST.
+    # Every row is made first; the asked job is claimed after every one but
+    # the job that starts after it.
     stranger_live = row(trip=stranger, revision=stranger.current_revision)
     other_op = row(operation="l3")
     to_end = row()
     lease_back = row()
     asked = row()
+    later = row()
     now = timezone.now()
+    # Row 9, before any claim: the asked job exists and was never claimed --
+    # it reads no road while nothing runs.
+    assert l4_job.another_extraction_in_flight(book.trip, asked.pk) is False
     assert runner.claim(stranger_live.pk, now=now + timezone.timedelta(milliseconds=1)) is not None
     assert runner.claim(other_op.pk, now=now + timezone.timedelta(milliseconds=2)) is not None
     held_ended = runner.claim(to_end.pk, now=now + timezone.timedelta(milliseconds=3))
     assert held_ended is not None
+    # Row 9, once more: the same-trip job that started before runs, and the
+    # asked job, not claimed yet, still reads no road.
+    assert l4_job.another_extraction_in_flight(book.trip, asked.pk) is False
     assert runner.claim(lease_back.pk, now=now + timezone.timedelta(milliseconds=4)) is not None
     assert runner.claim(asked.pk, now=now + timezone.timedelta(milliseconds=5)) is not None
+    assert runner.claim(later.pk, now=now + timezone.timedelta(milliseconds=6)) is not None
     # Row 3: the same-trip job that started before the asked job ends.
     assert runner.finish(held_ended, {}) == Status.SUCCEEDED
     # Row 4: the lease of a same-trip job runs out (written in the past;
@@ -1283,10 +1294,10 @@ def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
     Job.objects.filter(pk=lease_back.pk).update(
         lease_expires_at=now - timezone.timedelta(seconds=1)
     )
-    # Rows 1, 2, 3, 4, 6: nothing of the trip and of the operation holds
+    # Rows 1, 2, 3, 4, 6, 8: nothing of the trip and of the operation holds
     # the road -- the stranger's live job is of another trip, the live job
-    # of another operation, the same-trip job ended, the lease ran out, and
-    # the asked job itself.
+    # of another operation, the same-trip job ended, the lease ran out, the
+    # asked job itself, and the same-trip job that started AFTER it, live.
     assert l4_job.another_extraction_in_flight(book.trip, asked.pk) is False
     # Row 5, the one positive: the same row whose lease ran out holds the
     # road again with its lease written in the future -- the rows were real
@@ -1350,9 +1361,13 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     )
     # No reconciler: the service's own ``retry`` asks the second again, from
     # its failed row, and the handler's read frees the road by the lease
-    # alone -- the first stays RUNNING under an expired lease.
+    # alone -- the first stays RUNNING under an expired lease, and that is
+    # what the handler's read sees.
     from travelbook.jobs import services as jobs
 
+    first_row = Job.objects.get(pk=first.pk)
+    assert first_row.status == Status.RUNNING
+    assert first_row.lease_expires_at < timezone.now()
     assert jobs.retry(book.trip, second.pk) is not None
     assert runner.execute(second.id) == Status.SUCCEEDED
     assert gateway.calls == 1
