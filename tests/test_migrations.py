@@ -10,6 +10,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.db import IntegrityError, connection
 from django.db.migrations.executor import MigrationExecutor
+from django.utils import timezone
 
 from travelbook.interview.models import Plan
 from travelbook.trips import services as trips_services
@@ -482,3 +483,39 @@ def test_populated_interview_migrations_preserve_0012_records(trip, with_branch)
         call_command("migrate", "interview", verbosity=0)
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_historical_stop_evidence_is_stamped_generation_one(trip):
+    """Pin the requested generation-one migration for historical stop evidence."""
+    predecessor = "0016_remove_plan_interview_plan_branch_and_more"
+    revision = trips_services.revision_in_force(trip)
+    stopped_at = timezone.now()
+    call_command("migrate", "interview", predecessor, verbosity=0)
+    try:
+        old = migration_state(predecessor)
+        session = old.get_model("interview", "Session").objects.create(
+            trip_id=trip.pk, status="stopped", stopped_at=stopped_at
+        )
+        answer = old.get_model("interview", "Answer").objects.create(
+            trip_id=trip.pk,
+            revision_id=revision.pk,
+            session_id=session.pk,
+            kind="story",
+            status="answered",
+            option_ids=[],
+            text="Words given during the first stop.",
+            given_while_stopped=True,
+            idempotency_key="historical-stop-story",
+            request_hash="d" * 64,
+        )
+        call_command("migrate", "interview", verbosity=0)
+        new = migration_state("0017_dispatch_replaced_funnel")
+        kept_session = new.get_model("interview", "Session").objects.get(pk=session.pk)
+        kept_answer = new.get_model("interview", "Answer").objects.get(pk=answer.pk)
+        assert (kept_session.status, kept_session.stopped_at) == ("stopped", stopped_at)
+        assert kept_answer.given_while_stopped is True
+        assert kept_answer.text == answer.text
+        assert (kept_session.stop_generation, kept_answer.stop_generation) == (1, 1)
+    finally:
+        call_command("migrate", "interview", verbosity=0)

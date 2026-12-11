@@ -2217,11 +2217,20 @@ def test_branch_transfer_restores_waiting_state_before_failure_release(
         return None
 
     def observe_release(row, session, code):
-        session.refresh_from_db()
-        assert (session.steps_reserved, session.extra_steps_started) == (0, 4)
+        persisted = type(session).objects.get(pk=session.pk)
+        live_counters = (
+            session.steps_displayed, session.steps_reserved,
+            session.branches_started, session.extra_steps_started,
+        )
+        persisted_counters = (
+            persisted.steps_displayed, persisted.steps_reserved,
+            persisted.branches_started, persisted.extra_steps_started,
+        )
+        assert live_counters == persisted_counters == (0, 0, 1, 4)
         assert actions.waiting_branch_steps(session) == 4
-        assert services.admits(limits, session, steps=6)
-        assert not services.admits(limits, session, steps=7)
+        for found in (session, persisted):
+            assert services.admits(limits, found, steps=6)
+            assert not services.admits(limits, found, steps=7)
         observed.append(code)
         return release(row, session, code)
 
