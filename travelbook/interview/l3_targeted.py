@@ -417,6 +417,7 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                     # written by this worker; the delivery that comes after
                     # carries the branch on.
                     return _result_of(stopped="lease_lost")
+
                 def still_held(held_job: Job) -> None:
                     # The gateway asks before every paid attempt, including repair.
                     trips.revision_in_force(trip, expected_revision=held_job.revision)

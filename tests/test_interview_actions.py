@@ -1828,7 +1828,8 @@ def test_malformed_action_is_refused_before_any_effect(planned, targeted, kind, 
 @pytest.mark.django_db(transaction=True)
 def test_branch_count_boundary_is_independent(planned, targeted):
     cap_revision(planned, max_extra_steps=20, max_branch_depth=5)
-    targeted(Gateway(ApiError("budget_exhausted", "The budget has no room.", 429)))
+    paused = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(paused, paused))
     # These are reservations, not three completed branches: the count limits
     # started AND reserved branches, independently of their extra steps.
     for index in range(3):
@@ -1858,9 +1859,9 @@ def test_branch_count_boundary_is_independent(planned, targeted):
 
     session = session_of(planned)
     assert (session.branches_started, session.extra_steps_started) == (2, 8)
-    assert Job.objects.filter(
-        trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
-    ).count() == 2
+    assert (
+        Job.objects.filter(trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION).count() == 2
+    )
 
 
 @pytest.mark.parametrize("boundary", ("clarifications", "extra_steps"))
