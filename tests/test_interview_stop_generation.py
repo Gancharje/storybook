@@ -10,10 +10,10 @@ from tests.l2 import runs_the_handler
 from tests.test_interview_actions import branch_action, memory_ref, propose
 from tests.test_interview_actions import planned as planned
 from tests.test_interview_actions import targeted as targeted
-from tests.test_interview_kit import current, refused, session_of
+from tests.test_interview_kit import current, new_key, refused, say, session_of
 from tests.test_l3_branch import branch_answer
 from travelbook.interview import actions, services
-from travelbook.interview.models import Dispatch, Invite
+from travelbook.interview.models import Answer, Dispatch, Extraction, Interaction, Invite, Session
 from travelbook.jobs.models import Job
 
 pytestmark = [pytest.mark.django_db, runs_the_handler]
@@ -85,3 +85,140 @@ def test_terminal_job_releases_even_a_cached_branch_funnel(planned, targeted, en
     assert Invite.objects.filter(dispatch=holder).count() == 1
     assert session_of(planned).extra_steps_started == 0
     assert not funnel.interactions.exists()
+
+
+# --- Stop generations ------------------------------------------------------------
+
+
+def extract_finish(book, payload):
+    """Run L4 for precisely the boundary being tested, with a fallback too."""
+    response = mine.response(
+        act=mine.action("finish_interview"), fallbacks=[mine.action("invite_story")]
+    )
+    result = mine.run(book.trip, payload, Gateway(response))
+    (entry,) = result["extractions"]
+    return Extraction.objects.get(pk=entry["extraction_id"])
+
+
+def story_boundary(book, *receipts):
+    refs = {f"answer:{receipt['answer_id']}" for receipt in receipts}
+    payload = mine.payload_of(book)
+    payload["answers"] = [entry for entry in payload["answers"] if entry["ref"] in refs]
+    assert {entry["ref"] for entry in payload["answers"]} == refs
+    return payload
+
+
+@pytest.mark.parametrize("mixed", (False, True), ids=("delayed-during-stop", "mixed"))
+def test_previous_generation_extraction_is_refused_whole(planned, mixed):
+    old = services.story(planned.trip, text="Before stop.", idempotency_key=new_key())
+    payload = story_boundary(planned, old)
+    services.stop(planned.trip)
+    if mixed:
+        services.resume(planned.trip)
+        fresh = services.story(planned.trip, text="After resume.", idempotency_key=new_key())
+        payload = story_boundary(planned, old, fresh)
+    extraction = extract_finish(planned, payload)
+    assert extraction.status == "applied"
+    assert set(extraction.answer_refs) == {entry["ref"] for entry in payload["answers"]}
+    assert not Dispatch.objects.filter(extraction=extraction).exists()
+    if not mixed:
+        assert session_of(planned).status == "stopped"
+        assert current(planned.trip) is None
+        services.resume(planned.trip)
+
+    shown = current(planned.trip)
+    assert shown is not None
+    assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
+    dispatch = Dispatch.objects.get(extraction=extraction)
+    assert dispatch.position is None
+    assert dispatch.refusals == [
+        {"index": 0, "type": "finish_interview", "code": "after_stop"},
+        {"index": 1, "type": "invite_story", "code": "after_stop"},
+    ]
+    extraction.refresh_from_db()
+    assert extraction.status == "applied"
+    assert set(extraction.answer_refs) == {entry["ref"] for entry in payload["answers"]}
+    assert Answer.objects.filter(pk=old["answer_id"]).exists()
+    assert not Invite.objects.filter(trip=planned.trip).exists()
+
+    # A later extraction covering only newly given words remains eligible.
+    receipt = services.story(planned.trip, text="A fresh boundary.", idempotency_key=new_key())
+    eligible = extract_finish(planned, story_boundary(planned, receipt))
+    assert current(planned.trip) is None
+    assert Dispatch.objects.get(extraction=eligible).position == 0
+
+
+def test_fresh_extraction_after_resume_uses_current_generation(planned):
+    services.stop(planned.trip)
+    services.resume(planned.trip)
+    receipt = services.story(planned.trip, text="Fresh words.", idempotency_key=new_key())
+    extraction = extract_finish(planned, story_boundary(planned, receipt))
+    assert current(planned.trip) is None
+    dispatch = Dispatch.objects.get(extraction=extraction)
+    assert (dispatch.position, dispatch.refusals) == (0, [])
+    answer = Answer.objects.get(pk=receipt["answer_id"])
+    assert answer.stop_generation == session_of(planned).stop_generation == 1
+    assert not answer.given_while_stopped
+    services.stop(planned.trip)
+    assert session_of(planned).stop_generation == 1  # finished is not stopped
+
+
+def test_stop_generation_stamps_every_answer_creation_path(planned):
+    old = services.story(planned.trip, text="Before stop.", idempotency_key=new_key())
+    shown = current(planned.trip)
+    assert session_of(planned).stop_generation == 0
+    services.stop(planned.trip)
+    services.stop(planned.trip)
+    assert session_of(planned).stop_generation == 1
+    during = services.story(planned.trip, text="While stopped.", idempotency_key=new_key())
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 1
+    after = services.story(planned.trip, text="After resume.", idempotency_key=new_key())
+    receipt = say(planned, shown, option_ids=["k1_taste"])
+    for kept, generation, stopped in (
+        (old, 0, False),
+        (during, 1, True),
+        (after, 1, False),
+        (receipt, 1, False),
+    ):
+        answer = Answer.objects.get(pk=kept["answer_id"])
+        assert (answer.stop_generation, answer.given_while_stopped) == (generation, stopped)
+    services.stop(planned.trip)
+    assert session_of(planned).stop_generation == 2
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 2
+
+
+def test_first_stop_creates_generation_one(trip):
+    assert not Session.objects.filter(trip=trip).exists()
+    services.stop(trip)
+    services.stop(trip)
+    assert Session.objects.get(trip=trip).stop_generation == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_deferred_fallback_rechecks_stop_generation(planned, targeted, monkeypatch):
+    targeted(Gateway(branch_answer(planned)))
+    extraction = propose(
+        planned, branch_action(planned), fallbacks=[mine.action("finish_interview")]
+    )
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    holder = Dispatch.objects.get(extraction=extraction)
+    # Force a waiting row to survive the stop so the independent execution
+    # fence, rather than normal stop invalidation, must refuse its fallback.
+    with monkeypatch.context() as patch:
+        patch.setattr(actions, "invalidate_for_stop", lambda session: None)
+        services.stop(planned.trip)
+    services.resume(planned.trip)
+    holder.job.delete()
+
+    shown = current(planned.trip)
+    assert shown is not None
+    holder.refresh_from_db()
+    assert holder.position is None
+    assert holder.invalidated
+    assert holder.refusals[-1] == {
+        "index": 1, "type": "finish_interview", "code": "after_stop"
+    }
+    assert session_of(planned).status == "open"
+    assert session_of(planned).extra_steps_started == 0
