@@ -11,6 +11,7 @@ from tests.test_interview_actions import branch_action, memory_ref, propose
 from tests.test_interview_actions import planned as planned
 from tests.test_interview_actions import targeted as targeted
 from tests.test_interview_kit import current, new_key, refused, say, session_of
+from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_l3_branch import branch_answer
 from travelbook.interview import actions, services
 from travelbook.interview.models import Answer, Dispatch, Extraction, Interaction, Invite, Session
