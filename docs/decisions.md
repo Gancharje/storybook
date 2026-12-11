@@ -3523,300 +3523,119 @@ the page's and the session's -- one rule for the two is owed from `main`.
 
 ## ADR-0044 — PR-14: the dispatch of the stored actions, the branches, and the counters they take
 
-*Status: accepted (PR-14)*
+*Status: provisional (draft PR #46; merge gate not yet satisfied).*
 
-Read this record in two parts. Items 1–8 and the passages between them
-are the pre-integration lane, its items trued to the present tense of this
-head -- the branch's handler lives in `travelbook.interview.l3_targeted`,
-the plan is `travelbook.interview.planning`'s, and the migrations are the
-interview app's `0013`–`0016`, where the lane's were `0004`/`0005` and the
-knowledge app's `0007`/`0008`; the last passage, the move onto `main` of
-2026-12-11, is what holds on this head. Where an earlier passage and the
-last one differ, the last one is the truth.
-**Context.** PR-13 keeps the action an extraction proposes and the fallbacks
-to take instead; nothing executes them. The interview has to take one, under
-the budget the revision keeps -- branches (2), depth (2), extra steps (10),
-clarifications (2), and the global forty -- without spending twice under a
-reload or two tabs, without walking past a branch it asked for, and without
-letting anything a stop has overtaken show itself after the stop.
+**Context.** PR-13 keeps the action and fallbacks of an extraction without
+executing them. PR-14 executes them under the revision's budget, with one
+current screen, safe command replay, and a stop fence. No semantic decision
+is added to the code.
 
-**Decision.**
+**Decision at the implementation head `66b187c8` (2026-12-11).**
+The record at `655adb1a` is historical, not a proof of this head. The
+subsequent review identified gaps in H1–H5 and their tests. The fixes and
+commit-specific evidence are in [PR-14 evidence](evidence/pr-14/README.md).
+The following describes the implemented contract, not exhaustive
+verification of every interleaving or refusal.
 
-1. Where the dispatch lives, and when it acts. `interview.actions` is the
-   service; `interview.services.interaction` calls it in the transaction that
-   holds the locks of the trip and of the session -- the same locks every
-   write of the session takes, so two turns (two screens, two fetches) are
-   taken one after the other and the second finds what the first did. The
-   dispatch takes at most one item of one extraction: the action first, then
-   its fallbacks in their order; the oldest extraction that has no row yet is
-   the one taken, once (`interview.Dispatch`, one row per extraction, the
-   database refusing a second). The row is the trace: which item was taken
-   (`position`, `kind`, `action`, `target_ref`), and why every other was
-   refused -- the code alone, never a provider's words.
-2. The turn. Between what is shown and what comes next the dispatch may
-   execute; an invitation that waits for a moment with nothing shown, or a
-   branch whose funnel is still being made, holds the turn: the walk yields
-   (`_next_prompt` displays nothing and finishes nothing while a dispatch
-   holds it) and the next fetch takes it. A prompt that waits is served
-   first: `interaction` answers it before it decides that a branch holds the
-   turn, so a branch proposed while a question waits locks nothing -- the
-   dispatch holds its turn and is taken at the next fetch that has nothing
-   waiting -- and what the dispatch itself closed (a skipped stage, a
-   finished interview) is read again after the dispatch and is not served.
-   An invitation is displayed once and counted once, with its own row
-   (`interview.Invite`: exactly what was shown, its digest and its version,
-   written once; the words the person gives afterwards -- through `story()`,
-   which counts as no question -- are its answer, written once with the
-   moment) and is never shown again after the turn it took; the story form
-   itself stays available as it always was. A branch that waits is answered
-   409 `branch_pending` -- only for a session with no prompt waiting, and
-   raised after the transaction has committed, so that the refusal never
-   rolls back what the branch reserved.
-3. The actions. `finish_interview` ends the interview: a prompt that waited is
-   stale for good, the reservations never shown are released, and everything
-   answered stays. `switch_funnel` makes the walk's next funnel the one named
-   -- it must stand in one of the plan's orders, have never been displayed,
-   show something, and not stand in the way of what a branch replaced or a
-   close removed; on `main` it takes its funnel from the plan in force,
-   never from a branch that shares the local id (the lows round). `close_topic`
-   has the walk pass the unstarted funnels of the topic over from then on.
-   `continue_funnel` is recorded; `skip_stage` passes the prompt that waits
-   over for good, as a prompt of a re-plan is, and gives no step back -- the
-   prompt was displayed, and a prompt that was shown counts as shown; what is
-   released are the reserved steps that were never shown, as at a re-plan.
-   `invite_story` takes no step of the extra budget -- the display counts
-   against the global budget, as every displayed prompt does. `clarify_memory`
-   takes one extra step and one clarification, both checked in one `admits`
-   call under the lock, together with every other counter. What no item of an
-   extraction is allowed here stands on the row as the trace (`position`
-   empty, one refusal naming its index, its type and its code --
-   `unknown_action`, `unknown_target`, `already_started`, `shows_nothing`,
-   `not_in_progress`, `no_question`, `no_parent`, `after_stop`, `cap`,
-   `too_deep`), and holds nothing: the walk goes on at once. One predicate
-   says everywhere what took effect: a row with a position and nothing that
-   took its effect away -- a refused action replaces no root, closes no topic
-   and switches no walk.
-4. The branch. `create_funnel` names a memory parent and a goal of its own --
-   what spec/01 asks a branch to name; the code checks the shape, never
-   whether the goal is worth asking, and their absence is refused
-   (`no_parent`) before anything is reserved. The depth follows the execution
-   parent (spec/01): one below the branch standing over the funnel the
-   extraction's own answers were given in; a branch whose covered answers
-   name no branch's funnel stands one deep. Every counter the branch will
-   spend is reserved in the same transaction: the branch slot, its depth, its
-   four extra steps and the four global steps it will reserve when it starts
-   -- `admits` checks them all at once, so two turns cannot pass the caps
-   together. The targeted call `l3_targeted`
-   (`travelbook.interview.l3_targeted.make_targeted_handler` on this head -- on
-   the lane it was the knowledge module's; the module moved into the
-   interview app with the plan and L4, because it takes the fence of
-   `jobs.services` (`lease_is_ours`, `checkpoint`), which `l3_job` does not)
-   is sent the branch's goal and its memory parent and plans the branch as
-   its own accepted plan: versioned, written once, known by its input and
-   versions like any plan -- and nobody's plan in force, superseding nothing:
-   the interview runs on. The registration is the interview app's, which
-   hands the MAKER of the completer -- the completer is built once, at the
-   first branch job, in a worker -- and the start's `ready` registers the
-   operation `l3_targeted` beside the handler of the plan and the extraction.
-   What a branch plan is known by carries the goal and the memory parent the
-   dispatch asked it under (spec/01): two branches about one scope whose
-   goals differ are two calls and two plans, each asking the person something
-   of its own. The plan carries the mark only `apply_branch` writes (`kind`
-   `branch`, with `branched_from`, the plan of the trip it departed from);
-   what is in force, what the page reads (`latest`, `overview`, `_why`) and
-   what a later plan supersedes are the plans of the whole trip alone. A
-   failed targeted attempt is stamped as a branch too -- a row that names no
-   plan it departed from, for its call was never the plan of the trip
-   (`record_failure` writes the mark), and what `_why` names for the page is
-   a failure on the plans of the whole trip alone. The database's
-   `interview_plan_branch` constraint (migration `0016` on this head) keeps
-   the two rules: an accepted branch names the plan it departed from, a root
-   names none, a failed targeted attempt is the branch that names none, and
-   no third kind; a store that arrives while the trip has no plan in force is
-   refused with a name (`branch_without_plan`) before it writes. A branch
-   funnel is refused a local id the plan in force already holds
-   (`branch_local_id`), and `funnel:<id>` names the branch's own funnel even
-   when a later plan takes the same name. The input the trip has moved from --
-   a hero whose photo is gone -- refuses the call with a name
-   (`branch_input`) before anything is sent; the absence of the scope, the
-   goal or the parent in the job's payload is the same named 422, and the job
-   fails once, for the runner does not retry it. The plan in force is sent
-   along as `current_plan`, so a branch is planned as something new. What a
-   branch may hold beyond the contract of L3 -- exactly one funnel, about the
-   scope the dispatch named, no trip context, no backlog -- is checked before
-   anything is written, so the one repair hears it (`planning.branch_problems`);
-   it is stored through `planning.apply_branch`, the mirror of `apply`
-   without a predecessor.
-5. The branch's turn and its end. When the call has answered, the branch's
-   funnel takes the turn before the plan's next funnel and is walked
-   (`start_funnel` with `branch=True`: no `funnels_started`, no place in the
-   plan's order -- its counters were reserved when the dispatch asked); its
-   first prompt carries the `remaining` the state would answer and names the
-   branch as a branch, and every prompt after the first does too. A funnel of
-   a branch that already holds interactions is never started again: the plan
-   answered a second, identical ask with the funnel the person was asked
-   about once, and the branch gives up (`already_started`) -- what it
-   reserved is given back and the next fallback is taken. The extra steps its
-   stages never used are given back when its funnel ends -- and when a re-plan
-   takes the session away from a branch in progress, as its end would. A job
-   that has ended for good -- failed with no retry left to wait for, canceled,
-   stale -- gives the slot and the steps back, and the same extraction takes
-   its next fallback here, under the lock: the dispatch is valid again (a row
-   with a position and nothing that took its effect away), an invitation
-   fallback stays waiting and is shown once, a fallback branch holds its
-   reservation from the turn that asks for it and names a goal of its own --
-   `jobs.retry` is asked only for a job a stop canceled, a final failure
-   keeps its verdict, and an identical fallback is refused on the trace with
-   no new attempt -- and the branch's own refusal stands on the trace once,
-   before what the fallbacks did. A job that waits -- queued, running, done,
-   paused for a person, failed with the retry the runner has already
-   scheduled -- keeps the dispatch waiting, and the retry reaches the branch;
-   a paused job holds the interview on the waiting screen until a person
-   resumes it, and the 409 `branch_pending` carries the job's status in its
-   details. A budget that closed while the call was in the air does the same
-   at the start. The branch's job takes the fence of the runner as the
-   extraction's job does: `jobs.lease_is_ours` before the call is paid for
-   and before the answer is written, and what the call answered is kept with
-   the job (`jobs.checkpoint`) before it is applied -- a delivery that comes
-   after a crash between the call and the commit asks once and pays once. A
-   replacement (`replace_unstarted_funnel_ref`) names an unstarted root of
-   the plan in force; the branch walks in its stead, the root is never
-   displayed, the steps it would have taken leave the count the screen shows
-   (`_remaining`), and the branch still counts against `max_extra_branches`.
-6. A stop beats what waited. `stop()` invalidates what the dispatch holds: an
-   invitation that never was displayed is never shown, a branch that never
-   started gives its reservation back and its job is canceled -- nothing is
-   paid for a funnel nobody will be asked about -- and the session keeps the
-   moment of the stop and, on `resume()`, of the resume. The extraction of
-   words the person gave while the session was stopped still runs; the action
-   it proposes is refused whole (`after_stop`) -- decided where the words were
-   stored, `story()` reading the session under the lock as it was at that
-   moment and writing the mark on the answer, never by readings of the clock
-   at the dispatch: the words are stored, nothing of the interview is
-   reopened for them, and nothing it asks for is displayed.
-7. Locks and money. One order everywhere: the trip's row, then the session's;
-   a job row through `jobs.cancel`, which takes the trip's row again in
-   the same transaction and then the job's -- and through `jobs.enqueue` and
-   `jobs.retry` when the dispatch asks for the branch's call, both under the
-   same order. No lock is held across a paid call: the targeted call is a job
-   of the runner, and the dispatch only asks for it -- through
-   `jobs.enqueue`, and through `jobs.retry` for a job a stop canceled, never
-   after a final failure. Check first, pay second: the caps are checked
-   before the job exists, the branch's handler asks `jobs.lease_is_ours`
-   before it pays and keeps what it paid for with `jobs.checkpoint` before it
-   writes, a job that was canceled or lost its lease pays nothing, and what
-   cannot be made any more is given back before the next fallback is taken.
-8. What is not done. No heuristic judges what an action means; whether a
-   branch's goal is promising is the model's proposal, checked for its shape
-   only. No extra interview is added to fill a layout. An invitation is not
-   repeated and cannot block the walk; the state document gained no member
-   for the waiting state -- the page learns it from the 409, as it learns the
-   barriers. A skipped or refused position of the budget is a fact on the
-   trace's row, and no prompt is rewritten after it was shown.
+1. Dispatch is serialized under trip and session locks, with one row per
+   extraction. The selected position and ordered refusals remain traceable.
+   A refused action has no replacement or closure effect. A deferred
+   switch is revalidated against its exact plan, funnel and revision;
+   superseded switches do not return. Terminal holders, including those
+   with a cached funnel, release their reservation once and try the
+   remaining fallbacks in order. A waiting fallback selected by a refused
+   switch is processed in the same fetch, without taking another extraction.
+2. Global admission includes displayed steps, active reservations and
+   waiting branch reservations. Branch slots, depth, extra steps and
+   clarifications are checked together. Replacement names the exact
+   unstarted root, not a reusable local ID; only unshown reservations are
+   released. Starting a branch transfers its reservation rather than
+   charging it twice. The transfer and release tests distinguish global
+   admission from extra-step accounting. A branch cannot interrupt a
+   funnel between its prompts.
+3. The targeted call is a job of `l3_targeted`, registered alongside
+   `l3` and `l4` by `travelbook/interview/apps.py`. Its accepted plan
+   is a branch, with a departure plan; a failed targeted attempt can have
+   no departure. Neither supersedes the root plan. The goal and memory
+   parent distinguish branch inputs. The scope, parent and selected
+   heroes must resolve independently for the trip and revision, not just
+   belong to a supplied snapshot. Branch output has one funnel, no backlog
+   and no trip context. The handler shares the paid-call road, rechecks
+   revision before attempts, and takes the live acquisition fence for
+   checkpoint and application (including failure persistence). Payment,
+   including repair, is outside the locks. The locks are ordered trip,
+   session when needed, then job.
+4. Cancellation cannot undo an issued paid call. A stopped branch must
+   not be applied to the interview. Recovery without repayment requires a
+   successfully persisted, reusable checkpoint; a crash before that
+   checkpoint is not a guarantee of one payment. A separate runner fix
+   (#51, squash `963bfa04`, merged into this branch at `67288eb9`)
+   refuses expired finalization and a claim read that no longer has a live
+   owner. Its production contract is fresh worker tokens per acquisition;
+   explicit reuse and pathological token-prefix truncation remain outside
+   that fix. The contention tests do not establish universal deadlock
+   freedom.
+5. The stop generation is incremented by a real stop, not repeated stop
+   or resume. New answers record their generation and whether they were
+   given while stopped. An extraction containing an older-generation
+   answer or an answer given while stopped may preserve evidence but its
+   action is refused whole, including fallbacks and deferred switches.
+   A voluntary story never resumes the interview.
+6. Invitations and clarifications keep their stored screen on reload,
+   with no further display charge. An explicit answer names both
+   interaction ID and question version; identity, revision and pending
+   status are checked under lock. Ordinary stories do not attach
+   implicitly. Stop, replan and finish invalidate unanswered invitations
+   without refunding displayed steps. Explicit answers are outside the
+   voluntary-story quota. Incomplete or null story identity is 422.
+   Invitation receipt replay precedes stop and stale-revision rejection:
+   identical commands return their first receipt, with the documented
+   live `job_state` reading; a changed body under the same key conflicts.
+   Ordinary question replay after stop remains refused by stop. The page
+   and script submit the shown identity; since `66b187c8`, the form key
+   is derived from invitation ID and question version, stable across
+   reloads and distinct for a new invitation. The nonce regression was
+   demonstrated red at `cf84703b`; final green verification is pending.
+7. Migration paths (all under `travelbook/interview/migrations/`):
+   `0013_dispatch.py`, `0014_answer_given_while_stopped.py`,
+   `0015_plan_branched_from_plan_kind_and_more.py`,
+   `0016_remove_plan_interview_plan_branch_and_more.py` and
+   `0017_dispatch_replaced_funnel.py`. The latter adds the nullable
+   exact replacement FK and both stop-generation fields. There is no
+   replacement or historical generation backfill: zero is exact for
+   pre-PR-14 data, and databases populated by PR-14 before 0017 are
+   unsupported. On reverse, 0017 removes PR-14 branch plans and their
+   branch-only dependent rows before 0016 restores the stricter
+   constraint, detaching surviving references and restoring the named
+   written-once triggers. This is a rollback to the old schema, not a
+   reconstruction of the pre-PR-14 interview. The populated migration
+   test and Lead's reported down/up walk verify the exercised records;
+   they do not prove preservation of arbitrary unsupported data.
 
-**Consequences.** What the tests prove (the fix rounds of the lane, 2026-12-09:
-the second review's R1–R14 and the third round's Z1–Z9, and the round of
-N1–N8): a prompt that waits is served before a branch says wait, before and
-after the call answers, and what the dispatch closed is not served; one
-predicate of an action that took effect, and a refused action replaces no
-root and closes no topic; a dead branch (a job that has ended for good)
-takes each kind of fallback -- switch, close, invitation, branch -- with the
-counters back and the refusal traced once, a fallback branch names a goal of
-its own, and an identical fallback after a final failure is refused with no
-new attempt; a paused branch and a scheduled retry keep the dispatch
-waiting, and the waiting 409 carries the job's status; two branches about
-one scope whose goals differ make two calls and two funnels, a funnel of a
-branch that already holds interactions is never started again
-(`already_started`, the reservation given back); the depth follows the
-execution parent, a real second level is walked and a third refused
-`too_deep` with no row made by hand; the branch plan is marked (`kind`,
-`branched_from`) and `latest` and `overview` read the plans of the whole
-trip only, after a branch and after a failed targeted attempt, which is
-stamped as a branch and is not the failure the page names; the caps hold at
-their defaults -- two branches, ten extra steps, a third clarification and a
-third branch refused `cap`; the stop's order is forced in both directions --
-two sequential scripts, each order proven, and the rows' locks take two
-transactions one after the other; the words given while stopped carry the
-mark written where they were stored, and it survives another stop; a re-plan
-mid-branch releases the branch's unshown extra steps; the branch's prompts
-all name the branch, and the first carries the state's `remaining`; a hero
-whose photo is gone refuses the call with a name before anything is sent,
-the absence of the scope, the goal or the parent is the named 422 and the
-job fails once, a canceled job pays nothing, a checkpointed redelivery asks
-once; a branch funnel is refused the plan's local id; the call is sent the
-goal and the parent; the two constraints of the plan's table have their
-tests, and a store that arrives without the plan in force is refused
-`branch_without_plan`; migration `interview/0013_dispatch` is reversible,
-`resumed_at` is written where the stop was, and an invitation is written
-once (`tests/test_interview_actions.py`, `tests/test_l3_branch.py`, and
-`test_l3_architecture.py` for the maker seam and the fence of the branch's
-module). The lows round (the third review's residual findings, the Lead's
-rulings N1–N8, 2026-12-09, recorded on the lane) adds its own: a stop
-cancels the paused job of a waiting branch and gives its reservation back,
-`after_stop` at the branch's own position on the trace, and the identical
-ask after the resume retries that one row once (proven red first, with the
-two places of the code commented out and restored); `jobs.retry` is asked
-only when the newest dispatch of the job in this session carries that
-`after_stop` at its own position -- a job canceled through the jobs API
-(PR-05) writes the same status and is refused `branch_failed` on the trace,
-with no second paid call; a scope that is there and names nothing is the
-named 422 `branch_input` and the job fails once, not the bare `ValueError`
-of the parser, which the runner would retry; every reader of a branch's
-dispatch filters by the one predicate of an action that took effect, newest
-first, so a re-ask that took no effect is not read as the branch of the
-funnel; `switch_funnel` takes its funnel from the plan in force, never from
-a branch that shares the local id; and `interview/0016` is reversible on an
-empty database. What a rollback means is decided and recorded: roll back the
-code, leave `0016` in place -- its reverse would re-add the stricter
-constraint, which the failed targeted attempts the code writes (rows stamped
-as branches that name no plan they departed from) violate, and such rows can
-neither be removed nor updated while the trip is active. The docker smoke's
-red first run of CI on the first-round head was a timing flake; its re-run
-was green. Left open: whether a waiting branch deserves a member of the state
-document when the page is integrated with the 409, and the shapes the real
-model proposes once a live session runs -- the codes of the trace are the
-place where that shows.
+**Consequences and evidence.** The move by DeepSeek through Runware
+(`aa164d2a`, `0f6530e5`, `1fc39f2f`, `655adb1a`) stopped at
+16:35 MSK with coding spend $1.71. The following round was coded by
+ChatGPT through the GitHub connector, with two independent review chats
+and tests run by the Lead. The FIX FIRST readings at 16:15 and 16:22
+and the design review at 16:51 led to amendments, including refutation
+of half of T4. Subsequent FIX FIRST readings led to further corrections,
+not a blanket claim that every refusal had been tested. The batch
+commits, selectors and reported red/green evidence are in
+`docs/evidence/pr-14/README.md`. The migration rollback and generation
+contract supersede the earlier instruction to leave 0016 in place.
+The historical 425-test proof belongs to the move, not to this head.
 
-**The move onto `main` (2026-12-11).** This passage says what stands on the
-head this pull request is merged from; where an earlier passage of this
-record and this one differ, this one is the truth. The lane wrote on PR-13's
-old head and merged the heads of `main` in as they came; a merge of `main`
-(d1152806, PR-13's squash) into the lane would have conflicted broadly, so
-the lane's own code and tests were applied on `main` instead, as one commit
-(`aa164d2a` on `tb/pr-14-on-main`, 22 files, +5107/−74): `interview/actions.py`
-is the lane's head verbatim (953 lines); `l3_targeted.py` is moved into the
-interview app (the targeted call of L3 plans a branch, and the handler is
-the module's own); `planning`, `l3`, `l3_job`, `l4`, `rules`, `apps`,
-`models` and `services` carry PR-14's deltas onto main's versions; `jobs.services`
-gains `lease_is_ours`, the fence the branch's handler asks before it pays.
-The bridge (`travelbook/interview/bridge.py`) is the one file whose imports
-change when the plan and L4 move to `travelbook.interview`: every module of
-the dispatch imports from there. The lane's `interview/0004` and `0005` and
-the knowledge app's `0007` and `0008` become the interview app's `0013`–
-`0016` after main's `0012`, with the same tables, columns, constraints and
-triggers; the constraint of the branch plan is `interview_plan_branch` here,
-where it was `knowledge_plan_branch` on the lane. The start's `ready` of the
-interview app registers three operations: `l3` the plan, `l4` the
-extraction, and since PR-14 `l3_targeted` the branch, given the maker of the
-completer, never a built one.
+PR-14 remains tested offline. A separate live demonstration refused
+18 of 48 L1 inputs, L2 was cut at 16,000 tokens, and L3–L5 did not run
+live. No live validation of PR-14 follows from it. The page script
+regression uses Node with an adapter of the rendered controls, not a
+full browser. No universal once-only payment, all-refusal coverage or
+universal concurrency guarantee is claimed.
 
-Rules of `main` the lane's base lacked, met on this move: the kit's paid
-calls run outside a transaction, and the budget of the revision in force
-bounds the plan itself -- a plan over the cap of the revision in force is
-out of force (`planning.stale_cause` == `"cap"`), the interview refuses
-before it displays anything (`plan_stale`, 409, `details` carrying the
-cause), and a switch that names a funnel of the stale plan is refused for
-what this call was shown. The carry tests that named the lane's own rules
-were trued to this head (`0f6530e5`, `1fc39f2f`): the tests' assertions
-stand, extended where the head registers more. The proof on this head, one
-pytest process at a time through the lane wrapper on `lane_b14m`: the carry
-files and the files `main` touches -- `test_interview_actions.py` 56,
-`test_l3_branch.py` 30, `test_interview_stop.py` 37, `test_l3_architecture.py`
-9, `test_l3_job.py` with `test_l4_start.py` 56, `test_l4_job.py` 39,
-`test_migrations.py` 8, and `test_interview_budget.py` with
-`test_interview_session.py`, `test_interview_contract.py`,
-`test_l4_records.py` and `test_architecture.py` 190 -- all green, exit 0.
-`ruff check`, `ruff format --check` and `makemigrations --check --dry-run`
-clean on the head. The lane's own evidence is carried into
-`docs/evidence/pr-14/README.md` (sections 1–7), and the move's proof is
-section 8 there.
+**Gate.** PR #46 remains open and draft on
+`tb/pr-14-adaptive-actions`, based on main. The round's earlier items
+are closed by the Lead's checks; nonce verification and green CI on the
+exact merge head remain outstanding. Run #441 on `66b187c8` was in
+progress at the records check, with lint failed and the test job still
+running. The Lead owns lint and merge. Neither this record nor the
+historical green runs substitutes for the final gate.
