@@ -620,9 +620,10 @@ def test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry(
     provider is overloaded -- is a failure of the run: the job ends failed
     and retryable with the retry on the clock, and a failure row stands for
     it. The state keeps the answers merely waiting while the retry is
-    scheduled (``failed == 0``), and counts the four of them failed once
-    nothing is scheduled: the retry in the past with its attempt spent
-    leaves the answers behind a failure."""
+    scheduled (``failed == 0``), and a retry in the PAST keeps them waiting
+    too -- a retry written is a retry scheduled, read as one. Only the
+    row the runner writes with the attempts used up, retry_after None,
+    leaves the four of them behind a failure (``failed == 4``)."""
     gateway = Gateway(
         ApiError(
             "provider_unavailable",
@@ -640,8 +641,15 @@ def test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry(
     assert job.retry_after is not None
     state = l4.extraction_state(book.trip)
     assert (state["pending"], state["failed"]) == (4, 0)
-    # The retry is not on the clock any more; the attempt was spent.
-    Job.objects.filter(pk=job.pk).update(retry_after=None)
+    # A retry written to the PAST is still a retry scheduled -- the answer
+    # keeps waiting (``failed == 0``) until the reconciler hands the job
+    # over and it runs.
+    Job.objects.filter(pk=job.pk).update(retry_after=timezone.now() - timezone.timedelta(seconds=1))
+    state = l4.extraction_state(book.trip)
+    assert (state["pending"], state["failed"]) == (4, 0)
+    # Nothing scheduled now, the attempts spent -- the only row the runner
+    # ever writes with ``retry_after`` None: the four fail.
+    Job.objects.filter(pk=job.pk).update(retry_after=None, attempts=job.max_attempts)
     state = l4.extraction_state(book.trip)
     assert (state["pending"], state["failed"]) == (4, 4)
 
@@ -828,11 +836,13 @@ def test_a_job_delivered_twice_after_the_model_answered_stores_one_extraction(
     registered,
     handed_over,
 ):
-    """A message delivered twice is one job, claimed once (the twin of the
-    plan's delivered-twice test): the second delivery runs nothing and asks
-    nothing -- the extraction the first stored is the only one. The message
-    delivered is the one of the LAST boundary: the story names every
-    answer, so the run covered all five of them."""
+    """(Not the plan's delivered-twice twin: that one is one job claimed
+    once.) Here the second delivery arrives AFTER the first ended -- the
+    job is succeeded, and a succeeded job is nothing to claim: the runner
+    refuses it at the claim, runs nothing and asks nothing. The extraction
+    the first stored is the only one. The message delivered is the one of
+    the LAST boundary: the story names every answer, so the run covered
+    all five of them."""
     gateway = Gateway(mine.response())
     registered(gateway)
     mine.walked(book)
@@ -908,14 +918,13 @@ def test_a_worker_that_dies_between_the_call_and_the_apply_pays_nothing_again(bo
 
 
 def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeypatch):
-    """(N6 of the review) A failure row is true: when the answer the
+    """A failure row is true: when the answer the
     checkpoint kept is refused at the write, the row names the chunk that was
     sent -- by the attempt before it -- and the call that produced it, as the
-    row of a run that was sent names its own. (Lows (c) and (d) of the fix
-    round: the run that dies is staged by a flag that lets the redelivery
-    apply for real -- no ``monkeypatch.undo`` -- and the two failure rows
-    that stand are named, the newest being the refusal, code
-    ``invalid_contract``.)"""
+    row of a run that was sent names its own. The run that dies is staged by
+    a flag that lets the redelivery apply for real -- no
+    ``monkeypatch.undo`` -- and the two failure rows that stand are named,
+    the newest being the refusal, code ``invalid_contract``."""
     from travelbook.jobs import services as jobs
 
     mine.walked(book)
@@ -955,6 +964,9 @@ def test_a_refused_checkpointed_answer_keeps_its_hash_and_its_call(book, monkeyp
     monkeypatch.setattr(l4, "apply", refusing_apply)
     with pytest.raises(ApiError):
         handler(row)
+    # The redelivery asked nothing: the call the first attempt paid is the
+    # only one.
+    assert gateway.calls == 1
     # Two failure rows stand: the attempt that died, and the refusal of the
     # redelivery. The newest is the refusal -- the same hash, the same call.
     assert Extraction.objects.filter(trip=book.trip, status="failed").count() == 2
@@ -1057,6 +1069,8 @@ def test_a_moved_revision_pays_for_no_repair(book):
     # The repair was never asked: the revision moved on before it was paid.
     assert len(transport.requests) == 1
     assert ModelCall.objects.count() == 1
+    # Nothing was stored: the 409 kept no extraction.
+    assert Extraction.objects.filter(trip=book.trip).count() == 0
 
 
 def test_an_answer_kept_under_other_versions_is_asked_again(book, monkeypatch):
@@ -1213,62 +1227,75 @@ def test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_a
 
 def test_only_another_live_extraction_of_the_same_trip_holds_the_road(book):
     """One read decides what holds the road:
-    ``another_extraction_in_flight`` is True only for ANOTHER job of the trip
+    ``another_extraction_in_flight`` answers for the trip and the operation
+    of the job asked about, and is True only for ANOTHER job of the trip
     and of the operation ``l4`` that STARTED BEFORE the job asked about and
-    runs under a lease that has not run out. A job that ended, one whose
-    lease ran out, one of another operation, one of another trip, and the
-    job whose id is given hold nothing. Of two jobs claimed one after the
-    other the claimed order is the order of their ``started_at``: the
-    earlier-started job is held by nothing -- the later-started one started
-    after it and cannot hold the road of the job whose road it holds -- and
-    the later-started job is held by the earlier (True). An id that is no
-    row is held by nothing."""
-    now = timezone.now()
-    lease = now + timezone.timedelta(seconds=60)
+    runs under a lease that has not run out: the stranger's live job holds
+    nothing of this trip (1), the live job of another operation holds
+    nothing (2), the same-trip job that started before and ENDED holds
+    nothing (3), and one whose lease ran out holds nothing (4) -- that same
+    row with its lease written in the future again holds the road (5, the
+    one positive: the rows were real holders). The asked job itself holds
+    nothing (6), an id that is no row holds nothing (7).
 
-    def row(**given):
-        fields = {
-            "trip": book.trip,
-            "revision": book.trip.current_revision,
-            "operation": "l4",
-            "input_hash": uuid.uuid4().hex * 2,
-            "payload": {},
-            "max_attempts": 1,
-            "attempts": 1,
-            "status": Status.RUNNING,
-            "lease_owner": "worker-of-the-test",
-            "lease_expires_at": lease,
-        }
-        return Job.objects.create(**{**fields, **given})
-
-    row(status=Status.SUCCEEDED, lease_owner="", lease_expires_at=None, finished_at=now)
-    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
-    row(lease_expires_at=now - timezone.timedelta(seconds=1))
-    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
-    row(operation="l3")
-    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
+    The read is the table of the road of the job the read is about -- the
+    asked job -- and every row of the table is a row the RUNNER claimed,
+    with its own moment after one reading of the clock: the rows were made
+    first, then each claim a millisecond apart, the asked job's LAST, so
+    the starts are ordered by the claims and each lease runs from its own
+    claim's moment (sixty seconds; the table stays inside them). A row
+    nobody claimed has no ``started_at`` and proves nothing."""
     stranger = trips.create_trip(
         get_user_model().objects.create_user("stranger-of-l4", password="a passphrase for a test"),
         language="ru",
         consent=True,
     )
-    row(trip=stranger, revision=stranger.current_revision)
-    assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
-    itself = row()
-    assert l4_job.another_extraction_in_flight(book.trip, itself.id) is False
-    # Two rows claimed one after the other carry the order of their
-    # ``started_at``: the later-started one is held by the earlier, and the
-    # earlier-started one by nothing -- the later cannot hold the road of
-    # the job that holds it.
-    earlier = row(status=Status.QUEUED, lease_owner="", lease_expires_at=None)
-    later = row(status=Status.QUEUED, lease_owner="", lease_expires_at=None)
-    held_earlier = runner.claim(earlier.id)
-    held_later = runner.claim(later.id)
-    assert held_earlier is not None and held_later is not None
-    assert held_earlier.started_at < held_later.started_at
-    assert l4_job.another_extraction_in_flight(book.trip, held_earlier.id) is False
-    assert l4_job.another_extraction_in_flight(book.trip, held_later.id) is True
-    # An id that is no row is held by nothing.
+
+    def row(trip=book.trip, operation="l4", **given):
+        return Job.objects.create(
+            trip=trip,
+            revision=given.pop("revision", trip.current_revision),
+            operation=operation,
+            input_hash=uuid.uuid4().hex * 2,
+            payload={},
+            max_attempts=1,
+            status=Status.QUEUED,
+            **given,
+        )
+
+    # Every row is made first; the asked job is claimed LAST.
+    stranger_live = row(trip=stranger, revision=stranger.current_revision)
+    other_op = row(operation="l3")
+    to_end = row()
+    lease_back = row()
+    asked = row()
+    now = timezone.now()
+    assert runner.claim(stranger_live.pk, now=now + timezone.timedelta(milliseconds=1)) is not None
+    assert runner.claim(other_op.pk, now=now + timezone.timedelta(milliseconds=2)) is not None
+    held_ended = runner.claim(to_end.pk, now=now + timezone.timedelta(milliseconds=3))
+    assert held_ended is not None
+    assert runner.claim(lease_back.pk, now=now + timezone.timedelta(milliseconds=4)) is not None
+    assert runner.claim(asked.pk, now=now + timezone.timedelta(milliseconds=5)) is not None
+    # Row 3: the same-trip job that started before the asked job ends.
+    assert runner.finish(held_ended, {}) == Status.SUCCEEDED
+    # Row 4: the lease of a same-trip job runs out (written in the past;
+    # nobody finishes it).
+    Job.objects.filter(pk=lease_back.pk).update(
+        lease_expires_at=now - timezone.timedelta(seconds=1)
+    )
+    # Rows 1, 2, 3, 4, 6: nothing of the trip and of the operation holds
+    # the road -- the stranger's live job is of another trip, the live job
+    # of another operation, the same-trip job ended, the lease ran out, and
+    # the asked job itself.
+    assert l4_job.another_extraction_in_flight(book.trip, asked.pk) is False
+    # Row 5, the one positive: the same row whose lease ran out holds the
+    # road again with its lease written in the future -- the rows were real
+    # holders.
+    Job.objects.filter(pk=lease_back.pk).update(
+        lease_expires_at=now + timezone.timedelta(seconds=60)
+    )
+    assert l4_job.another_extraction_in_flight(book.trip, asked.pk) is True
+    # Row 7: an id that is no row is held by nothing.
     assert l4_job.another_extraction_in_flight(book.trip, uuid.uuid4()) is False
 
 
@@ -1284,9 +1311,11 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     Asked again while the first still runs (its wait put in the past, the
     reconciler hands it over, it is executed): it waits a second time --
     ``waits == 2``, an attempt was still not spent. Then the FIRST's lease
-    runs out (written in the past, nobody finishes it), the second is asked
-    again and runs once for everything both boundaries named -- one paid
-    call, one applied extraction."""
+    runs out (written in the past, nobody finishes it) and the second is
+    asked again by the service's own ``retry`` -- the handler's read frees
+    the road by the lease alone, no end wrote it -- it runs once for
+    everything both boundaries named: one paid call, one applied
+    extraction."""
     gateway = Gateway(mine.response(act=mine.action(reason="Эпизод сохранён; дальше не нужно.")))
     registered(gateway)
     mine.walk(book)
@@ -1319,10 +1348,67 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     Job.objects.filter(pk=second.pk).update(
         retry_after=timezone.now() - timezone.timedelta(seconds=1)
     )
-    assert reconcile.reconcile(now=timezone.now())["resumed"] == 1
+    # No reconciler: the service's own ``retry`` asks the second again, from
+    # its failed row, and the handler's read frees the road by the lease
+    # alone -- the first stays RUNNING under an expired lease.
+    from travelbook.jobs import services as jobs
+
+    assert jobs.retry(book.trip, second.pk) is not None
     assert runner.execute(second.id) == Status.SUCCEEDED
     assert gateway.calls == 1
     assert len(mine.applied(book.trip).answer_refs) == 5
+
+
+def test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road(
+    book, registered, monkeypatch
+):
+    """A job whose boundary has NOTHING left to cover -- an applied
+    extraction already lists every answer its payload names -- answers
+    ``asked = False`` without the read that decides the road: even while a
+    job of the trip that started before it still runs under a lease that
+    has not run out, the empty boundary is answered before the road is
+    read (``bool(found.entries) and another_extraction_in_flight(...)`` in
+    ``extract``) and the gateway is asked nothing. The row of the job that
+    would hold the road is real, claimed by the runner before the asked
+    one was."""
+    gateway = Gateway(mine.response())
+    registered(gateway)
+    mine.walked(book)
+    payload = mine.payload_of(book)
+    # The story job runs once and applies an extraction that covers every
+    # answer the payload names.
+    [cue, story] = Job.objects.filter(trip=book.trip, operation="l4").order_by("created_at", "pk")
+    assert runner.execute(story.id) == Status.SUCCEEDED
+    assert gateway.calls == 1
+    assert len(mine.applied(book.trip).answer_refs) == 5
+    # The road is held by a row the runner claimed: the cue job, claimed
+    # before the asked job is, under a live lease.
+    now = timezone.now()
+    assert runner.claim(cue.id, now=now + timezone.timedelta(milliseconds=1)) is not None
+    asked = Job.objects.create(
+        trip=book.trip,
+        revision=book.trip.current_revision,
+        operation="l4",
+        input_hash=uuid.uuid4().hex * 2,
+        payload=dict(payload),
+        max_attempts=1,
+        status=Status.QUEUED,
+    )
+    assert runner.claim(asked.id, now=now + timezone.timedelta(milliseconds=2)) is not None
+    reads = {"calls": 0}
+
+    def read_the_road(*args, **kwargs):
+        reads["calls"] += 1
+        return False
+
+    monkeypatch.setattr(l4_job, "another_extraction_in_flight", read_the_road)
+    result = l4_job.make_handler(gateway, model_id=mine.MODEL)(asked)
+    # The boundary had nothing left to cover: answered immediately, nothing
+    # asked, and the road was not even read.
+    assert reads["calls"] == 0
+    assert result["asked"] is False
+    assert result["extractions"] == []
+    assert gateway.calls == 1
 
 
 def test_a_job_that_waits_past_the_bound_is_paused_with_the_reason_of_the_runner(book, registered):

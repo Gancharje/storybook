@@ -1227,8 +1227,12 @@ def test_the_newest_job_of_an_operation_is_read_once_whatever_its_revision(trip,
     from django.test.utils import CaptureQueriesContext
 
     older = queued(trip, "l2")
+    # An older job of the operation exists too, so the newest is read, not
+    # any of them.
+    queued(trip, "l4", payload={"answers": [1]})
     newest = queued(trip, "l4", payload={"answers": [1, 2]})
     moved_on(trip, 2)
+    # Two jobs of the operation exist; the NEWEST is read, not any of them.
     found = services.newest_of(trip, "l4")
     assert (found["id"], found["payload"], found["revision"]) == (
         str(newest.pk),
@@ -1248,42 +1252,60 @@ def test_a_job_that_started_earlier_is_seen_running_until_its_lease_runs_out(tri
     """``running_before`` answers whether a job of an operation on the trip
     that started BEFORE the job named did is running under a lease that has
     not run out: never the job itself, never a job that is no row of the
-    database or that has not started, never one that started after it, never
-    one whose lease ran out or that ended, never one of another operation or
-    of another trip -- only a live one that started earlier."""
-    first = queued(trip, "l4", payload={"n": 1})
-    second = queued(trip, "l4", payload={"n": 2})
-    assert services.running_before(trip, "l4", second.pk) is False
-    assert services.running_before(trip, "l4", uuid.uuid4()) is False
-    held = runner.claim(first.pk)
-    assert held is not None
-    # A job that has not started yet has no place in the order.
-    assert services.running_before(trip, "l4", second.pk) is False
-    assert services.running_before(trip, "l4", first.pk) is False
-    # Both run: the later one is held by the earlier, never the other way.
-    assert runner.claim(second.pk) is not None
-    assert services.running_before(trip, "l4", second.pk) is True
-    assert services.running_before(trip, "l4", first.pk) is False
-    assert services.running_before(trip, "l2", second.pk) is False
-    # The first's worker died and its lease ran out: it holds the road no more.
-    Job.objects.filter(pk=first.pk).update(lease_expires_at=timezone.now() - timedelta(seconds=1))
-    assert services.running_before(trip, "l4", second.pk) is False
-    # Back under its lease, the job ends: it holds the road no more either.
-    Job.objects.filter(pk=first.pk).update(lease_expires_at=timezone.now() + timedelta(seconds=60))
-    assert runner.finish(held, {}) == Status.SUCCEEDED
-    assert services.running_before(trip, "l4", second.pk) is False
-    # A job of another trip holds nothing here.
+    database, never one that started after it, never one whose lease ran
+    out or that ended, never one of another operation or of another trip --
+    only a live one that started earlier. The table below carries the rows:
+    of the other trip's live job (1) and of the other operation (2) and
+    the ended first (4), the lease that ran out (5) and the asked job
+    itself (6) nothing holds the road; the first, live and started before
+    the asked one, holds it (3), and on the other trip's road the job that
+    started after the other trip's earlier job is held by it (8). An id
+    that is no row holds nothing (7).
+
+    The table reads the road ONCE, for one job of the trip and of the
+    operation -- the asked job -- claimed LAST of the rows: every row was
+    made first, then one reading of the clock (``base``), then each claim at
+    the moment after it, a millisecond apart, so the starts are ordered by
+    the claims and each lease runs from its own claim's moment (sixty
+    seconds; the table stays inside them)."""
     stranger = trips.create_trip(
         get_user_model().objects.create_user("stranger-of-the-road", password=PHRASE),
         language="ru",
         consent=True,
     )
-    assert runner.claim(queued(stranger, "l4").pk) is not None
-    assert services.running_before(trip, "l4", second.pk) is False
-    # And it holds the road of its own trip for the job that starts after it.
-    later = runner.claim(queued(stranger, "l4", payload={"n": 2}).pk)
-    assert later is not None
-    assert services.running_before(stranger, "l4", later.pk) is True
+    other_trip = queued(stranger, "l4", payload={"n": 1})
+    other_op = queued(trip, "l2", payload={"n": 1})
+    first = queued(trip, "l4", payload={"n": 1})
+    lease_out = queued(trip, "l4", payload={"n": 2})
+    stranger_later = queued(stranger, "l4", payload={"n": 2})
+    asked = queued(trip, "l4", payload={"n": 3})
+    base = timezone.now()
+    assert runner.claim(other_trip.pk, now=base + timedelta(milliseconds=1)) is not None
+    assert runner.claim(other_op.pk, now=base + timedelta(milliseconds=2)) is not None
+    held = runner.claim(first.pk, now=base + timedelta(milliseconds=3))
+    assert held is not None
+    assert runner.claim(lease_out.pk, now=base + timedelta(milliseconds=4)) is not None
+    assert runner.claim(stranger_later.pk, now=base + timedelta(milliseconds=5)) is not None
+    assert runner.claim(asked.pk, now=base + timedelta(milliseconds=6)) is not None
+    # Row 5: one of the trip's jobs ran out of its lease (written in the
+    # past; nobody finishes it), so it holds the road no more.
+    Job.objects.filter(pk=lease_out.pk).update(lease_expires_at=base - timedelta(seconds=1))
+    # Row 3, the one positive: the only live job of the trip and of the
+    # operation that started before the asked one -- the first -- holds the
+    # road.
+    assert services.running_before(trip, "l4", asked.pk) is True
+    # Row 4: the first ended. Nothing of the trip and of the operation is
+    # left that started before the asked job -- a live job of another trip
+    # (row 1), a live job of another operation (row 2), the first that
+    # ended (row 4), the lease that ran out (row 5) and the asked job
+    # itself (row 6) hold nothing.
+    assert runner.finish(held, {}) == Status.SUCCEEDED
+    assert services.running_before(trip, "l4", asked.pk) is False
+    # Row 7: an id that is no row of the database is no holder either.
+    assert services.running_before(trip, "l4", uuid.uuid4()) is False
+    # Row 8: on the stranger's trip, the job that starts after the
+    # stranger's earlier live one is held by it.
+    assert services.running_before(stranger, "l4", stranger_later.pk) is True
 
 
 def test_two_jobs_that_started_at_one_moment_are_ordered_by_their_id(trip, broker):
