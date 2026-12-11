@@ -16,12 +16,13 @@ from django.contrib.auth import get_user_model
 from django.db import DatabaseError, connection, transaction
 from django.urls import resolve
 
-from tests.l1 import move_on
+from tests.l1 import delete_trip, move_on
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
 from tests.l3 import PROVENANCE
 from tests.test_api_trips import api, token
 from tests.test_editorial_corpus import material
+from tests.test_editorial_snapshot import backend_pid, wait_for_blocked
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current, new_key, say
 from tests.test_interview_kit import models_in_settings as models_in_settings
@@ -147,6 +148,11 @@ def test_envelope_auth_csrf_and_key(trip):
         body | {"expected_revision": True},
         body | {"expected_revision": 0},
         body | {"expected_revision": "1"},
+        body | {"target_ref": None},
+        body | {"target_ref": 42},
+        body | {"target_ref": ["answer:local"]},
+        body | {"target_ref": "answer:" + "a" * 101},
+        body | {"target_ref": "x" * 113 + ":local"},
         body | {"excluded": True},
         body | {"unknown": "value"},
         body | {"replacement": {"field": "text", "value": REPLACEMENT, "extra": 1}},
@@ -247,8 +253,10 @@ def test_append_only_original_predecessor_and_noop(book):
     assert a.revision.number == first["revision"]
     assert b.revision.number == second["revision"] == a.revision.number + 1
     assert a.actor_id == b.actor_id == trip.owner_id
-    assert a.created_at is not None and b.created_at >= a.created_at
-    assert a.provenance and b.provenance
+    assert a.created_at is not None and b.created_at is not None
+    assert a.provenance == b.provenance == {
+        "producer": "person", "actor_id": str(trip.owner_id),
+    }
     assert Answer.objects.filter(pk=answer.pk).values().get() == before_answer
     assert Answer.objects.filter(trip=trip).count() == answer_count
     evidence_ids = [row["id"] for row in before_evidence]
@@ -260,8 +268,22 @@ def test_append_only_original_predecessor_and_noop(book):
 
     # Database-level UPDATE must fail, not merely a model save override.
     table = connection.ops.quote_name(a._meta.db_table)
-    with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+    with (
+        pytest.raises(DatabaseError, match="correction is written once") as caught,
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
         cursor.execute(f"UPDATE {table} SET target_ref = %s WHERE id = %s", [target, a.pk])
+    assert caught.value.__cause__.sqlstate == "23001"
+    # Use the successor: a predecessor's FK could otherwise mask the trigger.
+    with (
+        pytest.raises(DatabaseError, match="correction leaves only with a deleted trip") as caught,
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(f"DELETE FROM {table} WHERE id = %s", [b.pk])
+    assert caught.value.__cause__.sqlstate == "23001"
+    assert operations(trip).count() == 2
 
     before = state(trip)
     noop = correction(trip, target, value=second_text)
@@ -277,6 +299,8 @@ def test_append_only_original_predecessor_and_noop(book):
         row for row in snapshot.project(trip)["document"]["raw_answers"] if row["ref"] == target
     )
     assert raw["original_text"] == ORIGINAL
+    delete_trip(trip)
+    assert not operations(trip).exists()
 
 
 def test_choice_correction_does_not_invent_wordless_answers(spicy):
@@ -334,6 +358,9 @@ def test_typed_claim_and_memory_corrections(book, kind):
         target, field, old, value,
     )
     assert material(snapshot.project(trip), target)[field] == value
+    stored = claim if kind == "claim" else memory
+    stored.refresh_from_db()
+    assert getattr(stored, field) == old
 
 
 def test_transitive_invalidation_keeps_history_and_l2(book):
@@ -476,10 +503,13 @@ def test_two_corrections_share_the_trip_lock(trip, same_key):
     key = new_key()
     keys = [key, key if same_key else new_key()]
     attempted = [Event(), Event()]
+    pids = {}
+    holder = backend_pid()
     table = type(trip)._meta.db_table.upper()
 
     def attempt(number):
         client = api(trip.owner)
+        pids[number] = backend_pid()
 
         def observe(execute, sql, params, many, context):
             if table in sql.upper() and "FOR UPDATE" in sql.upper():
@@ -495,8 +525,9 @@ def test_two_corrections_share_the_trip_lock(trip, same_key):
         with transaction.atomic():
             type(trip).objects.select_for_update().get(pk=trip.pk)
             threads = [in_background(lambda n=n: attempt(n)) for n in range(2)]
-            for event in attempted:
+            for number, event in enumerate(attempted):
                 assert event.wait(10), "a correction did not reach the shared trip lock"
+                wait_for_blocked(pids[number], holder)
             assert state(trip) == before
     finally:
         for thread in threads:
@@ -516,3 +547,36 @@ def test_two_corrections_share_the_trip_lock(trip, same_key):
     assert after[0] == before[0] + 1
     assert after[1] > before[1]
     assert after[2:] == tuple(value + 1 for value in before[2:])
+
+
+@pytest.mark.parametrize("value, first", [("\v\f", "U+000B"), ("\u202e\x00", "U+202E")])
+def test_correction_names_first_prohibited_character(trip, value, first):
+    answer = original_answer(trip)
+    before = state(trip)
+    body = correction(trip, ref("answer", answer), value=value)
+    refusal = refused(send(api(trip.owner), trip, body), 422, "invalid_input")
+    assert first in json.dumps(refusal, ensure_ascii=False)
+    assert state(trip) == before
+
+
+@pytest.mark.parametrize("operation", ("correct", "exclude", "protect"))
+@pytest.mark.parametrize("foreign", (False, True), ids=("dangling", "other-trip"))
+def test_all_operations_validate_target_dependencies(book, operation, foreign):
+    trip = book.trip
+    memory = book.remember("An original in this trip.")
+    other = trips.create_trip(trip.owner, language="ru", consent=True)
+    missing = (
+        ref("answer", original_answer(other, "Not of this trip."))
+        if foreign
+        else f"answer:{uuid.uuid4()}"
+    )
+    Memory.objects.filter(pk=memory.pk).update(original_answer_refs=[missing])
+    target = ref("memory", memory)
+    body = (
+        correction(trip, target, "summary", "Corrected summary.")
+        if operation == "correct"
+        else flag(trip, target, operation, True)
+    )
+    before = state(trip)
+    refused(send(api(trip.owner), trip, body), 422)
+    assert state(trip) == before

@@ -7,6 +7,7 @@ the tests, so its absence is a RED at execution, not a collection error.
 import re
 from copy import deepcopy
 from threading import Event
+from time import monotonic, sleep
 
 import pytest
 from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
@@ -103,7 +104,11 @@ def test_frozen_complete_document_and_deterministic_digest(book, monkeypatch):
 @pytest.mark.parametrize(
     "field",
     (
-        "content_hash",
+        "photo_content_hash",
+        "analysis_content_hash",
+        "knowledge_versions",
+        "contract_version",
+        "component_capabilities",
         "component_registry_version",
         "language",
         "text_capacity_bands",
@@ -124,11 +129,17 @@ def test_digest_covers_each_versioned_input(book, monkeypatch, field):
     def changed(trip):
         found = project(trip)
         doc = found["document"]
-        if field == "content_hash":
+        if field in ("photo_content_hash", "analysis_content_hash"):
             photo = doc["photo_descriptions"][0]
-            replacement = "0" * 64 if photo["content_hash"] != "0" * 64 else "1" * 64
-            photo["content_hash"] = replacement
-            photo["analysis"]["content_hash"] = replacement
+            record = photo if field == "photo_content_hash" else photo["analysis"]
+            record["content_hash"] = "0" * 64 if record["content_hash"] != "0" * 64 else "1" * 64
+        elif field == "knowledge_versions":
+            doc[field]["L1"]["model_id"] += ":changed"
+        elif field == "contract_version":
+            doc[field] += ":changed"
+        elif field == "component_capabilities":
+            entry = doc[field][sorted(doc[field])[0]]
+            entry["slot_roles"] = [*entry["slot_roles"], "changed"]
         elif field == "component_registry_version":
             doc[field] = "f" * 64 if doc[field] != "f" * 64 else "e" * 64
         elif field == "language":
@@ -147,6 +158,8 @@ def test_digest_covers_each_versioned_input(book, monkeypatch, field):
     else:
         monkeypatch.setattr(snapshot, "project", changed)
 
+    assert snapshot.current(trip) is None
+    assert model.objects.filter(trip=trip).count() == 1
     second = snapshot.materialize(trip)
     assert second.pk != first.pk
     assert second.digest != first.digest, field
@@ -270,11 +283,23 @@ def test_database_refuses_snapshot_update_and_allows_project_deletion(book):
     pk_column = connection.ops.quote_name(model._meta.pk.column)
 
     # Raw SQL defeats a Python-only write-once guard.
-    with pytest.raises(DatabaseError), transaction.atomic(), connection.cursor() as cursor:
+    with (
+        pytest.raises(DatabaseError, match="snapshot is written once") as caught,
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
         cursor.execute(
             f"UPDATE {table} SET digest = %s WHERE {pk_column} = %s",
             ["0" * 64 if digest != "0" * 64 else "1" * 64, row.pk],
         )
+    assert caught.value.__cause__.sqlstate == "23001"
+    with (
+        pytest.raises(DatabaseError, match="snapshot leaves only with a deleted trip") as caught,
+        transaction.atomic(),
+        connection.cursor() as cursor,
+    ):
+        cursor.execute(f"DELETE FROM {table} WHERE {pk_column} = %s", [row.pk])
+    assert caught.value.__cause__.sqlstate == "23001"
     row.refresh_from_db()
     assert row.digest == digest
     assert projection(row) == original
@@ -290,7 +315,27 @@ def assert_trip_locked(trip):
     assert getattr(cause, "sqlstate", getattr(cause, "pgcode", None)) == "55P03"
 
 
-def competing_at_trip_lock(trip, attempt, attempted):
+def backend_pid():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_backend_pid()")
+        return cursor.fetchone()[0]
+
+
+def wait_for_blocked(waiter, holder):
+    """Observe actual PostgreSQL lock contention, not just entry into execute."""
+    deadline = monotonic() + 10
+    while monotonic() < deadline:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_blocking_pids(%s)", [waiter])
+            blockers = cursor.fetchone()[0]
+        if holder in blockers:
+            return
+        sleep(0.01)
+    pytest.fail("The contender was not blocked by the transaction holding the trip.")
+
+
+def competing_at_trip_lock(trip, attempt, attempted, pids):
+    pids["contender"] = backend_pid()
     table = type(trip)._meta.db_table.upper()
 
     def observe(execute, sql, params, many, context):
@@ -312,11 +357,26 @@ def race_at_projection(trip, snapshot, monkeypatch, contender):
     projected = Event()
     attempted = Event()
     release = Event()
+    allocated = Event()
+    finish = Event()
+    pids = {}
     project = snapshot.project
+    model, _ = snapshot_api()
+    create = model.objects.create
+
+    def allocate(**values):
+        row = create(**values)
+        if not allocated.is_set():
+            allocated.set()
+            assert finish.wait(10), "the test did not release the allocation"
+        return row
+
+    monkeypatch.setattr(model.objects, "create", allocate)
 
     def paused(trip):
         found = project(trip)
         if not projected.is_set():
+            pids["first"] = backend_pid()
             projected.set()
             assert release.wait(10), "the test did not release the first projection"
         return found
@@ -331,11 +391,20 @@ def race_at_projection(trip, snapshot, monkeypatch, contender):
     try:
         assert projected.wait(10), "the first worker never projected"
         assert_trip_locked(trip)
-        second = in_background(lambda: competing_at_trip_lock(trip, contender, attempted))
+        second = in_background(
+            lambda: competing_at_trip_lock(trip, contender, attempted, pids)
+        )
         assert attempted.wait(10), "the contender never attempted the shared trip lock"
+        wait_for_blocked(pids["contender"], pids["first"])
         assert_trip_locked(trip)
+        release.set()
+        assert allocated.wait(10), "the first worker never allocated its version"
+        wait_for_blocked(pids["contender"], pids["first"])
+        assert_trip_locked(trip)
+        assert not model.objects.filter(trip=trip).exists()
     finally:
         release.set()
+        finish.set()
         first.join(10)
         if second is not None:
             second.join(10)
@@ -387,3 +456,52 @@ def test_competing_memory_writer_waits_and_fences_old_snapshot(book, monkeypatch
     assert second.digest != first.digest
     assert stored_memory(second, memory)["summary"] == replacement
     assert model.objects.filter(trip=trip).count() == 2
+
+
+@pytest.mark.parametrize("materialize_middle", (False, True))
+def test_exact_input_a_b_a_and_summary_only(book, monkeypatch, materialize_middle):
+    """Isolate summary from evidence, hashes and other projected inputs.
+
+    Real merges advance the marker; the boundary stand-in restores the whole
+    original projection so an older matching digest cannot be reused.
+    """
+    model, snapshot = snapshot_api()
+    trip = book.trip
+    memory = book.remember("A fixed original.")
+    first = snapshot.materialize(trip)
+    original = deepcopy(projection(first))
+    old_summary = memory.summary
+    replacement = "A summary, and no other changed digest input."
+    changed = deepcopy(original)
+    material(changed, f"memory:{memory.pk}")["summary"] = replacement
+    project = snapshot.project
+
+    def summary_only(trip):
+        found = project(trip)
+        summary = material(found, f"memory:{memory.pk}")["summary"]
+        assert summary in (old_summary, replacement)
+        return deepcopy(original if summary == old_summary else changed)
+
+    monkeypatch.setattr(snapshot, "project", summary_only)
+    assert snapshot.current(trip).pk == first.pk
+    # Change just the projection, without advancing the marker or adding
+    # evidence, to prove the digest itself notices a summary change.
+    monkeypatch.setattr(snapshot, "project", lambda trip: deepcopy(changed))
+    assert snapshot.current(trip) is None
+    monkeypatch.setattr(snapshot, "project", summary_only)
+    merge(trip, memory, replacement)
+    assert snapshot.project(trip) == changed
+    assert snapshot.current(trip) is None
+    if materialize_middle:
+        second = snapshot.materialize(trip)
+        assert second.digest != first.digest
+        assert second.version == 2
+    merge(trip, memory, old_summary)
+    assert snapshot.project(trip) == original
+    assert snapshot.current(trip) is None
+    latest = snapshot.materialize(trip)
+    assert latest.digest == first.digest
+    assert latest.pk != first.pk
+    assert latest.version == (3 if materialize_middle else 2)
+    assert snapshot.current(trip).pk == latest.pk
+    assert model.objects.filter(trip=trip).count() == latest.version

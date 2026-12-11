@@ -11,25 +11,38 @@ from copy import deepcopy
 
 import pytest
 
+from tests.l2 import cover
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
 from tests.l3 import PROVENANCE
-from tests.test_editorial_corpus import expected_refs, material, selectable_document_refs
-from tests.test_editorial_corrections import apply, correction, original_answer, ref
-from tests.test_editorial_snapshot import merge, projection
+from tests.test_editorial_corpus import (
+    expected_refs,
+    material,
+    selectable_document_refs,
+    source_models,
+)
+from tests.test_editorial_corrections import apply, correction, flag, original_answer, ref
+from tests.test_editorial_snapshot import assert_trip_locked, merge, projection
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import counts, current, say, session_of
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
+from tests.test_jobs_support import in_background
 from travelbook.catalog.models import ComponentRequest
 from travelbook.core.errors import ApiError
 from travelbook.editorial import snapshot
 from travelbook.editorial.models import KnowledgeSnapshot
 from travelbook.interview import planning
 from travelbook.jobs.models import Job
-from travelbook.knowledge import corpus, grouping
+from travelbook.knowledge import analysis, corpus, grouping
 from travelbook.knowledge import services as knowledge
-from travelbook.knowledge.models import Evidence, Memory, TopicMembership
+from travelbook.knowledge.models import (
+    Evidence,
+    Memory,
+    ObjectCandidate,
+    Observation,
+    TopicMembership,
+)
 
 pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 
@@ -184,6 +197,17 @@ def test_correction_preserves_every_unaffected_record_and_counter(spicy):
     unaffected = all_refs - retired - {root}
     assert unaffected
     kept = {ident: deepcopy(material(before, ident)) for ident in unaffected}
+
+    def persisted():
+        return {
+            f"{kind}:{row['id']}": row
+            for kind, model in source_models()
+            for row in model.objects.filter(trip=trip).values()
+            if f"{kind}:{row['id']}" in unaffected
+        }
+
+    original_rows = persisted()
+    assert set(original_rows) == unaffected
     membership = list(TopicMembership.objects.filter(trip=trip).order_by("pk").values())
     assert membership
     counters = counts(trip)
@@ -204,6 +228,7 @@ def test_correction_preserves_every_unaffected_record_and_counter(spicy):
     assert new.corpus_generation > old.corpus_generation
     assert expected_refs(trip) == all_refs
     assert selectable_document_refs(new.document) == all_refs - retired
+    assert persisted() == original_rows
     for ident, value in kept.items():
         assert material(after, ident) == value, ident
     for ident in retired:
@@ -243,15 +268,17 @@ def change_source(trip, memory, cause):
     trip.refresh_from_db()
 
 
-@pytest.mark.parametrize("cause", ("revision", "generation"))
+@pytest.mark.parametrize("cause", ("revision", "generation", "revision-only"))
 def test_late_materialization_refuses_old_fence_without_writes(book, cause):
     trip = book.trip
     memory = book.remember("The worker's original input.")
     trip.refresh_from_db()
     old_revision, old_generation = trip.current_revision, trip.corpus_generation
-    change_source(trip, memory, cause)
+    change_source(trip, memory, "revision" if cause == "revision-only" else cause)
     assert trip.corpus_generation > old_generation
-    assert (trip.current_revision != old_revision) is (cause == "revision")
+    assert (trip.current_revision != old_revision) is (cause != "generation")
+    if cause == "revision-only":
+        old_generation = trip.corpus_generation
     # No snapshot was written at all before the delayed worker returned.
     assert not KnowledgeSnapshot.objects.filter(trip=trip).exists()
     fresh_trip = type(trip).objects.get(pk=trip.pk)
@@ -303,3 +330,121 @@ def test_late_publication_refuses_stale_snapshot_even_after_new_version(book, ca
     assert KnowledgeSnapshot.objects.filter(trip=trip).count() == 2
     old.refresh_from_db()
     assert projection(old) == original
+
+
+def test_superseded_evidence_cannot_support_current_material(book):
+    trip = book.trip
+    memory = book.remember("The replacement support.")
+    photo = book.uploads[0]
+    target = Observation.objects.create(
+        trip=trip, revision=memory.revision, asset_ref=photo,
+        text="A historical observation.", certainty="visible",
+    )
+    target_ref = ref("observation", target)
+    old = Evidence.objects.create(
+        trip=trip, revision=memory.revision, source_ref=photo, target_ref=target_ref,
+        original_text=target.text, provenance=PROVENANCE, status="verified",
+    )
+    replacement = Evidence.objects.create(
+        trip=trip, revision=memory.revision, source_ref=ref("memory", memory),
+        target_ref=target_ref, original_text=target.text, provenance=PROVENANCE,
+        status="recorded", supersedes=old,
+    )
+    before = snapshot.project(trip)
+    assert {item["evidence_id"] for item in material(before, target_ref)["evidence"]} == {
+        str(replacement.pk)
+    }
+    assert any(
+        item["code"] == "retired_evidence" and item.get("evidence_id") == str(old.pk)
+        for item in before["diagnostics"]
+    )
+    Memory.objects.filter(pk=memory.pk).update(active=False)
+    after = snapshot.project(trip)
+    assert target_ref not in selectable_document_refs(after["document"])
+    assert after["source_index"][target_ref]["status"] == "diagnostic"
+    assert Evidence.objects.filter(pk__in=[old.pk, replacement.pk]).count() == 2
+
+
+def test_unavailable_accepted_analysis_cannot_be_embedded(book, monkeypatch):
+    trip = book.trip
+    photo = book.uploads[0]
+    read = corpus.read
+    accepted = read(trip)["accepted"][photo]
+    analysis_ref = f"analysis:{accepted}"
+
+    def unavailable(trip):
+        found = read(trip)
+        # Isolate a refused analysis at the owning reader's eligibility
+        # boundary; L1's accepted ID remains unchanged.
+        row = next(row for row in found["rows"] if row["ref"] == analysis_ref)
+        row["_issue"] = "unresolved_dependency"
+        return found
+
+    monkeypatch.setattr(corpus, "read", unavailable)
+    found = snapshot.project(trip)
+    assert found["source_index"][analysis_ref]["status"] == "diagnostic"
+    assert found["source_index"][photo]["status"] == "diagnostic"
+    assert not {photo, analysis_ref} & selectable_document_refs(found["document"])
+    assert any(
+        item["ref"] == analysis_ref and item["severity"] == "blocker"
+        for item in found["diagnostics"]
+    )
+
+
+def test_publication_guard_owns_trip_until_the_write_ends(book):
+    trip = book.trip
+    old = snapshot.materialize(trip)
+    # No outer transaction supplied by the caller.
+    with snapshot.publication_guard(trip, **pin(old)) as held:
+        assert held.pk == old.pk
+        contender = in_background(lambda: assert_trip_locked(trip))
+        contender.join(10)
+        assert not contender.is_alive() and contender.outcome is None
+    answer = original_answer(trip)
+    apply(trip, correction(trip, ref("answer", answer)))
+    with pytest.raises(ApiError, match="snapshot"):
+        with snapshot.publication_guard(trip, **pin(old)):
+            pytest.fail("stale publication reached the writer")
+    assert KnowledgeSnapshot.objects.filter(trip=trip).count() == 1
+
+
+def test_l2_coverage_validation_and_reuse_use_effective_photos(book):
+    trip = book.trip
+    versions = grouping.versions_in_force()
+    original = grouping.grouping_in_force(trip, versions)
+    assert original is not None
+    (excluded,) = book.add_photos("blocks.png")
+    assert not analysis.coverage(trip, analysis.versions_in_force()).complete
+    apply(trip, flag(trip, excluded, "exclude", True))
+    assert grouping.grouping_in_force(trip, versions).pk == original.pk
+    assert grouping.overview(trip, versions)["photos"] == {
+        "total": 2, "analysed": 2, "covered": 2,
+    }
+    assert grouping.overview(trip, versions)["state"] == "current"
+    detail = ObjectCandidate.objects.filter(trip=trip, active=True).first()
+    assert detail is not None
+    apply(trip, flag(trip, ref("object", detail), "exclude", True))
+    assert grouping.grouping_in_force(trip, versions) is None
+    assert grouping.overview(trip, versions)["state"] == "stale"
+    effective = book.uploads[:2]
+
+    def group(output):
+        return grouping.apply(
+            trip, output, model_call_ids=[uuid.uuid4()],
+            model_id=versions.model_id, prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
+        )
+
+    invalid = cover(effective)
+    invalid["topics"][0]["object_ids"] = [ref("object", detail)]
+    with pytest.raises(ApiError) as caught:
+        group(invalid)
+    assert caught.value.status == 422
+    new = group(cover(effective))
+    assert not new.reused and new.grouping.pk != original.pk
+    assert group(cover(effective)).reused
+    assert grouping.grouping_in_force(trip, versions).pk == new.grouping.pk
+    assert grouping.overview(trip, versions)["photos"] == {
+        "total": 2, "analysed": 2, "covered": 2,
+    }
+    assert grouping.overview(trip, versions)["state"] == "current"
