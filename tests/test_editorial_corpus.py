@@ -133,6 +133,26 @@ def diagnostic(found, ref, code, *, blocker):
     return matches[0]
 
 
+def selectable_document_refs(document):
+    """Enumerate the nine kinds from document rows, never from index paths."""
+    refs = []
+    for photo in document["photo_descriptions"]:
+        refs.append(photo["ref"])
+        analysis_ref = f"analysis:{photo['analysis_id']}"
+        assert photo["analysis"]["ref"] == analysis_ref
+        refs.append(analysis_ref)
+        for section in ("observations", "objects"):
+            refs.extend(row["ref"] for row in photo[section])
+    for section in ("topics", "memories", "claims", "available_component_requests"):
+        refs.extend(row["ref"] for row in document[section])
+    for answer in document["raw_answers"]:
+        assert type(answer["selectable"]) is bool
+        if answer["selectable"]:
+            refs.append(answer["ref"])
+    assert len(refs) == len(set(refs)), "Duplicate selectable document rows"
+    return set(refs)
+
+
 def assert_coverage(found, expected, *, omitted=None):
     """The nine canonical kinds only; analysis IDs are manifest-only.
 
@@ -152,7 +172,15 @@ def assert_coverage(found, expected, *, omitted=None):
         else:
             assert index[ref]["status"] == "diagnostic", (ref, index[ref])
             assert any(item["ref"] == ref for item in found["diagnostics"]), ref
+    selectable = selectable_document_refs(found["document"])
+    assert selectable == {ref for ref, row in index.items() if row["status"] == "material"}
+    audit = [row["ref"] for row in found["document"]["raw_answers"] if not row["selectable"]]
+    assert len(audit) == len(set(audit))
+    for ref in audit:
+        assert ref in expected and ref.startswith("answer:")
+        assert index[ref]["status"] == "diagnostic"
     if omitted is not None:
+        assert selectable == expected - omitted.keys()
         assert {ref for ref, row in index.items() if row["status"] == "diagnostic"} == set(omitted)
         assert {ref for ref, row in index.items() if row["status"] == "material"} == (
             expected - omitted.keys()
@@ -555,7 +583,13 @@ def test_missing_selected_hero_is_reported_and_not_selectable(spicy):
     found = project(spicy.trip)
     diagnostic(found, missing, "protected_unavailable", blocker=True)
     assert missing in found["document"]["protected_refs"]
-    assert found["source_index"][f"answer:{answer.pk}"]["status"] == "diagnostic"
+    answer_ref = f"answer:{answer.pk}"
+    assert found["source_index"][answer_ref]["status"] == "diagnostic"
+    raw = [row for row in found["document"]["raw_answers"] if row["ref"] == answer_ref]
+    assert len(raw) == 1
+    assert raw[0]["hero_ref"] == missing
+    assert raw[0]["selectable"] is False
+    assert answer_ref not in selectable_document_refs(found["document"])
 
 
 def test_retired_optional_request_and_answer_scope_are_historical(book):
