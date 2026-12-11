@@ -1,0 +1,187 @@
+"""The invitation is a current screen; its answer is a trip-wide command."""
+
+import uuid
+
+import pytest
+
+from tests import l4 as mine
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
+from tests.l3 import move_on
+from tests.test_api_interview_real import ANSWER, STORY, api, post
+from tests.test_interview_actions import dispatch_under_lock, memory_ref, propose
+from tests.test_interview_actions import planned as planned
+from tests.test_interview_kit import current, new_key, refused, say, session_of
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_web_interview import page_client, page_url
+from tests.test_web_interview_real import screen_of
+from travelbook.interview import services
+from travelbook.interview.models import Answer, Dispatch, Interaction, Invite
+
+pytestmark = [pytest.mark.django_db, runs_the_handler]
+
+
+def invitation(book, kind="invite_story"):
+    extraction = propose(
+        book, mine.action(kind, target_ref=memory_ref(book), question="Who was there?")
+    )
+    shown = current(book)
+    assert shown["kind"] == ("invite" if kind == "invite_story" else "clarify")
+    assert Invite.objects.get(pk=shown["interaction_id"]).dispatch.extraction_id == extraction.pk
+    return shown
+
+
+def command(shown):
+    return {
+        "interaction_id": shown["interaction_id"],
+        "question_version": shown["question_version"],
+        "expected_revision": shown["revision"],
+        "text": "We were there together.",
+    }
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_reload_keeps_pending_invitation_and_ordinary_story_is_unbound(planned, kind):
+    shown = invitation(planned, kind)
+    before = session_of(planned).steps_displayed
+    assert current(planned) == shown
+    ordinary = services.story(planned.trip, text="An unrelated story.", idempotency_key=new_key())
+    row = Invite.objects.get(pk=shown["interaction_id"])
+    assert row.answer_id is None and row.answered_at is None
+    assert Answer.objects.filter(pk=ordinary["answer_id"]).exists()
+    assert current(planned) == shown
+    assert session_of(planned).steps_displayed == before
+    assert not Interaction.objects.filter(trip=planned.trip).exists()
+    assert Invite.objects.filter(trip=planned.trip).count() == 1
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_api_invitation_answer_identity_and_trip_wide_replay(planned, kind):
+    shown = invitation(planned, kind)
+    client = api(planned.trip.owner)
+    path = ANSWER.format(trip=planned.trip.pk)
+    body = command(shown)
+    before = Answer.objects.filter(trip=planned.trip).count()
+    for change in (
+        {"interaction_id": str(uuid.uuid4())},
+        {"question_version": shown["question_version"] + 1},
+    ):
+        response = post(client, path, {**body, **change}, key=new_key())
+        assert (response.status_code, response.json()["code"]) == (409, "stale_interaction")
+    response = post(
+        client, path, {**body, "expected_revision": shown["revision"] + 1}, key=new_key()
+    )
+    assert (response.status_code, response.json()["code"]) == (409, "conflict")
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+    assert Invite.objects.get(pk=shown["interaction_id"]).answer_id is None
+    key = new_key()
+    first = post(client, path, body, key=key)
+    assert first.status_code == 201, first.content
+    linked = Invite.objects.get(pk=shown["interaction_id"])
+    assert str(linked.answer_id) == first.json()["answer_id"]
+    assert linked.answered_at is not None
+    assert linked.answer.text == body["text"]
+    assert Answer.objects.filter(trip=planned.trip).count() == before + 1
+    late = post(client, path, body, key=new_key())
+    assert (late.status_code, late.json()["code"]) == (409, "stale_interaction")
+    services.stop(planned.trip)
+    move_on(planned.trip)
+    again = post(client, path, body, key=key)
+    assert again.status_code == 201
+    assert again["Idempotency-Key-Replayed"] == "true"
+    assert again.json()["answer_id"] == first.json()["answer_id"]
+    for change in ({"text": "Other words."}, {"question_version": body["question_version"] + 1}):
+        conflict = post(client, path, {**body, **change}, key=key)
+        assert (conflict.status_code, conflict.json()["code"]) == (409, "conflict")
+    assert Answer.objects.filter(trip=planned.trip).count() == before + 1
+    linked.refresh_from_db()
+    assert str(linked.answer_id) == first.json()["answer_id"]
+
+
+def test_story_endpoint_links_only_the_explicit_current_invitation(planned):
+    shown = invitation(planned)
+    client = api(planned.trip.owner)
+    path = STORY.format(trip=planned.trip.pk)
+    body = command(shown)
+    before = Answer.objects.filter(trip=planned.trip).count()
+    invalid = post(client, path, {**body, "interaction_id": str(uuid.uuid4())}, key=new_key())
+    assert (invalid.status_code, invalid.json()["code"]) == (409, "stale_interaction")
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+    key = new_key()
+    first = post(client, path, body, key=key)
+    assert first.status_code == 201
+    linked = Invite.objects.get(pk=shown["interaction_id"])
+    assert str(linked.answer_id) == first.json()["answer_id"]
+    services.stop(planned.trip)
+    again = post(client, path, body, key=key)
+    assert again.status_code == 201 and again["Idempotency-Key-Replayed"] == "true"
+    changed = post(
+        client, path, {**body, "question_version": body["question_version"] + 1}, key=key
+    )
+    assert (changed.status_code, changed.json()["code"]) == (409, "conflict")
+    assert Answer.objects.filter(trip=planned.trip).count() == before + 1
+
+
+@pytest.mark.parametrize("end", ("stop", "replan", "finish"))
+def test_unanswered_invitation_is_invalidated_by_lifecycle(planned, monkeypatch, end):
+    shown = invitation(planned)
+    row = Invite.objects.get(pk=shown["interaction_id"])
+    if end == "stop":
+        services.stop(planned.trip)
+        assert current(planned) is None
+        services.resume(planned.trip)
+    elif end == "replan":
+        monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
+        planned.group([planned.uploads])
+        funnels = planned.funnels("transitions.json")
+        planned.plan(funnels["kitchen"], active=["kitchen"])
+    else:
+        finish = propose(planned, mine.action("finish_interview"), text="That is all.")
+        dispatch_under_lock(planned, finish)
+        assert session_of(planned).status == "finished"
+    holder = Dispatch.objects.get(pk=row.dispatch_id)
+    assert holder.invalidated
+    assert holder.state == "done"
+    row.refresh_from_db()
+    assert row.answer_id is None and row.answered_at is None
+    before = Answer.objects.filter(trip=planned.trip).count()
+    refused(
+        services.story, "stale_interaction", 409, planned.trip,
+        **command(shown), idempotency_key=new_key(),
+    )
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+    after = current(planned)
+    assert after is None or after["interaction_id"] != shown["interaction_id"]
+
+
+def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
+    shown = invitation(planned, "clarify_memory")
+    client = page_client(planned.trip.owner)
+    page = screen_of(client, planned.trip)
+    fields = page.fields("answer")
+    assert fields["interaction_id"] == shown["interaction_id"]
+    assert int(fields["question_version"]) == shown["question_version"]
+    assert int(fields["revision"]) == shown["revision"]
+    body = {**fields, "text": "We were there together."}
+    first = client.post(page_url(planned.trip, "answer"), body)
+    assert first.status_code == 302
+    row = Invite.objects.get(pk=shown["interaction_id"])
+    assert row.answer_id is not None and row.answer.text == body["text"]
+    before = Answer.objects.filter(trip=planned.trip).count()
+    services.stop(planned.trip)
+    again = client.post(page_url(planned.trip, "answer"), body)
+    assert again.status_code == 302 and again.url == first.url
+    changed = client.post(page_url(planned.trip, "answer"), {**body, "text": "Different."})
+    assert changed.status_code == 409
+    assert Answer.objects.filter(trip=planned.trip).count() == before
+
+
+def test_regular_answer_replay_precedes_stop_and_stale_revision(planned):
+    shown = current(planned)
+    key = new_key()
+    first = say(planned, shown, key=key, option_ids=["k1_taste"])
+    services.stop(planned.trip)
+    move_on(planned.trip)
+    again = say(planned, shown, key=key, option_ids=["k1_taste"])
+    assert again["replayed"] is True and again["answer_id"] == first["answer_id"]
+    refused(say, "conflict", 409, planned, shown, key=key, option_ids=["other"])
