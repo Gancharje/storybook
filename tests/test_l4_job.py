@@ -1151,7 +1151,7 @@ def test_the_checkpoint_is_proved_on_the_road_the_runner_runs(book, monkeypatch,
     gateway = Gateway(mine.response())
     monkeypatch.setattr(runtime, "default_completer", lambda **given: gateway)
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3", "l4"]
+    assert sorted(job_registry.registered()) == ["l3", "l3_targeted", "l4"]
 
     real_apply = l4.apply
     committed = {"apply": 0}

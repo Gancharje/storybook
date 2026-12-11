@@ -374,8 +374,6 @@ class Session:
         key = _key(idempotency_key)
         self.calls.append(("answer", {"trip": trip.pk, "idempotency_key": key, **command}))
 
-        # A stop is the session's word first: an answer that was kept and sent
-        # again after the stop is refused like any other.
         if self.stopped:
             raise _refused("stopped", STOPPED, None)
         repeated = self._repeated(trip, "answer", command, key)

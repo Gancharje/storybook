@@ -16,6 +16,7 @@ import contextlib
 import threading
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import psycopg
@@ -143,9 +144,7 @@ def test_an_old_page_cannot_open_the_interview_again_only_a_resume_does(spicy):
 
 
 def test_a_replay_after_a_stop_is_409_stopped_with_no_receipt_and_no_next(spicy):
-    """A stop is checked before any answer, one sent again under its key
-    included: after it the used key carries neither its first receipt nor the
-    document of the prompt that waits."""
+    """Spec/01: an ordinary prompt answer is refused by stop, replay included."""
     shown = current(spicy)
     key = new_key()
     say(spicy, shown, option_ids=["s1_taste"], key=key)
@@ -154,6 +153,8 @@ def test_a_replay_after_a_stop_is_409_stopped_with_no_receipt_and_no_next(spicy)
 
     error = refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=key)
     assert (error.message, error.details) == (services.STOPPED_MESSAGE, None)
+    refused(say, "stopped", 409, spicy, shown, option_ids=["other"], key=key)
+    refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=new_key())
     assert counts(spicy.trip) == before
     assert session_of(spicy).status == STOPPED
 
@@ -309,6 +310,53 @@ def test_a_stop_or_a_resume_that_names_a_revision_the_trip_has_left_changes_noth
         )
         assert error.details == {"revision": moved, "expected_revision": shown["revision"]}
     assert session_of(spicy).status == OPEN
+
+
+def test_the_moments_of_a_stop_and_of_a_resume_are_written(spicy, monkeypatch):
+    """The actual transitions write their moments; repeated commands do not."""
+    current(spicy)
+    first = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = [first]
+    monkeypatch.setattr(services.timezone, "now", lambda: clock[0])
+
+    stopped = services.stop(spicy.trip)
+    session = session_of(spicy)
+    assert (session.status, session.stopped_at, session.resumed_at) == (STOPPED, first, None)
+
+    clock[0] += timedelta(seconds=1)
+    assert services.stop(spicy.trip) == stopped
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (STOPPED, first, None)
+
+    clock[0] += timedelta(seconds=1)
+    resumed = clock[0]
+    services.resume(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (OPEN, first, resumed)
+
+    clock[0] += timedelta(seconds=1)
+    refused(services.resume, "conflict", 409, spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (OPEN, first, resumed)
+
+    clock[0] += timedelta(seconds=1)
+    stopped_again = clock[0]
+    services.stop(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (
+        STOPPED,
+        stopped_again,
+        resumed,
+    )
+
+    clock[0] += timedelta(seconds=1)
+    services.resume(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (
+        OPEN,
+        stopped_again,
+        clock[0],
+    )
 
 
 @pytest.mark.parametrize("command", (services.stop, services.resume))

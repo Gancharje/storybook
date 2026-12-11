@@ -74,7 +74,9 @@ class InterviewView(ApiView):
 
 class AnswerView(ApiView):
     """``POST``: one answer — options chosen, a photo chosen, a free text or a
-    skip status — for exactly the interaction and version it was shown as."""
+    skip status — for exactly the interaction and version it was shown as.
+    Invitation and clarification screens accept text under that same identity.
+    """
 
     def post(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
@@ -99,14 +101,22 @@ class AnswerView(ApiView):
 
 
 class StoryView(ApiView):
-    """``POST``: a voluntary story, kept as written before anything else."""
+    """``POST``: a voluntary story or an explicit invitation answer.
+
+    Both identity members are required together to bind the words to a prompt.
+    Omitting both always means a voluntary, unbound story.
+    """
 
     def post(self, request, trip_id, *args, **kwargs):
         trip = trips.get_trip(request.user, trip_id)
         data = json_object(request)
+        identity = {
+            name: data[name] for name in ("interaction_id", "question_version") if name in data
+        }
         return kept(
             services.story(
                 trip,
+                **identity,
                 text=data.get("text"),
                 topic_ref=data.get("topic_ref"),
                 memory_ref=data.get("memory_ref"),

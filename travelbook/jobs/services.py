@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -381,28 +382,64 @@ def revision_advanced(trip, revision: int) -> int:
 # --- What a handler keeps ----------------------------------------------------------
 
 
-def checkpoint(job, data) -> None:
-    """Keep ``data`` with the job before the handler commits its records: what
-    a paid call gave it. A later attempt reads it as ``job.result``.
+def _lease_identity(job) -> dict:
+    """The immutable identity of this acquisition, not its heartbeat expiry."""
+    return {
+        "pk": job.pk,
+        "trip_id": job.trip.pk,
+        "revision": job.revision,
+        "status": Status.RUNNING,
+        "lease_owner": getattr(job, "lease_owner", "") or "",
+        "started_at": getattr(job, "started_at", None),
+        "attempts": job.attempts,
+    }
 
-    Fenced by the lease: only the worker that holds the job writes it. A
-    worker that lost the job — its lease ran out and another worker took it,
-    or the job was canceled or paused — raises 409 and keeps nothing, so that
-    the handler stops before it commits. What earlier checkpoints of the job
-    kept stays, under what this one gives.
+
+def lease_is_ours(job) -> bool:
+    """A read before payment; a write must instead hold the locked fence."""
+    return Job.objects.filter(**_lease_identity(job), lease_expires_at__gt=clock.now()).exists()
+
+
+@contextmanager
+def lease_fence(job):
+    """Lock trip, then job, and verify this particular live acquisition.
+
+    A caller that needs the session lock takes it after the trip and before
+    entering this fence. The targeted writer needs no session lock: stop
+    already locks the trip before canceling its job. Keep the fence through
+    the write, never through a paid call.
+    """
+    with transaction.atomic():
+        try:
+            state, row = _locked(job.trip, job.pk)
+        except ApiError as error:
+            if error.status == 404:
+                raise conflict(LOST_MESSAGE, {"job_id": str(job.id)}) from None
+            raise
+        _in_force(state, row)
+        identity = _lease_identity(job)
+        if (
+            any(getattr(row, name) != value for name, value in identity.items())
+            or row.lease_expires_at is None
+            or row.lease_expires_at <= clock.now()
+        ):
+            raise conflict(LOST_MESSAGE, {"job_id": str(job.id)})
+        yield row
+
+
+def checkpoint(job, data) -> None:
+    """Keep the paid answer under the live acquisition, merging the stored
+    checkpoint rather than overwriting it from an old in-memory copy.
     """
     if not isinstance(data, Mapping):
         raise ApiError("invalid_result", NOT_AN_OBJECT_MESSAGE, UNPROCESSABLE)
-    kept = {**dict(job.result or {}), **dict(data)}
-    try:
-        _canonical(kept)
-    except (TypeError, ValueError):
-        raise ApiError("invalid_result", NOT_AN_OBJECT_MESSAGE, UNPROCESSABLE) from None
-    changed = Job.objects.filter(
-        pk=job.pk, status=Status.RUNNING, lease_owner=getattr(job, "lease_owner", "")
-    ).update(result=kept, updated_at=clock.now())
-    if not changed:
-        raise conflict(LOST_MESSAGE, {"job_id": str(job.id)})
+    with lease_fence(job) as row:
+        kept = {**dict(row.result or {}), **dict(data)}
+        try:
+            _canonical(kept)
+        except (TypeError, ValueError):
+            raise ApiError("invalid_result", NOT_AN_OBJECT_MESSAGE, UNPROCESSABLE) from None
+        Job.objects.filter(pk=row.pk).update(result=kept, updated_at=clock.now())
     job.result = kept
 
 
@@ -713,6 +750,8 @@ __all__ = [
     "input_hash",
     "job_payload",
     "jobs_of",
+    "lease_fence",
+    "lease_is_ours",
     "newest_of",
     "pause",
     "progress",

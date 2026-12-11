@@ -117,6 +117,10 @@
             area.form.hasAttribute("data-iv-story")
               ? ""
               : root.dataset.ivInteraction || "",
+          // Invitation drafts also belong to the exact version submitted.
+          invitationVersion: area.form.hasAttribute("data-iv-invitation")
+            ? area.form.elements.question_version.value
+            : null,
         };
       });
       window.sessionStorage.setItem(KEPT, JSON.stringify(held));
@@ -170,6 +174,8 @@
         area.value === "" &&
         (words.interaction === "" ||
           (words.interaction === interaction && interaction !== "")) &&
+        (!form.hasAttribute("data-iv-invitation") ||
+          words.invitationVersion === form.elements.question_version.value) &&
         now - words.at < KEPT_FOR
       ) {
         delete held[form.action];

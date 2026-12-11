@@ -15,8 +15,9 @@ from django.test import override_settings
 def test_after_ready_the_registry_holds_the_handler_of_l4(monkeypatch):
     """The interview app's ``ready`` registers the handler of the
     extraction, as it registers the plan's: after it, the registry holds a
-    handler for ``l4`` beside the one for ``l3``. Offline the completer of
-    the mode exists when the start ends."""
+    handler for ``l4`` beside the one for ``l3`` -- and, since PR-14, for
+    ``l3_targeted``, the branch of an interview, registered in the same
+    call. Offline the completer of the mode exists when the start ends."""
     from django.apps import apps
 
     from tests.l2 import Model
@@ -34,7 +35,7 @@ def test_after_ready_the_registry_holds_the_handler_of_l4(monkeypatch):
     monkeypatch.setattr(job_registry, "_handlers", {})
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
-    assert sorted(job_registry.registered()) == ["l3", "l4"]
+    assert sorted(job_registry.registered()) == ["l3", "l3_targeted", "l4"]
 
 
 @override_settings(LLM_MODE="offline")

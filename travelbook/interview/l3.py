@@ -276,8 +276,9 @@ class Input:
     """The input of one call of L3, as spec/03 names it:
     ``{language, scope, topics, related_observations, known_claims,
     selected_heroes, available_requests, allowed_components, budget,
-    current_plan?}``. Each member is built by the functions below, as data;
-    ``context`` is the whole of it as it is sent."""
+    current_plan?, new_goal?, parent_memory_ref?}``. Each member is built by
+    the functions below, as data; ``context`` is the whole of it as it is
+    sent."""
 
     language: str
     scope: Scope
@@ -290,13 +291,20 @@ class Input:
     # The plan the funnels of the trip stand in, for a call about a branch;
     # None for the plan of the whole trip, and then it is not sent at all.
     current_plan: Mapping | None = None
+    # The branch's own new information goal and its memory parent (spec/01:
+    # a branch names an independent new goal and a memory parent), for a call
+    # about a branch; None for the plan of the whole trip, and then they are
+    # not sent at all.
+    new_goal: str | None = None
+    parent_memory_ref: str | None = None
 
     def context(self) -> dict[str, Any]:
-        """The input under the keys the specification names -- ``current_plan``
-        only for a call about a branch --, then what the host enforces and the
-        contract the answer has to satisfy. One JSON object is made of it,
-        nothing else. The three documents the host keeps cached are copied:
-        one call of a worker edits its context, not the next one's."""
+        """The input under the keys the specification names -- ``current_plan``,
+        ``new_goal`` and ``parent_memory_ref`` only for a call about a branch
+        --, then what the host enforces and the contract the answer has to
+        satisfy. One JSON object is made of it, nothing else. The three
+        documents the host keeps cached are copied: one call of a worker edits
+        its context, not the next one's."""
         _language(self.language)
         context: dict[str, Any] = {
             "language": self.language,
@@ -311,6 +319,10 @@ class Input:
         }
         if self.current_plan is not None:
             context["current_plan"] = dict(self.current_plan)
+        if self.new_goal is not None:
+            context["new_goal"] = self.new_goal
+        if self.parent_memory_ref is not None:
+            context["parent_memory_ref"] = self.parent_memory_ref
         context["constraints"] = copy.deepcopy(constraints())
         context["output_schema"] = copy.deepcopy(output_contract())
         return context
@@ -571,11 +583,14 @@ def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
     stands, and a plan is used again for as long as its grouping and its
     versions are in force (spec/01, as an analysis of L1 counts for a later
     revision).
+    The askings of a branch are identity: an independent goal and a memory
+    parent are what the branch asks the person about (spec/01), so two
+    branches about one scope whose goals differ are two inputs (third round).
 
     Sorted by their identifiers: the same grouping is the same input in
     whatever order it is read.
     """
-    return {
+    document = {
         "language": context["language"],
         "scope": dict(context["scope"]),
         "topics": sorted(
@@ -592,12 +607,18 @@ def manifest(context: Mapping[str, Any]) -> dict[str, Any]:
             key=lambda topic: topic["id"],
         ),
     }
+    if context.get("new_goal") is not None:
+        document["new_goal"] = context["new_goal"]
+    if context.get("parent_memory_ref"):
+        document["parent_memory_ref"] = context["parent_memory_ref"]
+    return document
 
 
 def input_hash(context: Mapping[str, Any]) -> str:
     """SHA-256 of the manifest of the input. What identifies a plan together
-    with its versions: the same grouping, scope and language is the same
-    input, whatever the order of the database."""
+    with its versions: the same grouping under the same scope and language is
+    the same input, whatever the order of the database -- and a branch is
+    known by the goal and the memory parent it was asked under besides."""
     document = json.dumps(
         manifest(context),
         ensure_ascii=False,

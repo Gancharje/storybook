@@ -3520,3 +3520,122 @@ through `getattr`.
 on the clock of the machine (sixty seconds, and the tests take seconds),
 and a frozen clock is not built; and two rules of a storable text stand,
 the page's and the session's -- one rule for the two is owed from `main`.
+
+## ADR-0044 — PR-14: the dispatch of the stored actions, the branches, and the counters they take
+
+*Status: provisional (draft PR #46; merge gate not yet satisfied).*
+
+**Context.** PR-13 keeps the action and fallbacks of an extraction without
+executing them. PR-14 executes them under the revision's budget, with one
+current screen, safe command replay, and a stop fence. No semantic decision
+is added to the code.
+
+**Decision at the implementation head `66b187c8` (2026-12-11).**
+The record at `655adb1a` is historical, not a proof of this head. The
+subsequent review identified gaps in H1–H5 and their tests. The fixes and
+commit-specific evidence are in [PR-14 evidence](evidence/pr-14/README.md).
+The following describes the implemented contract, not exhaustive
+verification of every interleaving or refusal.
+
+1. Dispatch is serialized under trip and session locks, with one row per
+   extraction. The selected position and ordered refusals remain traceable.
+   A refused action has no replacement or closure effect. A deferred
+   switch is revalidated against its exact plan, funnel and revision;
+   superseded switches do not return. Terminal holders, including those
+   with a cached funnel, release their reservation once and try the
+   remaining fallbacks in order. A waiting fallback selected by a refused
+   switch is processed in the same fetch, without taking another extraction.
+2. Global admission includes displayed steps, active reservations and
+   waiting branch reservations. Branch slots, depth, extra steps and
+   clarifications are checked together. Replacement names the exact
+   unstarted root, not a reusable local ID; only unshown reservations are
+   released. Starting a branch transfers its reservation rather than
+   charging it twice. The transfer and release tests distinguish global
+   admission from extra-step accounting. A branch cannot interrupt a
+   funnel between its prompts.
+3. The targeted call is a job of `l3_targeted`, registered alongside
+   `l3` and `l4` by `travelbook/interview/apps.py`. Its accepted plan
+   is a branch, with a departure plan; a failed targeted attempt can have
+   no departure. Neither supersedes the root plan. The goal and memory
+   parent distinguish branch inputs. The scope, parent and selected
+   heroes must resolve independently for the trip and revision, not just
+   belong to a supplied snapshot. Branch output has one funnel, no backlog
+   and no trip context. The handler shares the paid-call road, rechecks
+   revision before attempts, and takes the live acquisition fence for
+   checkpoint and application (including failure persistence). Payment,
+   including repair, is outside the locks. The locks are ordered trip,
+   session when needed, then job.
+4. Cancellation cannot undo an issued paid call. A stopped branch must
+   not be applied to the interview. Recovery without repayment requires a
+   successfully persisted, reusable checkpoint; a crash before that
+   checkpoint is not a guarantee of one payment. A separate runner fix
+   (#51, squash `963bfa04`, merged into this branch at `67288eb9`)
+   refuses expired finalization and a claim read that no longer has a live
+   owner. Its production contract is fresh worker tokens per acquisition;
+   explicit reuse and pathological token-prefix truncation remain outside
+   that fix. The contention tests do not establish universal deadlock
+   freedom.
+5. The stop generation is incremented by a real stop, not repeated stop
+   or resume. New answers record their generation and whether they were
+   given while stopped. An extraction containing an older-generation
+   answer or an answer given while stopped may preserve evidence but its
+   action is refused whole, including fallbacks and deferred switches.
+   A voluntary story never resumes the interview.
+6. Invitations and clarifications keep their stored screen on reload,
+   with no further display charge. An explicit answer names both
+   interaction ID and question version; identity, revision and pending
+   status are checked under lock. Ordinary stories do not attach
+   implicitly. Stop, replan and finish invalidate unanswered invitations
+   without refunding displayed steps. Explicit answers are outside the
+   voluntary-story quota. Incomplete or null story identity is 422.
+   Invitation receipt replay precedes stop and stale-revision rejection:
+   identical commands return their first receipt, with the documented
+   live `job_state` reading; a changed body under the same key conflicts.
+   Ordinary question replay after stop remains refused by stop. The page
+   and script submit the shown identity; since `66b187c8`, the form key
+   is derived from invitation ID and question version, stable across
+   reloads and distinct for a new invitation. The nonce regression was
+   demonstrated red at `cf84703b`; final green verification is pending.
+7. Migration paths (all under `travelbook/interview/migrations/`):
+   `0013_dispatch.py`, `0014_answer_given_while_stopped.py`,
+   `0015_plan_branched_from_plan_kind_and_more.py`,
+   `0016_remove_plan_interview_plan_branch_and_more.py` and
+   `0017_dispatch_replaced_funnel.py`. The latter adds the nullable
+   exact replacement FK and both stop-generation fields. There is no
+   replacement or historical generation backfill: zero is exact for
+   pre-PR-14 data, and databases populated by PR-14 before 0017 are
+   unsupported. On reverse, 0017 removes PR-14 branch plans and their
+   branch-only dependent rows before 0016 restores the stricter
+   constraint, detaching surviving references and restoring the named
+   written-once triggers. This is a rollback to the old schema, not a
+   reconstruction of the pre-PR-14 interview. The populated migration
+   test and Lead's reported down/up walk verify the exercised records;
+   they do not prove preservation of arbitrary unsupported data.
+
+**Consequences and evidence.** The move by DeepSeek through Runware
+(`aa164d2a`, `0f6530e5`, `1fc39f2f`, `655adb1a`) stopped at
+16:35 MSK with coding spend $1.71. The following round was coded by
+ChatGPT through the GitHub connector, with two independent review chats
+and tests run by the Lead. The FIX FIRST readings at 16:15 and 16:22
+and the design review at 16:51 led to amendments, including refutation
+of half of T4. Subsequent FIX FIRST readings led to further corrections,
+not a blanket claim that every refusal had been tested. The batch
+commits, selectors and reported red/green evidence are in
+`docs/evidence/pr-14/README.md`. The migration rollback and generation
+contract supersede the earlier instruction to leave 0016 in place.
+The historical 425-test proof belongs to the move, not to this head.
+
+PR-14 remains tested offline. A separate live demonstration refused
+18 of 48 L1 inputs, L2 was cut at 16,000 tokens, and L3–L5 did not run
+live. No live validation of PR-14 follows from it. The page script
+regression uses Node with an adapter of the rendered controls, not a
+full browser. No universal once-only payment, all-refusal coverage or
+universal concurrency guarantee is claimed.
+
+**Gate.** PR #46 remains open and draft on
+`tb/pr-14-adaptive-actions`, based on main. The round's earlier items
+are closed by the Lead's checks; nonce verification and green CI on the
+exact merge head remain outstanding. Run #441 on `66b187c8` was in
+progress at the records check, with lint failed and the test job still
+running. The Lead owns lint and merge. Neither this record nor the
+historical green runs substitutes for the final gate.

@@ -189,9 +189,9 @@ class AnswerForm(forms.Form):
     interaction_id = forms.CharField(max_length=64, widget=forms.HiddenInput)
     question_version = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
     revision = forms.IntegerField(min_value=1, widget=forms.HiddenInput)
-    # The idempotency key of this one rendering of the form. Its rule of shape
-    # is the session's (1 to 128 visible ASCII); a key that does not hold to
-    # it is refused there, and said by the page's generic sentence.
+    # The idempotency key of the form: stable for an invitation, fresh for
+    # an ordinary prompt. Its shape is the session's (1 to 128 visible ASCII);
+    # a key that does not hold to it is refused there.
     nonce = forms.CharField(widget=forms.HiddenInput)
     option_ids = IdsField(required=False)
     # The reference of the photo chosen, exactly as the plan wrote it.
@@ -354,6 +354,15 @@ def _nonce() -> str:
     return secrets.token_hex(16)
 
 
+def _answer_nonce(shown: dict) -> str:
+    """One command key per invitation identity and version, across reloads."""
+    if shown.get("kind") in ("invite", "clarify"):
+        # Both values come from the immutable, owner-scoped invitation.
+        # The prefix separates these keys from the random hex form keys.
+        return f"invitation:{shown['interaction_id']}:{shown['question_version']}"
+    return _nonce()
+
+
 def _limit(trip, lang: str) -> str:
     """The story limit as the page says it, grouped in the language of the
     trip: the limit of the revision the trip is in."""
@@ -430,7 +439,7 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
                 "interaction_id": shown["interaction_id"],
                 "question_version": shown["question_version"],
                 "revision": revision,
-                "nonce": _nonce(),
+                "nonce": _answer_nonce(shown),
                 "text": answer_text,
             },
         )
@@ -458,6 +467,7 @@ def _context(trip, *, shown, state, notice, story_notice, draft, sent, field) ->
         "unsent": unsent,
         "story_open": story_open,
         "answer": answer,
+        "invitation": bool(shown and shown.get("kind") in ("invite", "clarify")),
         "story": story,
         "stop": CommandForm(initial={"revision": revision}) if shown else None,
         "resume": CommandForm(initial={"revision": revision})
