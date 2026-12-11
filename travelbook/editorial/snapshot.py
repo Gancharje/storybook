@@ -24,54 +24,78 @@ SCHEMA_VERSION = 1
 
 DIAGNOSTICS = {
     "missing_analysis": (
-        "blocker", "An active photo has no current accepted analysis.", "Complete L1.",
+        "blocker",
+        "An active photo has no current accepted analysis.",
+        "Complete L1.",
     ),
     "stale_grouping": (
-        "blocker", "The grouping does not cover the current L1 input.", "Complete L2.",
+        "blocker",
+        "The grouping does not cover the current L1 input.",
+        "Complete L2.",
     ),
     "inactive": (
-        "info", "This record is no longer selectable.", "Retain it for history.",
+        "info",
+        "This record is no longer selectable.",
+        "Retain it for history.",
     ),
     "superseded": (
-        "info", "A later or different input has replaced this record.", "Use current material.",
+        "info",
+        "A later or different input has replaced this record.",
+        "Use current material.",
     ),
     "excluded": (
-        "info", "This record was excluded.", "Restore it explicitly if needed.",
+        "info",
+        "This record was excluded.",
+        "Restore it explicitly if needed.",
     ),
     "failed_analysis": (
-        "info", "This analysis attempt failed.", "Use an accepted attempt.",
+        "info",
+        "This analysis attempt failed.",
+        "Use an accepted attempt.",
     ),
     "failed_request": (
-        "info", "This component request failed.", "Review its production or fallback.",
+        "info",
+        "This component request failed.",
+        "Review its production or fallback.",
     ),
     "optional_missing": (
-        "info", "Optional input has not been supplied.", "Leave it unset or supply it explicitly.",
+        "info",
+        "Optional input has not been supplied.",
+        "Leave it unset or supply it explicitly.",
     ),
     "unresolved_dependency": (
-        "blocker", "A required reference cannot be used in this trip.",
+        "blocker",
+        "A required reference cannot be used in this trip.",
         "Review or regenerate the affected material.",
     ),
     "protected_unavailable": (
-        "blocker", "A selected hero is not available.", "Restore it or explicitly withdraw it.",
+        "blocker",
+        "A selected hero is not available.",
+        "Restore it or explicitly withdraw it.",
     ),
     "retired_dependency": (
-        "info", "This material depends on historical or excluded input.",
+        "info",
+        "This material depends on historical or excluded input.",
         "Keep it for audit; use current material.",
     ),
     "unresolved_evidence": (
-        "blocker", "An evidence source or target cannot be used in this trip.",
+        "blocker",
+        "An evidence source or target cannot be used in this trip.",
         "Review or regenerate the affected evidence.",
     ),
     "retired_evidence": (
-        "info", "An evidence source is historical or excluded.",
+        "info",
+        "An evidence source is historical or excluded.",
         "Keep the evidence for audit; use current sources.",
     ),
     "unresolved_topic_link": (
-        "blocker", "A topic link has an unavailable endpoint or required source.",
+        "blocker",
+        "A topic link has an unavailable endpoint or required source.",
         "Review the link or complete grouping again.",
     ),
     "retired_topic_link": (
-        "info", "A topic link depends on historical input.",
+        "info",
+        "A topic link depends on historical input.",
         "Keep the link for audit; use current grouping.",
     ),
 }
@@ -279,7 +303,8 @@ def _context(found):
         answer_refs.update(ref for ref in row["source_refs"] if ref in answers)
     if answer_refs or claim_refs:
         doc["trip_context"] = {
-            "answer_refs": sorted(answer_refs), "claim_refs": sorted(claim_refs),
+            "answer_refs": sorted(answer_refs),
+            "claim_refs": sorted(claim_refs),
         }
     else:
         _diagnose(found, CONTEXT, "optional_missing")
@@ -336,9 +361,7 @@ def project(trip) -> dict:
         ident: _digest(edge) for ident, edge in sorted(kept["evidence_manifest"].items())
     }
     doc["knowledge_versions"] = kept["versions"]
-    doc["topic_link_hashes"] = {
-        link["ref"]: _digest(link) for link in kept["links"]
-    }
+    doc["topic_link_hashes"] = {link["ref"]: _digest(link) for link in kept["links"]}
     evidence = _usable_evidence(found, evidence, expected, issues, current_evidence)
 
     for ref, code in sorted(issues.items()):

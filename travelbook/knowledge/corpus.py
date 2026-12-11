@@ -113,9 +113,7 @@ def _topics(trip, current):
             "grouping_id": str(row.grouping_id),
             "asset_refs": assets,
             "object_refs": objects,
-            "memberships": [
-                {"asset_ref": asset, "object_ref": obj} for asset, obj in members
-            ],
+            "memberships": [{"asset_ref": asset, "object_ref": obj} for asset, obj in members],
             "provenance": {
                 "producer": "L2",
                 **_versions(row.grouping),

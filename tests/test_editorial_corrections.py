@@ -30,10 +30,12 @@ from tests.test_interview_kit import spicy as spicy
 from tests.test_jobs_support import in_background
 from travelbook.catalog.models import ComponentRequest
 from travelbook.editorial import snapshot
-from travelbook.interview import planning, services as interview
+from travelbook.interview import planning
+from travelbook.interview import services as interview
 from travelbook.interview.models import Answer
 from travelbook.jobs.models import Job
-from travelbook.knowledge import grouping, services as knowledge
+from travelbook.knowledge import grouping
+from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import Claim, Evidence, Memory
 from travelbook.trips import services as trips
 from travelbook.trips.models import ApiRequest, Asset, Revision
@@ -254,9 +256,14 @@ def test_append_only_original_predecessor_and_noop(book):
     assert b.revision.number == second["revision"] == a.revision.number + 1
     assert a.actor_id == b.actor_id == trip.owner_id
     assert a.created_at is not None and b.created_at is not None
-    assert a.provenance == b.provenance == {
-        "producer": "person", "actor_id": str(trip.owner_id),
-    }
+    assert (
+        a.provenance
+        == b.provenance
+        == {
+            "producer": "person",
+            "actor_id": str(trip.owner_id),
+        }
+    )
     assert Answer.objects.filter(pk=answer.pk).values().get() == before_answer
     assert Answer.objects.filter(trip=trip).count() == answer_count
     evidence_ids = [row["id"] for row in before_evidence]
@@ -324,7 +331,8 @@ def test_choice_correction_does_not_invent_wordless_answers(spicy):
     assert answer.text == "" and answer.option_ids == ["s1_taste"]
     assert Answer.objects.filter(trip=trip).count() == count
     raw = next(
-        item for item in snapshot.project(trip)["document"]["raw_answers"]
+        item
+        for item in snapshot.project(trip)["document"]["raw_answers"]
         if item["ref"] == ref("answer", answer)
     )
     assert raw["original_text"] is None and raw["option_labels"] == [label]
@@ -355,7 +363,10 @@ def test_typed_claim_and_memory_corrections(book, kind):
     first = apply(trip, correction(trip, target, field, value))
     row = operations(trip).get(pk=first["operation_id"])
     assert (row.target_ref, row.field, row.original, row.replacement) == (
-        target, field, old, value,
+        target,
+        field,
+        old,
+        value,
     )
     assert material(snapshot.project(trip), target)[field] == value
     stored = claim if kind == "claim" else memory
@@ -371,24 +382,49 @@ def test_transitive_invalidation_keeps_history_and_l2(book):
     other_source = ref("answer", unrelated)
     scope = ref("topic", book.topics[0])
     claim = knowledge.record_claim(
-        trip, subject_ref=scope, scope_ref=scope, predicate="time", value="evening",
-        certainty="stated", source_refs=[source], excerpt=ORIGINAL, provenance_value=PROVENANCE,
+        trip,
+        subject_ref=scope,
+        scope_ref=scope,
+        predicate="time",
+        value="evening",
+        certainty="stated",
+        source_refs=[source],
+        excerpt=ORIGINAL,
+        provenance_value=PROVENANCE,
     )
     # The memory cites a DIFFERENT answer but depends on the claim.
     memory = knowledge.record_memory(
-        trip, summary="A dependent summary.", answer_refs=[other_source], claims=[claim],
-        topic_refs=[scope], event_asset_ids=[], context_asset_ids=[], visual_constraints=[],
-        priority="normal", provenance_value=PROVENANCE,
+        trip,
+        summary="A dependent summary.",
+        answer_refs=[other_source],
+        claims=[claim],
+        topic_refs=[scope],
+        event_asset_ids=[],
+        context_asset_ids=[],
+        visual_constraints=[],
+        priority="normal",
+        provenance_value=PROVENANCE,
     )
     memory_ref = ref("memory", memory)
     # This request depends only on the memory, not directly on the root or claim.
     sample = ComponentRequest.objects.filter(trip=trip, role="detail").first()
     assert sample is not None
     request = ComponentRequest.objects.create(
-        trip=trip, revision=memory.revision, producer="L4", type=sample.type, role=sample.role,
-        subject_ref=sample.subject_ref, scope_ref=memory_ref, source_refs=[memory_ref],
-        payload=sample.payload, description="A dependent illustration.", visual_constraints=[],
-        priority="normal", activation=None, dependencies=[], status="candidate",
+        trip=trip,
+        revision=memory.revision,
+        producer="L4",
+        type=sample.type,
+        role=sample.role,
+        subject_ref=sample.subject_ref,
+        scope_ref=memory_ref,
+        source_refs=[memory_ref],
+        payload=sample.payload,
+        description="A dependent illustration.",
+        visual_constraints=[],
+        priority="normal",
+        activation=None,
+        dependencies=[],
+        status="candidate",
         spec_version=sample.spec_version,
     )
     dependent = {ref("claim", claim), memory_ref, ref("request", request)}
@@ -517,11 +553,7 @@ def test_two_corrections_share_the_trip_lock(trip, same_key):
             # Django's request signals can close the connection used for
             # login or the CSRF GET. Identify the backend of the actual
             # locking statement, not an earlier connection in this thread.
-            if (
-                table in statement
-                and "FOR UPDATE" in statement
-                and not attempted[number].is_set()
-            ):
+            if table in statement and "FOR UPDATE" in statement and not attempted[number].is_set():
                 pids[number] = context["connection"].connection.info.backend_pid
                 attempted[number].set()
             result = execute(sql, params, many, context)

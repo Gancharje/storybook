@@ -18,9 +18,9 @@ def _payload_refs(value, key=None):
 def requests(trip) -> list[dict]:
     """Keep the request's original validated payload and lifecycle state."""
     found = []
-    for row in ComponentRequest.objects.filter(trip_id=trip.pk).select_related(
-        "revision"
-    ).order_by("pk"):
+    for row in (
+        ComponentRequest.objects.filter(trip_id=trip.pk).select_related("revision").order_by("pk")
+    ):
         issue = None
         if row.status == "excluded":
             issue = "excluded"

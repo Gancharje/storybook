@@ -11,9 +11,8 @@ from copy import deepcopy
 
 import pytest
 
-from tests.l2 import cover
+from tests.l2 import cover, runs_the_handler
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
-from tests.l2 import runs_the_handler
 from tests.l3 import PROVENANCE
 from tests.test_editorial_corpus import (
     expected_refs,
@@ -75,15 +74,12 @@ def test_digest_includes_discarded_evidence(book, monkeypatch, field, orphan):
         )
     else:
         assert old.source_index[target]["status"] == "diagnostic"
-        assert any(
-            item["ref"] == target and item["code"] == "inactive" for item in old.diagnostics
-        )
+        assert any(item["ref"] == target and item["code"] == "inactive" for item in old.diagnostics)
     # The edge must not be selectable, regardless of its metadata.
     for ident in selectable_document_refs(old.document):
         if not ident.startswith("analysis:"):
             assert all(
-                item["evidence_id"] != str(edge.pk)
-                for item in material(before, ident)["evidence"]
+                item["evidence_id"] != str(edge.pk) for item in material(before, ident)["evidence"]
             )
 
     # Evidence is write-once in the database. Simulate an alternative stored
@@ -91,9 +87,7 @@ def test_digest_includes_discarded_evidence(book, monkeypatch, field, orphan):
     # inserting a new ID, or touching the trip revision or generation.
     read_rows = corpus._rows
     replacement = (
-        {**edge.provenance, "input_hash": "1" * 64}
-        if field == "provenance"
-        else "verified"
+        {**edge.provenance, "input_hash": "1" * 64} if field == "provenance" else "verified"
     )
     assert getattr(edge, field) != replacement
 
@@ -337,18 +331,31 @@ def test_superseded_evidence_cannot_support_current_material(book):
     memory = book.remember("The replacement support.")
     photo = book.uploads[0]
     target = Observation.objects.create(
-        trip=trip, revision=memory.revision, asset_ref=photo,
-        text="A historical observation.", certainty="visible",
+        trip=trip,
+        revision=memory.revision,
+        asset_ref=photo,
+        text="A historical observation.",
+        certainty="visible",
     )
     target_ref = ref("observation", target)
     old = Evidence.objects.create(
-        trip=trip, revision=memory.revision, source_ref=photo, target_ref=target_ref,
-        original_text=target.text, provenance=PROVENANCE, status="verified",
+        trip=trip,
+        revision=memory.revision,
+        source_ref=photo,
+        target_ref=target_ref,
+        original_text=target.text,
+        provenance=PROVENANCE,
+        status="verified",
     )
     replacement = Evidence.objects.create(
-        trip=trip, revision=memory.revision, source_ref=ref("memory", memory),
-        target_ref=target_ref, original_text=target.text, provenance=PROVENANCE,
-        status="recorded", supersedes=old,
+        trip=trip,
+        revision=memory.revision,
+        source_ref=ref("memory", memory),
+        target_ref=target_ref,
+        original_text=target.text,
+        provenance=PROVENANCE,
+        status="recorded",
+        supersedes=old,
     )
     before = snapshot.project(trip)
     assert {item["evidence_id"] for item in material(before, target_ref)["evidence"]} == {
@@ -417,7 +424,9 @@ def test_l2_coverage_validation_and_reuse_use_effective_photos(book):
     apply(trip, flag(trip, excluded, "exclude", True))
     assert grouping.grouping_in_force(trip, versions).pk == original.pk
     assert grouping.overview(trip, versions)["photos"] == {
-        "total": 2, "analysed": 2, "covered": 2,
+        "total": 2,
+        "analysed": 2,
+        "covered": 2,
     }
     assert grouping.overview(trip, versions)["state"] == "current"
     detail = ObjectCandidate.objects.filter(trip=trip, active=True).first()
@@ -429,8 +438,11 @@ def test_l2_coverage_validation_and_reuse_use_effective_photos(book):
 
     def group(output):
         return grouping.apply(
-            trip, output, model_call_ids=[uuid.uuid4()],
-            model_id=versions.model_id, prompt_version=versions.prompt_version,
+            trip,
+            output,
+            model_call_ids=[uuid.uuid4()],
+            model_id=versions.model_id,
+            prompt_version=versions.prompt_version,
             config_version=versions.config_version,
         )
 
@@ -444,6 +456,8 @@ def test_l2_coverage_validation_and_reuse_use_effective_photos(book):
     assert group(cover(effective)).reused
     assert grouping.grouping_in_force(trip, versions).pk == new.grouping.pk
     assert grouping.overview(trip, versions)["photos"] == {
-        "total": 2, "analysed": 2, "covered": 2,
+        "total": 2,
+        "analysed": 2,
+        "covered": 2,
     }
     assert grouping.overview(trip, versions)["state"] == "current"

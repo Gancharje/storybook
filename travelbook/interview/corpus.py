@@ -5,9 +5,11 @@ from travelbook.interview.models import Answer
 
 def answers(trip) -> list[dict]:
     """Keep immutable originals and the chosen labels in their displayed order."""
-    rows = Answer.objects.filter(trip_id=trip.pk).select_related(
-        "revision", "interaction__funnel"
-    ).order_by("created_at", "pk")
+    rows = (
+        Answer.objects.filter(trip_id=trip.pk)
+        .select_related("revision", "interaction__funnel")
+        .order_by("created_at", "pk")
+    )
     found = []
     for row in rows:
         interaction = row.interaction if row.interaction_id else None
@@ -16,9 +18,7 @@ def answers(trip) -> list[dict]:
         )
         shown = interaction.shown if interaction is not None and not invalid else {}
         labels = [
-            option["label"]
-            for option in shown.get("options", ())
-            if option["id"] in row.option_ids
+            option["label"] for option in shown.get("options", ()) if option["id"] in row.option_ids
         ]
         scope = (
             interaction.funnel.scope_ref
@@ -42,11 +42,15 @@ def answers(trip) -> list[dict]:
                 "question": shown.get("question"),
                 "provenance": {
                     "producer": "person",
-                    "input_hash": interaction.digest if interaction is not None and not invalid
+                    "input_hash": interaction.digest
+                    if interaction is not None and not invalid
                     else None,
                 },
-                "_requires": [ref for ref in (scope, row.topic_ref, row.memory_ref,
-                                              row.hero_ref, row.context_ref) if ref],
+                "_requires": [
+                    ref
+                    for ref in (scope, row.topic_ref, row.memory_ref, row.hero_ref, row.context_ref)
+                    if ref
+                ],
                 "_issue": (
                     "unresolved_dependency"
                     if invalid or len(labels) != len(row.option_ids)
@@ -60,6 +64,5 @@ def answers(trip) -> list[dict]:
 def expected_refs(trip) -> set[str]:
     """All answer IDs, even when the answer reader cannot project a row."""
     return {
-        f"answer:{pk}"
-        for pk in Answer.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
+        f"answer:{pk}" for pk in Answer.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
     }

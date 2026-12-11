@@ -54,7 +54,9 @@ class Migration(migrations.Migration):
             fields=[
                 (
                     "id",
-                    models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False),
+                    models.UUIDField(
+                        default=uuid.uuid4, editable=False, primary_key=True, serialize=False
+                    ),
                 ),
                 ("version", models.PositiveBigIntegerField()),
                 ("schema_version", models.PositiveIntegerField()),
@@ -66,9 +68,7 @@ class Migration(migrations.Migration):
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 (
                     "trip",
-                    models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE, to="trips.trip"
-                    ),
+                    models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="trips.trip"),
                 ),
                 (
                     "revision",

@@ -173,9 +173,7 @@ def _change(trip, body):
         return _receipt(ident, command.revision, (), changed=False)
 
     edges = overlay.reverse_edges(rows, evidence, links)
-    affected = (
-        overlay.descendants(edges, {target}) if command.operation != "protect" else {target}
-    )
+    affected = overlay.descendants(edges, {target}) if command.operation != "protect" else {target}
     photographic = command.operation == "exclude" and command.target.kind in PHOTOGRAPHIC
     if command.operation == "exclude":
         if command.value:

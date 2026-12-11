@@ -95,7 +95,6 @@ def source_models():
     )
 
 
-
 def expected_refs(trip):
     """Enumerate from the database, not the projection's own output."""
     return {
@@ -120,10 +119,7 @@ def material(found, ref):
 
 
 def diagnostic(found, ref, code, *, blocker):
-    matches = [
-        item for item in found["diagnostics"]
-        if item["ref"] == ref and item["code"] == code
-    ]
+    matches = [item for item in found["diagnostics"] if item["ref"] == ref and item["code"] == code]
     assert matches, (ref, code, found["diagnostics"])
     for item in matches:
         assert item["severity"] == ("blocker" if blocker else "info")
@@ -163,7 +159,9 @@ def assert_coverage(found, expected, *, omitted=None):
     assert set(index) == expected
     for item in found["diagnostics"]:
         diagnostic(
-            found, item["ref"], item["code"],
+            found,
+            item["ref"],
+            item["code"],
             blocker=SEVERITIES[item["code"]] == "blocker",
         )
     for ref in expected:
@@ -246,8 +244,15 @@ def test_complete_corpus_and_source_index_keep_original_material(spicy):
 
     expected = expected_refs(trip)
     assert {ref.split(":")[0] for ref in expected} >= {
-        "asset", "analysis", "observation", "object", "topic", "answer",
-        "memory", "claim", "request",
+        "asset",
+        "analysis",
+        "observation",
+        "object",
+        "topic",
+        "answer",
+        "memory",
+        "claim",
+        "request",
     }
     found = project(trip)
     doc = found["document"]
@@ -284,7 +289,6 @@ def test_complete_corpus_and_source_index_keep_original_material(spicy):
         box = [row.bbox_xmin, row.bbox_ymin, row.bbox_xmax, row.bbox_ymax]
         assert kept["bbox"] == (box if row.bbox_xmin is not None else None)
     assert any(row.attributes for row in objects)
-
 
     # Active photo descriptions and analyses must be material, not covered
     # only by diagnostics. The same photo belongs to two different topics.
@@ -331,7 +335,8 @@ def test_complete_corpus_and_source_index_keep_original_material(spicy):
         assert raw["original_text"] is None
         stored = Answer.objects.get(pk=receipt["answer_id"])
         assert raw["provenance"] == {
-            "producer": "person", "input_hash": stored.interaction.digest,
+            "producer": "person",
+            "input_hash": stored.interaction.digest,
         }
     assert material(found, answer_ref)["original_text"] == words
     assert material(found, f"answer:{chosen['answer_id']}")["hero_ref"] == hero
@@ -512,9 +517,7 @@ def test_independent_manifest_refuses_projection_omissions(book, monkeypatch, ki
 
         def omit(trip):
             found = read(trip)
-            found["rows"] = [
-                row for row in found["rows"] if row["ref"] != f"memory:{memory.pk}"
-            ]
+            found["rows"] = [row for row in found["rows"] if row["ref"] != f"memory:{memory.pk}"]
             return found
 
         monkeypatch.setattr(knowledge_corpus, "read", omit)

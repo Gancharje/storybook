@@ -391,9 +391,7 @@ def race_at_projection(trip, snapshot, monkeypatch, contender):
     try:
         assert projected.wait(10), "the first worker never projected"
         assert_trip_locked(trip)
-        second = in_background(
-            lambda: competing_at_trip_lock(trip, contender, attempted, pids)
-        )
+        second = in_background(lambda: competing_at_trip_lock(trip, contender, attempted, pids))
         assert attempted.wait(10), "the contender never attempted the shared trip lock"
         wait_for_blocked(pids["contender"], pids["first"])
         assert_trip_locked(trip)
