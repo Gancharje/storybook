@@ -146,8 +146,12 @@ def test_unanswered_invitation_is_invalidated_by_lifecycle(planned, monkeypatch,
     assert row.answer_id is None and row.answered_at is None
     before = Answer.objects.filter(trip=planned.trip).count()
     refused(
-        services.story, "stale_interaction", 409, planned.trip,
-        **command(shown), idempotency_key=new_key(),
+        services.story,
+        "stale_interaction",
+        409,
+        planned.trip,
+        **command(shown),
+        idempotency_key=new_key(),
     )
     assert Answer.objects.filter(trip=planned.trip).count() == before
     after = current(planned)

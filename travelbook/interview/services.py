@@ -212,12 +212,7 @@ def _pending(session: Session | None) -> Interaction | None:
 
 
 def _pending_invite(session, revision, plan) -> Invite | None:
-    if (
-        session is None
-        or session.status != OPEN
-        or plan is None
-        or session.plan_id != plan.pk
-    ):
+    if session is None or session.status != OPEN or plan is None or session.plan_id != plan.pk:
         return None
     return Invite.pending_for(session).filter(revision=revision).first()
 
@@ -1265,8 +1260,13 @@ def answer(
                 raise unprocessable("invalid_input", NOT_OFFERED, {"status": [NOT_OFFERED]})
             choice = _choice(invitation.shown, [], command, trips.limits_of(trip))
             return _store_story(
-                trip, revision, session, key, fingerprint,
-                text=choice.text, invite=invitation,
+                trip,
+                revision,
+                session,
+                key,
+                fingerprint,
+                text=choice.text,
+                invite=invitation,
             )
         current = _pending(session)
         if current is None or session.plan_id != plan.id:
@@ -1484,14 +1484,28 @@ def story(
             )
         _about(trip, revision, command)
         return _store_story(
-            trip, revision, session, key, fingerprint,
-            text=command["text"], topic_ref=command["topic_ref"], memory_ref=command["memory_ref"],
+            trip,
+            revision,
+            session,
+            key,
+            fingerprint,
+            text=command["text"],
+            topic_ref=command["topic_ref"],
+            memory_ref=command["memory_ref"],
             invite=invite,
         )
 
 
 def _store_story(
-    trip, revision, session, key, fingerprint, *, text, topic_ref=None, memory_ref=None,
+    trip,
+    revision,
+    session,
+    key,
+    fingerprint,
+    *,
+    text,
+    topic_ref=None,
+    memory_ref=None,
     invite=None,
 ):
     """Keep the words and the explicitly selected invitation in one transaction."""

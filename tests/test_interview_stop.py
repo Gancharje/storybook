@@ -152,7 +152,8 @@ def test_a_replay_after_a_stop_keeps_the_first_receipt_and_next(spicy):
     before = counts(spicy.trip)
 
     assert say(spicy, shown, option_ids=["s1_taste"], key=key) == {
-        **first, "replayed": True,
+        **first,
+        "replayed": True,
     }
     refused(say, "conflict", 409, spicy, shown, option_ids=["other"], key=key)
     refused(say, "stopped", 409, spicy, shown, option_ids=["s1_taste"], key=new_key())

@@ -111,9 +111,7 @@ class StoryView(ApiView):
         trip = trips.get_trip(request.user, trip_id)
         data = json_object(request)
         identity = {
-            name: data[name]
-            for name in ("interaction_id", "question_version")
-            if name in data
+            name: data[name] for name in ("interaction_id", "question_version") if name in data
         }
         return kept(
             services.story(

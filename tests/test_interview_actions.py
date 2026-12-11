@@ -287,8 +287,12 @@ def test_a_clarification_takes_one_extra_step_and_one_clarification(planned):
     assert invite.kind == "clarify_memory"
 
     kept = services.story(
-        planned.trip, text=WORDS, memory_ref=memory_ref(planned), idempotency_key=new_key(),
-        interaction_id=shown["interaction_id"], question_version=shown["question_version"],
+        planned.trip,
+        text=WORDS,
+        memory_ref=memory_ref(planned),
+        idempotency_key=new_key(),
+        interaction_id=shown["interaction_id"],
+        question_version=shown["question_version"],
     )
     invite.refresh_from_db()
     assert str(invite.answer_id) == kept["answer_id"]
@@ -2219,12 +2223,16 @@ def test_branch_transfer_restores_waiting_state_before_failure_release(
     def observe_release(row, session, code):
         persisted = type(session).objects.get(pk=session.pk)
         live_counters = (
-            session.steps_displayed, session.steps_reserved,
-            session.branches_started, session.extra_steps_started,
+            session.steps_displayed,
+            session.steps_reserved,
+            session.branches_started,
+            session.extra_steps_started,
         )
         persisted_counters = (
-            persisted.steps_displayed, persisted.steps_reserved,
-            persisted.branches_started, persisted.extra_steps_started,
+            persisted.steps_displayed,
+            persisted.steps_reserved,
+            persisted.branches_started,
+            persisted.extra_steps_started,
         )
         assert live_counters == persisted_counters == (0, 0, 1, 4)
         assert actions.waiting_branch_steps(session) == 4
