@@ -1582,6 +1582,14 @@ def extraction_state(trip) -> dict[str, Any]:
     }
 
 
+def applied_extractions(trip):
+    """The applied extractions of the trip, oldest first: the actions a
+    dispatcher reads the proposals from (PR-14). A read of the rows and
+    nothing else -- the dispatcher asks its own records which of them it has
+    taken already."""
+    return Extraction.objects.filter(trip_id=trip.id, status=APPLIED).order_by("created_at", "pk")
+
+
 __all__ = [
     "APPLIED",
     "BUDGET_SETTING",
@@ -1601,6 +1609,7 @@ __all__ = [
     "Shown",
     "Split",
     "Versions",
+    "applied_extractions",
     "apply",
     "call_of",
     "chunks",

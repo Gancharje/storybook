@@ -230,3 +230,49 @@ def test_the_seam_for_the_runner_is_one_call_with_the_registry_as_an_argument():
     }, bases
     knowledge = source_of("travelbook.knowledge.apps")
     assert "l3_job" not in knowledge
+
+
+def test_the_seam_of_the_branch_is_one_call_that_hands_the_maker():
+    """The interview app registers the targeted handler of the branch (PR-14)
+    from its ``ready`` the way the knowledge app registers the handler of L4:
+    the registry and the MAKER of the completer are given -- nothing of the
+    gateway is built in a web process, and the completer is built once, at the
+    first branch job, in a worker. The handler lives in a module of its own
+    since the third round (``interview.l3_targeted``), which may import the
+    fence of the runner; ``l3_job`` does not."""
+    source = source_of("travelbook.interview.apps")
+    registered = re.findall(r"l3_targeted\.register_targeted_maker\([^)]*\)", source)
+    assert len(registered) == 1, registered
+    assert "registry" in registered[0] and "default_completer" in registered[0]
+    # Never a built completer in that one call: ``default_completer()`` is
+    # how ``ready`` builds the completer of L3 and L4 when the mode is
+    # offline, so the maker is told by the registration itself.
+    assert "default_completer()" not in registered[0]
+
+
+def test_the_module_of_the_branch_takes_the_fence_and_nothing_else():
+    """The handler of the branch lives in a module of its own (third round):
+    like the extraction's module, it may take the fence of the runner
+    (``lease_is_ours`` before the call, ``checkpoint`` before the write) and
+    nothing else of the runner, of the gateway, or of the interview's
+    services, and it writes no evidence."""
+    source = source_of("travelbook.interview.l3_targeted")
+    imported = imports_of(source, "travelbook.interview.l3_targeted")
+    bases = {base for base, _name in imported}
+    assert not [
+        base
+        for base in bases
+        if base.startswith("travelbook.gateway") and base != "travelbook.gateway.interface"
+    ], bases
+    # The fence is what the module needs the runner for -- ``lease_is_ours``
+    # before the call and ``checkpoint`` before the write -- and nothing else
+    # of it: no registry, no Celery, no interview services.
+    taken = [(base, name) for base, name in imported if base.startswith("travelbook.jobs")]
+    assert all(base in ("travelbook.jobs", "travelbook.jobs.interface") for base, _ in taken), taken
+    assert ("travelbook.jobs", "services") in taken
+    assert not [base for base in bases if "celery" in base.lower()]
+    assert not [base for base in bases if base.startswith("travelbook.interview.services")]
+    for name in ("lease_is_ours", "checkpoint"):
+        assert re.findall(rf"jobs\.{name}\(", source), name
+    found = WRITERS.findall(source)
+    assert found == [], found

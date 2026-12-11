@@ -626,6 +626,181 @@ def _written_option(option: Mapping) -> dict:
     }
 
 
+# --- The branch of an interview (PR-14) ---------------------------------------
+
+
+def branch_problems(
+    response: object, scope: l3.Scope, taken: frozenset[str] = frozenset()
+) -> list[Problem]:
+    """What a branch answer may not hold beyond the contract of L3: the
+    targeted call plans exactly one funnel, about the scope the dispatch asked
+    it under, and no trip context and no backlog; and its funnel is not named
+    like a funnel of the plan in force (``taken``), which would leave
+    ``funnel:<id>`` naming two funnels (PR-14). A branch is one funnel, and
+    the dispatch reserved the counters of one branch for it; a funnel about
+    anything else would ask about what nobody reserved it for."""
+    problems = Problems()
+    if not isinstance(response, dict):
+        return problems.items
+    listed = response.get("funnels")
+    listed = listed if isinstance(listed, list) else []
+    for index, funnel in enumerate(listed):
+        if not isinstance(funnel, dict):
+            continue  # the contract says so; here it only has to be readable
+        if funnel.get("scope_kind") != scope.kind or funnel.get("scope_ref") != scope.ref:
+            problems.add(
+                f"$.funnels[{index}].scope_ref",
+                "branch_scope",
+                f"a branch is one funnel about {scope.ref}, not about {funnel.get('scope_ref')}",
+            )
+        local = funnel.get("local_id")
+        if isinstance(local, str) and local in taken:
+            problems.add(
+                f"$.funnels[{index}].local_id",
+                "branch_local_id",
+                f"a branch funnel is not {local}: the plan in force has a funnel of that id",
+            )
+    active = response.get("active_order")
+    active = active if isinstance(active, list) else []
+    if len(active) != 1 or (listed and active != [f"funnel:{listed[0].get('local_id')}"]):
+        problems.add(
+            "$.active_order",
+            "branch_scope",
+            "a branch plans exactly one funnel, and it is the one it was asked about",
+        )
+    if response.get("backlog_order"):
+        problems.add("$.backlog_order", "branch_scope", "a branch has no backlog")
+    return problems.items
+
+
+def branch_input_hash(found: Snapshot, *, new_goal: str, parent_memory_ref: str) -> str:
+    """What a branch plan is known by: the input of its call -- the scope, the
+    budget, the language -- together with the goal and the memory parent the
+    dispatch asked it under. Two branches about one scope whose goals differ
+    are two plans: each asks the person something of its own (third round)."""
+    source = replace(found.source, new_goal=new_goal, parent_memory_ref=parent_memory_ref)
+    return l3.input_hash(source.context())
+
+
+def apply_branch(
+    trip,
+    response: Mapping[str, Any],
+    *,
+    scope: l3.Scope,
+    new_goal: str,
+    parent_memory_ref: str,
+    model_call_ids: Sequence,
+    model_id: str,
+    prompt_version: str,
+    config_version: str,
+    expected_revision: int | None = None,
+    spent_steps: int = 0,
+    selected_heroes: Sequence[str] = (),
+) -> Applied:
+    """Store one output of the targeted call of L3 -- the branch an action of
+    L4 asked for (PR-14) -- as its own accepted plan of the trip, in the
+    revision in force.
+
+    A branch is a plan in the shape of any other: versioned, written once,
+    its funnels, stages and variants as the validated response gave them. It
+    is nobody's plan in force: its input is the branch's scope, so the plan
+    the interview runs on keeps its force, and the session follows the branch
+    from where it stands. It supersedes nothing; it leaves with its trip.
+
+    Raises 422 ``invalid_contract`` for an output that is refused and 409 when
+    the trip is not at ``expected_revision`` (or was deleted); in every case
+    nothing is stored. A job delivered twice finds the branch that was applied
+    for the same scope, goal and versions and writes nothing.
+    """
+    with transaction.atomic():
+        revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+        if not model_call_ids or any(not isinstance(call, uuid.UUID) for call in model_call_ids):
+            raise ValueError("a plan names the calls that made it, by their ids")
+        found = snapshot(
+            trip,
+            grouping.versions_in_force(),
+            scope=scope,
+            spent_steps=spent_steps,
+            selected_heroes=selected_heroes,
+        )
+        problems = output_problems(trip, revision.number, response, found)
+        departed = in_force(trip)
+        if departed is None:
+            # The database refuses a branch that names no plan it departed
+            # from (``interview_plan_branch``): a branch is planned under the
+            # plan of the trip that asked for it. The handler refuses this
+            # before its call (409); a writer that arrives without it is
+            # refused here, with a name -- never the database's error
+            # (third round).
+            raise ApiError(
+                "branch_without_plan",
+                "A branch names the plan of the trip it departed from; "
+                "the trip is not planned as it is now.",
+                CONFLICT,
+            )
+        problems.extend(
+            branch_problems(
+                response,
+                scope,
+                taken=frozenset(departed.funnels.values_list("local_id", flat=True)),
+            )
+        )
+        if problems:
+            raise refusal(problems)
+
+        again = {
+            "input_hash": branch_input_hash(
+                found, new_goal=new_goal, parent_memory_ref=parent_memory_ref
+            ),
+            "prompt_version": prompt_version,
+            "config_version": config_version,
+        }
+        try:
+            # One lock and one savepoint, as ``apply`` takes: the same lock the
+            # plan of the whole trip writes under, so a branch and a replan
+            # never write at once.
+            with _one_writer(trip), transaction.atomic():
+                held = find_accepted(trip, **again)
+                if held is not None:
+                    return Applied(held, True)
+                plan = Plan.objects.create(
+                    trip=trip,
+                    revision=revision,
+                    status=ACCEPTED,
+                    # The mark only this function writes: the plan is a
+                    # branch, and it names the plan of the trip it departed
+                    # from -- the plan in force now, under the versions in
+                    # force. The database refuses a branch without it
+                    # (``interview_plan_branch``).
+                    kind=Plan.Kind.BRANCH,
+                    branched_from=departed,
+                    input_hash=again["input_hash"],
+                    model_call_ids=[str(call) for call in model_call_ids],
+                    model_id=model_id,
+                    prompt_version=prompt_version,
+                    config_version=config_version,
+                    active_order=_local(response["active_order"]),
+                    backlog_order=_local(response["backlog_order"]),
+                )
+                _write(trip, plan, revision, response)
+                return Applied(plan, False)
+        except IntegrityError:
+            # A writer that did not take the lock: the database still allows
+            # one accepted plan for the input, and this run keeps what the
+            # other wrote.
+            held = find_accepted(trip, **again)
+            if held is None:
+                raise
+            return Applied(held, True)
+
+
+def branch_funnel(trip, plan_id, local_id: str) -> Funnel | None:
+    """The funnel a branch plan planned, as the dispatch of the interview
+    reads it when the targeted call has answered (PR-14). None when the plan
+    is not the trip's or holds no funnel by that local id. Reads only."""
+    return Funnel.objects.filter(plan_id=plan_id, plan__trip_id=trip.id, local_id=local_id).first()
+
+
 def record_failure(
     trip,
     *,
@@ -636,16 +811,21 @@ def record_failure(
     input_hash: str | None = None,
     model_call_ids: Sequence = (),
     expected_revision: int | None = None,
+    targeted: bool = False,
 ) -> Plan:
     """Keep why one attempt on the plan of a trip failed, in the revision in
     force. A failure is a row of its own and never touches an accepted plan.
-    What was sent is kept when something was sent; None means nothing was."""
+    What was sent is kept when something was sent; None means nothing was.
+    A failed targeted attempt is stamped as one (``targeted``): a branch row
+    that names no plan it departed from -- it never was the plan of the trip,
+    and ``_why`` does not name it for the trip (third round)."""
     with transaction.atomic():
         revision = trips.revision_in_force(trip, expected_revision=expected_revision)
         return Plan.objects.create(
             trip=trip,
             revision=revision,
             status=FAILED,
+            kind=Plan.Kind.BRANCH if targeted else Plan.Kind.ROOT,
             input_hash=input_hash or "",
             model_call_ids=[str(call) for call in model_call_ids],
             model_id=model_id,
@@ -659,9 +839,15 @@ def record_failure(
 
 
 def latest(trip) -> Plan | None:
-    """The accepted plan of the trip that was applied last; None when the trip
-    has none."""
-    return Plan.objects.filter(trip_id=trip.id, status=ACCEPTED).order_by("-created_at").first()
+    """The plan of the whole trip that was applied last; None when the trip
+    has none. A branch (``apply_branch``) is nobody's plan in force (PR-14):
+    what is in force, what the page reads and what a later plan supersedes are
+    the plans of the whole trip alone."""
+    return (
+        Plan.objects.filter(trip_id=trip.id, status=ACCEPTED, kind=Plan.Kind.ROOT)
+        .order_by("-created_at")
+        .first()
+    )
 
 
 def _over_the_cap(trip, plan: Plan | None) -> bool:
@@ -864,9 +1050,15 @@ def overview(trip, versions: l3.Versions) -> dict[str, Any]:
 
 
 def _why(trip, newest: Plan | None) -> dict[str, Any] | None:
-    """Why a failed attempt failed, in the shape that is safe to show: the
-    last one, when it is newer than the plan applied last."""
-    failure = Plan.objects.filter(trip_id=trip.id, status=FAILED).order_by("-created_at").first()
+    """Why a failed attempt on the plan of the whole trip failed, in the shape
+    that is safe to show: the last one, when it is newer than the plan applied
+    last. The attempts of a branch are the branch's (ADR-0043): their rows are
+    stamped as branches and are not the failure the page names."""
+    failure = (
+        Plan.objects.filter(trip_id=trip.id, status=FAILED, kind=Plan.Kind.ROOT)
+        .order_by("-created_at")
+        .first()
+    )
     if failure is None or (newest is not None and failure.created_at <= newest.created_at):
         return None
     return {"code": failure.failure.get("code"), "message": failure.failure.get("message")}
@@ -996,7 +1188,11 @@ __all__ = [
     "PlanningBlocked",
     "Snapshot",
     "apply",
+    "apply_branch",
     "barrier",
+    "branch_funnel",
+    "branch_input_hash",
+    "branch_problems",
     "complete",
     "find_accepted",
     "funnels_of",

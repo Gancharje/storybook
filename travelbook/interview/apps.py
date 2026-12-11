@@ -51,3 +51,14 @@ class InterviewConfig(AppConfig):
             model_id=l4.configured_model(),
             checkpoint=job_services.checkpoint,
         )
+        # Say who plans the branch an action of the interview asked for
+        # (PR-14): the same registry, under the targeted operation of L3. The
+        # registry is given the MAKER of the completer, never a built one --
+        # the completer of the branch is built once, at the first branch job,
+        # in a worker, as it would be for the plan. Offline it answers from
+        # fixtures, live it stands behind the budget guard of PR-07: the
+        # branch of the interview is the interview's to ask for, and the
+        # registration is the interview's.
+        from travelbook.interview import l3_targeted
+
+        l3_targeted.register_targeted_maker(registry, runtime.default_completer)

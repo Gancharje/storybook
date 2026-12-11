@@ -49,6 +49,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from django.db import transaction
+from django.utils import timezone
 
 from travelbook.catalog import services as catalog
 from travelbook.contracts.problems import Problems
@@ -57,7 +58,7 @@ from travelbook.contracts.status import OPTION_TO_ANSWER_STATUS
 from travelbook.core.errors import CONFLICT, ApiError, conflict, invalid, unprocessable
 from travelbook.core.refs import Ref
 from travelbook.core.text import named
-from travelbook.interview import l3, l4, l4_job, planning, refs, rules
+from travelbook.interview import actions, l3, l4, l4_job, planning, refs, rules
 from travelbook.interview.models import Answer, Interaction, Session
 from travelbook.knowledge import analysis
 from travelbook.knowledge import refs as known
@@ -213,15 +214,19 @@ def _pending(session: Session | None) -> Interaction | None:
 def _remaining(plan, session: Session | None, pending) -> int:
     """How many prompts the plan still holds for the session, as the plan
     states them: what is reserved and not shown, the prompt that waits, and
-    four for every funnel of the active order that was not reached yet. Zero
-    for a session that is finished, and for one that has no plan in force."""
+    four for every funnel of the active order that was not reached yet -- less
+    the funnels a branch replaced, whose steps were released with it (PR-14).
+    Zero for a session that is finished, and for one that has no plan in
+    force."""
     if session is None or plan is None or session.status == FINISHED:
         return 0
     left = session.steps_reserved + (1 if pending is not None else 0)
     if session.plan_id != plan.id:
         # Another plan took the place of the one the session runs on.
         return STEPS * len(plan.active_order)
-    return left + STEPS * max(len(plan.active_order) - session.position, 0)
+    ahead = plan.active_order[session.position :]
+    replaced = len([local for local in ahead if local in actions.replaced_local_ids(session)])
+    return left + STEPS * max(len(ahead) - replaced, 0)
 
 
 def _line(trip, place: int, total: int, number: int) -> str:
@@ -289,17 +294,21 @@ def state(trip) -> dict[str, Any]:
 def stop(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
     """Stop the interview of the trip and answer ``{"state": ...}``. Written
     before anything else is answered or shown: an answer that comes after it
-    is 409 ``stopped``. A stop that comes again finds the interview stopped
-    and changes nothing; a finished interview is not stopped. 409 ``conflict``
-    when the trip is not at ``expected_revision``."""
+    is 409 ``stopped``, and what the dispatch still held is taken away (PR-14)
+    -- an invitation that waited is never displayed, a branch that never
+    started gives its reservation back. A stop that comes again finds the
+    interview stopped and changes nothing; a finished interview is not
+    stopped. 409 ``conflict`` when the trip is not at ``expected_revision``."""
     expected = _revision(expected_revision)
     with transaction.atomic():
         revision, session = _locked(trip, expected)
         if session is None:
             # Stopped before anything was answered: the stop is what begins.
-            session = Session.objects.create(trip=trip, status=STOPPED)
+            session = Session.objects.create(trip=trip, status=STOPPED, stopped_at=timezone.now())
         elif session.status == OPEN:
+            actions.invalidate_for_stop(session)
             session.status = STOPPED
+            session.stopped_at = timezone.now()
             session.save()
         return {
             "state": _state(trip, revision, session, planning.in_force(trip), _pending(session))
@@ -333,6 +342,7 @@ def resume(trip, *, expected_revision: int | None = None) -> dict[str, Any]:
         if not _resumable(trip, session, plan, _pending(session)):
             raise conflict(CANNOT_RESUME, {"reason": "not_allowed_now"})
         session.status = OPEN
+        session.resumed_at = timezone.now()
         session.save()
         return {"state": _state(trip, revision, session, plan, _pending(session))}
 
@@ -381,7 +391,7 @@ def _place(plan, funnel) -> int:
 
 
 def _document(
-    trip, plan, funnel, number: int, variant, ident, *, answered: int, remaining: int
+    trip, plan, funnel, number: int, variant, ident, *, answered: int, remaining: int, branch=False
 ) -> dict[str, Any]:
     """What one prompt shows, before its own version: the question of the
     variant, its options and its photos exactly as the plan holds them, the
@@ -392,6 +402,23 @@ def _document(
     else:
         kind, english, russian = STAGE_WORDS[number]
     label = _in(trip, english, russian)
+    words = rules.STAGES_OF["ru" if trip.language == "ru" else "en"]
+    if branch:
+        # A branch stands in no order of the plan: it says what it is, and
+        # where in its own walk the person is (PR-14).
+        stage = (
+            f"{funnel.title} · {_in(trip, 'branch', 'ветвь')} · "
+            f"{_in(trip, 'stage', 'этап')} {number} {words}"
+        )
+    elif funnel.local_id in plan.active_order:
+        stage = _line(
+            trip, plan.active_order.index(funnel.local_id) + 1, len(plan.active_order), number
+        )
+    else:
+        # A funnel the plan holds out of its active order -- the one a switch
+        # brought forward (PR-14), which the plan itself holds in its backlog:
+        # where the person is is said by the funnel's own title.
+        stage = f"{funnel.title} · {_in(trip, 'stage', 'этап')} {number} {words}"
     return {
         "interaction_id": str(ident),
         "stage": number,
@@ -407,7 +434,7 @@ def _document(
         "progress": {
             "answered": answered,
             "remaining": remaining,
-            "stage": _line(trip, _place(plan, funnel), len(plan.active_order), number),
+            "stage": stage,
         },
         "stopped": False,
         "story_open": number == rules.STAGES,
@@ -416,7 +443,7 @@ def _document(
 
 
 def _display(
-    trip, revision, session: Session, plan, funnel, number: int, variant, *, after
+    trip, revision, session: Session, plan, funnel, number: int, variant, *, after, branch=False
 ) -> Interaction:
     """Show one prompt of the funnel in progress and charge it: what was
     reserved for the stage is displayed. The row holds exactly what was shown
@@ -431,7 +458,13 @@ def _display(
         variant,
         ident,
         answered=session.steps_displayed,
-        remaining=reserved + 1 + STEPS * max(len(plan.active_order) - session.position, 0),
+        # What ``state`` would answer once this prompt waits: the reserve
+        # still counts this prompt until the write below, so ``_remaining``
+        # alone is the number -- what is reserved and not shown, the prompt
+        # that waits among them, and four for every funnel of the active
+        # order ahead, less what a branch replaced.
+        remaining=_remaining(plan, session, None),
+        branch=branch,
     )
     digest = hashlib.sha256(_canonical(document).encode("utf-8")).hexdigest()
     # The version is a whole number the screen can carry: the first 53 bits of
@@ -476,8 +509,12 @@ def admits(
 
     Asked under the lock, in the transaction that changes what it counts: two
     funnels started at the same moment are taken one after the other, and the
-    second finds what the first reserved. Nothing in this pull request asks
-    for a branch, an extra step or a clarification; the branches of PR-14 do.
+    second finds what the first reserved. What asks: the dispatch of the
+    extraction (``interview.actions``) reserves a branch here -- the branch
+    slot, its depth, its four extra steps and the four global steps of its
+    funnel -- and a clarification of the dispatch reserves the extra step and
+    the clarification it takes; ``start_funnel`` reserves the four global
+    steps of a funnel of the plan.
     """
     return (
         session.steps_reserved + session.steps_displayed + steps <= limits.max_system_steps
@@ -521,12 +558,28 @@ def _prompt_from(funnel, start: int | None, chosen) -> tuple[int, object, int] |
     return None
 
 
+def _release_unused_extra(session: Session, funnel_id) -> None:
+    """The extra steps a branch reserved for the stages of its funnel that
+    were never shown are given back: when the funnel ends, or when another
+    plan takes the session away from a branch in progress (PR-14)."""
+    branch = actions.branch_of_funnel(funnel_id)
+    if branch is not None and branch.funnel_id is not None:
+        unused = max(0, STEPS - branch.funnel.interactions.count())
+        session.extra_steps_started = max(0, session.extra_steps_started - unused)
+
+
 def _end_funnel(session: Session) -> None:
     """The funnel in progress is over: the stages that were reserved for it
-    and never shown are released, and nothing is in progress."""
+    and never shown are released, and nothing is in progress. When the funnel
+    was a branch, what it had taken from the extra budget for the stages that
+    are never shown is given back with them (PR-14): the branch reserved its
+    four steps before its plan knew which of them would apply."""
+    funnel_id = session.funnel_id
     session.funnel = None
     session.stage = None
     session.steps_reserved = 0
+    if funnel_id is not None:
+        _release_unused_extra(session, funnel_id)
 
 
 def _finish(session: Session) -> None:
@@ -548,6 +601,11 @@ def _follow(session: Session, plan) -> None:
     for stale in session.interactions.filter(pending=True):
         stale.pending = False
         stale.save(update_fields=["pending"])
+    if session.funnel_id is not None:
+        # A funnel of the old plan is left in progress: what a branch it was
+        # reserved for the stages that are never shown is given back with
+        # them (PR-14, the re-plan mid-branch).
+        _release_unused_extra(session, session.funnel_id)
     session.plan = plan
     session.funnel = None
     session.stage = None
@@ -557,7 +615,17 @@ def _follow(session: Session, plan) -> None:
 
 
 def start_funnel(
-    trip, revision, limits, session: Session, plan, funnel, first, *, after=None
+    trip,
+    revision,
+    limits,
+    session: Session,
+    plan,
+    funnel,
+    first,
+    *,
+    after=None,
+    branch=False,
+    switched=False,
 ) -> Interaction | None:
     """Start ``funnel`` of ``plan`` for the session and display its first
     prompt -- ``first``, as ``_prompt_from`` found it: the stage, the variant,
@@ -580,51 +648,93 @@ def start_funnel(
 
     The caller holds the locks of the trip and of the session, and has brought
     the session to ``plan`` (``_follow``). A funnel of the active order moves
-    the session past its place in the order; a branch of PR-14 starts the same
-    way, from where it stands.
+    the session past its place in the order. A branch (``branch=True``) does
+    not: its counters were reserved when the dispatch asked for its funnel
+    (PR-14), it stands in no order of the plan, and it does not count as one
+    of the plan's started funnels. A funnel an action switched to
+    (``switched=True``) starts where it stands, in the order or in the
+    backlog, and counts as started; a direct start of a funnel the order does
+    not hold stays 409 ``funnel_not_active``.
     """
     if session.status == STOPPED:
         raise _refused("stopped", STOPPED_MESSAGE, None)
-    if _funnel_cap_reached(limits, session):
+    if not branch and _funnel_cap_reached(limits, session):
         raise unprocessable(
             "invalid_contract",
             FUNNEL_LIMIT.format(limit=limits.max_initial_funnels),
             {"reason": "funnel_limit"},
         )
-    if not admits(limits, session, steps=STEPS, funnels=1):
+    if not admits(limits, session, steps=STEPS, funnels=0 if branch else 1):
         return None
     # The place is named before the session changes at all: a start beside the
     # order is refused with nothing reserved -- in memory or in the database.
-    place = _place(plan, funnel)
-    session.position = max(session.position, place)
+    # A branch of PR-14 stands in no order; a switch takes the walk where the
+    # action sent it, in the order or in the backlog -- neither is a mistake.
+    if not branch and not switched:
+        _place(plan, funnel)
+    if not branch and funnel.local_id in plan.active_order:
+        session.position = max(session.position, plan.active_order.index(funnel.local_id) + 1)
     session.funnel = funnel
     session.steps_reserved += STEPS
-    session.funnels_started += 1
+    if not branch:
+        session.funnels_started += 1
     number, variant, passed = first
     session.steps_reserved -= passed
-    return _display(trip, revision, session, plan, funnel, number, variant, after=after)
+    return _display(
+        trip, revision, session, plan, funnel, number, variant, after=after, branch=branch
+    )
 
 
 def _next_prompt(trip, revision, limits, session, plan, *, after=None):
     """Display what comes next, inside the transaction that holds the locks:
     the next stage of the funnel in progress, or the first prompt of the next
     funnel of the active order (``start_funnel``). A stage that does not apply
-    is passed over and charged nothing.
+    is passed over and charged nothing. A funnel that a branch replaced, or
+    whose topic an action closed, is passed over too (PR-14), and the walk
+    goes to the funnel an action switched to first.
 
-    None when nothing is left to show, or when the budget does not admit the
-    next funnel: the session is finished then, with everything it answered. A
-    stopped session is refused (409 ``stopped``): nothing is displayed after a
-    stop.
+    None when the turn is the dispatch's (an invitation waiting to be shown, a
+    branch being made: the interview asks again), when nothing is left to
+    show, or when the budget does not admit the next funnel -- the session is
+    finished then, with everything it answered. A stopped session is refused
+    (409 ``stopped``): nothing is displayed after a stop.
     """
     if session.status == STOPPED:
         raise _refused("stopped", STOPPED_MESSAGE, None)
+    if session.status == FINISHED:
+        # An action of the dispatch finished the interview at this very turn:
+        # nothing more is displayed, with everything that was answered.
+        return None
     _follow(session, plan)
     while True:
         if session.funnel is None:
+            if actions.turn_holder(session) is not None:
+                # The dispatch holds the turn: the invitation is shown, or the
+                # branch is started or waited for, before the walk goes on.
+                # The interview is not over while it holds something.
+                return None
+            replaced, closed = (
+                actions.replaced_local_ids(session),
+                actions.closed_topic_refs(session),
+            )
+            while session.position < len(plan.active_order):
+                local = plan.active_order[session.position]
+                if local in replaced:
+                    session.position += 1
+                    continue
+                if plan.funnels.get(local_id=local).scope_ref in closed:
+                    session.position += 1
+                    continue
+                break
             if session.position >= len(plan.active_order):
                 _finish(session)
                 return None
-            funnel = plan.funnels.get(local_id=plan.active_order[session.position])
+            switched = actions.pending_switch(session)
+            funnel = (
+                switched.funnel
+                if switched is not None
+                else plan.funnels.get(local_id=plan.active_order[session.position])
+            )
             first = _prompt_from(funnel, 1, ())
             if first is None:
                 # The funnel shows nothing at all: it is not started, and
@@ -638,7 +748,17 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                 # of the trip admits.
                 _finish(session)
                 return None
-            shown = start_funnel(trip, revision, limits, session, plan, funnel, first, after=after)
+            shown = start_funnel(
+                trip,
+                revision,
+                limits,
+                session,
+                plan,
+                funnel,
+                first,
+                after=after,
+                switched=switched is not None,
+            )
             if shown is None:
                 _finish(session)
                 return None
@@ -650,11 +770,25 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
             continue
         number, variant, passed = found
         session.steps_reserved -= passed
-        return _display(trip, revision, session, plan, funnel, number, variant, after=after)
+        # Every prompt of a branch names the branch, as its first does: where
+        # the person is is said by the branch, not by a count of a plan it is
+        # not in (third round).
+        return _display(
+            trip,
+            revision,
+            session,
+            plan,
+            funnel,
+            number,
+            variant,
+            after=after,
+            branch=actions.branch_of_funnel(funnel.pk) is not None,
+        )
 
 
 def interaction(trip) -> dict[str, Any] | None:
-    """The one screen that is current: the prompt that waits, or the next one,
+    """The one screen that is current: the prompt that waits, the invitation
+    or branch the dispatch holds the turn for (PR-14), or the next one,
     displayed now. None when the interview is stopped or finished.
 
     The barriers come first: 409 ``analysis_incomplete``, ``not_grouped`` /
@@ -663,24 +797,51 @@ def interaction(trip) -> dict[str, Any] | None:
     prompt that waits is shown again as it is: a reload or a second tab
     changes nothing and charges nothing. It is served under the revision in
     force: what the trip moved to since it was displayed is what an answer
-    names.
+    names. Between prompts the dispatch takes its turn: 409 ``branch_pending``
+    while a branch holds it and its call is still on its way.
     """
+    waiting_status = None
     with transaction.atomic():
         revision, session = _locked(trip, None)
         if session is not None and session.status != OPEN:
             return None
         plan = planning.barrier(trip, planning.versions_in_force())
+        limits = trips.limits_of(trip)
+        if session is None:
+            session = Session.objects.create(trip=trip)
+        current = _pending(session)
+        document = actions.take_turn(trip, revision, limits, session, plan, pending=current)
+        if document is not None:
+            return document
+        holder = actions.turn_holder(session)
+        # Read again after the dispatch: what it closed -- a stage skipped, the
+        # interview finished -- is not served (R4).
         current = _pending(session)
         if current is not None and session.plan_id == plan.id:
-            # What was shown does not change; the revision the prompt is
-            # served under is the one in force, and an answer names it.
+            # A prompt that waits is served before anything else decides the
+            # turn: a branch that holds it waits for the next fetch that has
+            # nothing waiting, and does not lock the interview. What was shown
+            # does not change; the revision the prompt is served under is the
+            # one in force, and an answer names it.
             served = dict(current.shown)
             served["revision"] = revision.number
             return served
-        if session is None:
-            session = Session.objects.create(trip=trip)
-        shown = _next_prompt(trip, revision, trips.limits_of(trip), session, plan)
-        return dict(shown.shown) if shown is not None else None
+        if holder is not None and holder.kind == actions.BRANCH and holder.funnel_id is None:
+            # The branch holds the turn and its call is still on its way.
+            # The refusal leaves the transaction: what it reserved stands.
+            # The details say what the job is doing (third round) -- a screen
+            # that knows a job is paused says a person must lift the pause.
+            waiting_status = holder.job.status if holder.job_id is not None else ""
+        else:
+            shown = _next_prompt(trip, revision, limits, session, plan)
+            return dict(shown.shown) if shown is not None else None
+    if waiting_status is not None:
+        raise _refused(
+            actions.BRANCH_PENDING,
+            actions.BRANCH_PENDING_MESSAGE,
+            {"job_status": waiting_status},
+        )
+    return None
 
 
 # --- What is answered ---------------------------------------------------------
@@ -1262,9 +1423,16 @@ def story(
             text=command["text"],
             topic_ref=command["topic_ref"] or "",
             memory_ref=command["memory_ref"] or "",
+            # Decided here, under the lock, where the words are stored: the
+            # interview was stopped as they were given (PR-14).
+            given_while_stopped=session.status == STOPPED,
             idempotency_key=key,
             request_hash=fingerprint,
         )
+        # The words the person gave are the answer of the invitation that
+        # still waits for them, if there is one (PR-14): written with the
+        # moment, once, and nothing of the interview is reopened for it.
+        actions.answer_linked(session, stored)
         # A story is voluntary: it is what L4 reads, and it is extracted
         # whether the interview runs, stands stopped or is over (PR-13). The
         # job is asked for inside this transaction; nothing is resumed.

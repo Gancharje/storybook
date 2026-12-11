@@ -24,7 +24,10 @@ kept for it: a conflict is no failure of the plan, and the error goes on to
 the runner.
 
 The branch of an interview (``l3_targeted``, PR-14) answers under the same
-contract; nothing here runs it.
+contract; its job is a module of its own (``interview.l3_targeted``), for
+the branch's handler takes the fence of the runner -- ``jobs.services``,
+as the extraction's handler does -- and the rule that this module imports
+no service of the runner stands (third round).
 
 Nothing here imports a service of the gateway or of the runner, or Celery:
 enqueueing, leases, pauses and retries stay the runner's, and so does what a
@@ -56,10 +59,8 @@ from travelbook.jobs.runner import PAUSE_CODES, WAIT_CODES
 from travelbook.knowledge import analysis, grouping
 from travelbook.trips import services as trips
 
-# The operations as the runner knows them: the plan of the whole trip, and the
-# branch of an interview that PR-14 runs under the same contract.
+# The operation as the runner knows it: the plan of the whole trip.
 OPERATION = "l3"
-TARGETED_OPERATION = "l3_targeted"
 # How many problems of a refused answer a kept failure names.
 MAX_KEPT_PROBLEMS = 20
 # How many problems the one repair is handed: a repair that fixes everything
@@ -150,6 +151,7 @@ def _keep_failure(
     input_hash: str | None,
     model_call_ids: list,
     expected_revision: int | None,
+    targeted: bool = False,
 ) -> None:
     """Keep why an attempt failed, for the trip and under the versions.
 
@@ -165,7 +167,8 @@ def _keep_failure(
     (``WAIT_CODES`` -- no place among the calls in flight, another attempt of
     the same call still out): the call was never made, the runner counts a
     wait and asks the job again at the wait it names, so no plan failed for
-    it either (as the base's L1 and L2 keep their own). When the reason
+    it either (as the base's L1 and L2 keep their own). The attempt of a
+    branch is stamped as one (``targeted``, third round). When the reason
     itself cannot be kept -- the database is gone, the revision moved on
     during the call -- the error still goes to the runner, which keeps its
     own.
@@ -186,6 +189,7 @@ def _keep_failure(
             input_hash=input_hash,
             model_call_ids=model_call_ids,
             expected_revision=expected_revision,
+            targeted=targeted,
         )
 
 
@@ -525,7 +529,6 @@ __all__ = [
     "MAX_KEPT_PROBLEMS",
     "MAX_REPAIR_PROBLEMS",
     "OPERATION",
-    "TARGETED_OPERATION",
     "failure_of",
     "make_handler",
     "make_validator",

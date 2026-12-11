@@ -210,3 +210,59 @@ def test_an_explicit_initial_is_true_only_where_no_dependency_names_its_own_app(
             marked.append(f"{app_label}:{path.name}")
     assert marked, "no migration is marked initial: the walk found nothing"
     assert problems == []
+
+
+@pytest.mark.django_db
+def test_the_dispatch_migration_goes_forward_and_back():
+    """Migration ``interview/0013_dispatch`` is reversible: the tables it
+    makes go away when it is reversed and come back when it is applied again,
+    and nothing is left to run either way (R13)."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT to_regclass('interview_dispatch') is not null, "
+            "to_regclass('interview_invite') is not null"
+        )
+        assert cursor.fetchone() == (True, True)
+    try:
+        call_command("migrate", "interview", "0012_extraction", verbosity=0)
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT to_regclass('interview_dispatch'), to_regclass('interview_invite')"
+            )
+            assert cursor.fetchone() == (None, None)
+    finally:
+        call_command("migrate", "interview", verbosity=0)
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+@pytest.mark.django_db
+def test_the_branch_migration_goes_forward_and_back():
+    """Migration ``interview/0016`` is reversible on an empty database: the
+    constraint it writes stands when it is applied and is replaced by the
+    stricter one of ``0015`` when it is reversed, and nothing is left to run
+    either way. A rollback of the code therefore leaves ``0016`` in place:
+    reversed, the constraint would refuse the failed targeted attempts the
+    code writes -- rows stamped as branches that name no plan they departed
+    from -- and such rows can neither be removed nor updated while the trip is
+    active (the lows round)."""
+
+    def constraint() -> str:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+                " WHERE conname = 'interview_plan_branch'"
+            )
+            return cursor.fetchone()[0]
+
+    assert "failed" in constraint()  # 0016's: a failed targeted attempt is admitted
+    try:
+        call_command(
+            "migrate", "interview", "0015_plan_branched_from_plan_kind_and_more", verbosity=0
+        )
+        assert "failed" not in constraint()  # 0015's stricter one is back
+    finally:
+        call_command("migrate", "interview", verbosity=0)
+    assert "failed" in constraint()  # and 0016's stands again
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

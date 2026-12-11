@@ -27,6 +27,13 @@ made, the counts of what it applied, and the action it proposes -- kept, not
 executed (PR-14 reads it). ``interview.l4`` writes it, through the services
 of ``knowledge`` for what the trip knows.
 
+``Dispatch`` is one action of one extraction, as the interview took it
+(PR-14): which item of the extraction it displays, switches, branches, skips
+or answers with an invitation, and what its effect became. ``Invite`` is a
+prompt the dispatch displayed of its own -- the invitation to tell a story,
+or the short question that clarifies a memory -- and the words that answered
+it. ``interview.actions`` writes both, under the lock of the session.
+
 The limits of the text fields are those of the wire contract of L3, so that
 nothing that passes the contract is refused by a column. The column lengths
 of the versions and of the status are this app's own copies of the shapes the
@@ -109,6 +116,13 @@ class Plan(Stamped):
     force from then on, without a row being changed. ``supersedes`` names the
     plan that was in force before this one took its place.
 
+    A plan of the whole trip is ``kind`` ``root``; the branch an action of the
+    interview asked for (PR-14) is ``kind`` ``branch`` and names, in
+    ``branched_from``, the plan of the trip it departed from. A branch is
+    nobody's plan in force: what is in force, what the page reads and what a
+    later plan takes the place of are the plans of the whole trip alone
+    (``interview.planning``). The mark is written by ``apply_branch`` alone.
+
     ``active_order`` and ``backlog_order`` are the two orders of the model, as
     lists of the local IDs of the displayed funnels: what the interview shows
     first, and what it may show when budget is left. The trip context stands
@@ -130,8 +144,17 @@ class Plan(Stamped):
         ACCEPTED = "accepted", "Accepted"
         FAILED = "failed", "Failed"
 
+    class Kind(models.TextChoices):
+        ROOT = "root", "The plan of the whole trip"
+        BRANCH = "branch", "A branch an action of the interview asked for"
+
     input_hash = models.CharField(max_length=HEX_LENGTH, blank=True)
     status = models.CharField(max_length=STATUS_MAX_LENGTH, choices=Status.choices)
+    # ``root`` for a plan of the whole trip -- and for a failed attempt on
+    # it; a branch -- accepted, or a failed targeted attempt (third round) --
+    # is written by the branch's paths alone (``planning.apply_branch``,
+    # ``planning.record_failure``).
+    kind = models.CharField(max_length=8, choices=Kind.choices, default=Kind.ROOT)
     model_call_ids = models.JSONField(default=list)
     model_id = models.CharField(max_length=MODEL_ID_MAX_LENGTH)
     prompt_version = models.CharField(max_length=HEX_LENGTH)
@@ -158,6 +181,11 @@ class Plan(Stamped):
     supersedes = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.CASCADE, related_name="superseded_by"
     )
+    # For a branch: the plan of the trip it departed from -- the plan in force
+    # when the branch was applied. A root plan names none.
+    branched_from = models.ForeignKey(
+        "self", null=True, blank=True, on_delete=models.CASCADE, related_name="branches"
+    )
 
     objects = _AppendOnly.as_manager()
 
@@ -177,6 +205,19 @@ class Plan(Stamped):
             ),
             models.CheckConstraint(
                 condition=Q(status__in=("accepted", "failed")), name="interview_plan_status"
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=("root", "branch")), name="interview_plan_kind"
+            ),
+            # A branch names the plan it departed from; a root plan names
+            # none. A failed targeted attempt is stamped as a branch (third
+            # round): it names no plan, for its call was never the plan of
+            # the trip.
+            models.CheckConstraint(
+                condition=Q(kind="root", branched_from__isnull=True)
+                | Q(kind="branch", branched_from__isnull=False)
+                | Q(kind="branch", status="failed", branched_from__isnull=True),
+                name="interview_plan_branch",
             ),
             models.CheckConstraint(condition=~Q(model_id=""), name="interview_plan_model"),
             models.CheckConstraint(
@@ -416,9 +457,19 @@ class Session(models.Model):
     what they count. ``steps_reserved`` is what is reserved for the funnel in
     progress and not shown yet; ``steps_displayed`` counts every prompt shown,
     once, and never gives one back. ``funnels_started`` counts the funnels
-    whose first prompt was displayed. The counters of branches, depth, extra
-    steps and clarifications exist and are checked; nothing raises them before
-    the branches of PR-14.
+    whose first prompt was displayed. ``branches_started`` counts the branches
+    reserved and started; ``branch_depth`` is how deep a branch has reached;
+    ``extra_steps_started`` counts the steps the branches and the
+    clarifications have taken beyond the plan's own; ``clarifications_started``
+    counts the clarifications. They are raised and released by the dispatch
+    (``interview.actions``, PR-14), under the same lock as the rest.
+
+    ``stopped_at`` and ``resumed_at`` are when the session last entered
+    ``stopped`` and when it last left it. What a person said while the session
+    was stopped is stored as their words are (``services.story``), and the
+    dispatch of what the extraction of those words proposes is refused: the
+    interview asks nothing of its own for words given after a stop, until the
+    person resumes.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -446,6 +497,8 @@ class Session(models.Model):
     branch_depth = models.PositiveSmallIntegerField(default=0)
     extra_steps_started = models.PositiveSmallIntegerField(default=0)
     clarifications_started = models.PositiveSmallIntegerField(default=0)
+    stopped_at = models.DateTimeField(null=True, blank=True)
+    resumed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -618,6 +671,13 @@ class Answer(Stamped):
     # A story may say what it is about; empty when it does not.
     topic_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
     memory_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    # Whether the words were given while the interview was stopped: written
+    # where they were stored (``services.story`` holds the lock and reads the
+    # session as it is at that moment), never guessed from moments afterwards.
+    # The dispatch of what the extraction of such words proposes is refused
+    # (PR-14); a question cannot be answered while stopped, so the mark is
+    # False for every answer to a prompt.
+    given_while_stopped = models.BooleanField(default=False)
     idempotency_key = models.CharField(max_length=rules.KEY_MAX_LENGTH)
     request_hash = models.CharField(max_length=HASH_MAX_LENGTH)
 
@@ -834,3 +894,192 @@ class Extraction(Stamped):
 
     def delete(self, *args, **kwargs):
         raise RuntimeError("An extraction is not removed on its own: it goes with a deleted trip.")
+
+
+# --- The dispatch of an extraction (PR-14) ----------------------------------
+
+DISPATCH_KIND_MAX_LENGTH = 16
+DISPATCH_STATE_MAX_LENGTH = 8
+
+
+class Dispatch(Stamped):
+    """One action of one extraction, as the interview took it (PR-14).
+
+    The actions of L4 are finite, and each extraction proposes one, with the
+    fallbacks to take instead when the first is not allowed here. A dispatch
+    is the interview's row about them: which extraction it read (``extraction``,
+    one row for it -- the interview takes an extraction once, whatever asks
+    again), which of the items it took (``position``; None when none was
+    allowed and the walk goes on as the plan has it), and the item itself
+    (``action``), with ``kind`` its type and ``target_ref`` the target as the
+    action named it.
+
+    ``state`` says what the item's effect is: ``waiting`` while an effect has
+    still to be taken (an invitation not yet displayed, a branch whose
+    targeted call is on its way) and ``done`` once it has been taken or has
+    been given up for good. ``invalidated`` says a stop took the effect away:
+    an invitation that never was displayed, a branch that will never start.
+
+    A branch carries its ``funnel`` (the funnel its targeted call planned,
+    once it is there), its ``depth`` and the steps it took from the extra
+    budget (``extra``), and the ``job`` it asked for. A skip of a stage names
+    the stage it passed over (``stage``). ``refusals`` keeps why each item was
+    refused -- the trace of what the interview did with what the extraction
+    proposed.
+
+    Written when the dispatch takes the extraction; changed afterwards only in
+    the fields its state machine moves, under the lock of the trip and of the
+    session, as the session itself is.
+    """
+
+    class Kind(models.TextChoices):
+        CONTINUE_FUNNEL = "continue_funnel", "Continue the funnel"
+        SKIP_STAGE = "skip_stage", "Skip a stage"
+        INVITE_STORY = "invite_story", "Invite a story"
+        CLARIFY_MEMORY = "clarify_memory", "Clarify a memory"
+        SWITCH_FUNNEL = "switch_funnel", "Switch to a funnel"
+        CREATE_FUNNEL = "create_funnel", "Create a branch"
+        CLOSE_TOPIC = "close_topic", "Close the topic"
+        FINISH_INTERVIEW = "finish_interview", "Finish the interview"
+
+    class State(models.TextChoices):
+        WAITING = "waiting", "Its effect is still to be taken"
+        DONE = "done", "Its effect was taken or given up"
+
+    session = models.ForeignKey(
+        "interview.Session", on_delete=models.CASCADE, related_name="dispatches"
+    )
+    extraction = models.ForeignKey(
+        "interview.Extraction", on_delete=models.CASCADE, related_name="dispatches"
+    )
+    position = models.PositiveSmallIntegerField(null=True, blank=True)
+    kind = models.CharField(max_length=DISPATCH_KIND_MAX_LENGTH, choices=Kind.choices)
+    action = models.JSONField()
+    target_ref = models.CharField(max_length=REF_MAX_LENGTH, blank=True)
+    state = models.CharField(max_length=DISPATCH_STATE_MAX_LENGTH, choices=State.choices)
+    invalidated = models.BooleanField(default=False)
+    stage = models.PositiveSmallIntegerField(null=True, blank=True)
+    funnel = models.ForeignKey(
+        "interview.Funnel",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="dispatches",
+    )
+    depth = models.PositiveSmallIntegerField(default=0)
+    extra = models.PositiveSmallIntegerField(default=0)
+    job = models.ForeignKey(
+        "jobs.Job", null=True, blank=True, on_delete=models.SET_NULL, related_name="dispatches"
+    )
+    refusals = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            # One dispatch for one extraction: the interview takes it once.
+            models.UniqueConstraint(fields=["extraction"], name="interview_dispatch_once"),
+            # The values, not ``Kind``: a nested class is not in scope in ``Meta``.
+            models.CheckConstraint(
+                condition=Q(
+                    kind__in=(
+                        "continue_funnel",
+                        "skip_stage",
+                        "invite_story",
+                        "clarify_memory",
+                        "switch_funnel",
+                        "create_funnel",
+                        "close_topic",
+                        "finish_interview",
+                    )
+                ),
+                name="interview_dispatch_kind",
+            ),
+            models.CheckConstraint(
+                condition=Q(state__in=("waiting", "done")), name="interview_dispatch_state"
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("action", "object") & db.json_is("refusals", "array"),
+                name="interview_dispatch_json",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["session", "state"], name="interview_dispatch_turn"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} of {self.extraction_id} ({self.state})"
+
+
+class Invite(Stamped):
+    """A prompt the dispatch displayed of its own (PR-14): the invitation to
+    tell a story, or the short question that clarifies a memory.
+
+    It is a prompt like an interaction is: exactly what was shown is on the
+    row (``shown``, with its ``digest`` and its ``question_version``), it is
+    displayed once, and it counts once (spec/01: every displayed prompt and
+    separately initiated invitation counts once). It is answered with words,
+    as the person's own text always is: the story the person gave afterwards
+    is ``answer``, and ``answered_at`` was written with it, once. Nothing is
+    asked twice for it, and it is never shown again after the turn it took.
+
+    Written once. The changes a row takes are ``answer`` and, with it and
+    once, ``answered_at``; the model refuses any other.
+    """
+
+    session = models.ForeignKey(
+        "interview.Session", on_delete=models.CASCADE, related_name="invites"
+    )
+    dispatch = models.OneToOneField(
+        "interview.Dispatch", on_delete=models.CASCADE, related_name="invite"
+    )
+    kind = models.CharField(
+        max_length=DISPATCH_KIND_MAX_LENGTH,
+        choices=[(kind, kind) for kind in Dispatch.Kind.values],
+    )
+    question = models.TextField()
+    digest = models.CharField(max_length=HASH_MAX_LENGTH)
+    question_version = models.PositiveBigIntegerField()
+    shown = models.JSONField()
+    answer = models.ForeignKey(
+        "interview.Answer", null=True, blank=True, on_delete=models.SET_NULL, related_name="invites"
+    )
+    answered_at = models.DateTimeField(null=True, blank=True)
+
+    _ANSWERED = frozenset({"answer", "answered_at"})
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(question_version__gte=1), name="interview_invite_version"
+            ),
+            models.CheckConstraint(condition=Q(digest__regex=_HEX), name="interview_invite_digest"),
+            models.CheckConstraint(
+                condition=db.json_is("shown", "object"), name="interview_invite_shown"
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=("invite_story", "clarify_memory")),
+                name="interview_invite_kind",
+            ),
+            # The words came, and with them the moment, or neither did.
+            models.CheckConstraint(
+                condition=Q(answer__isnull=True, answered_at__isnull=True)
+                | Q(answer__isnull=False, answered_at__isnull=False),
+                name="interview_invite_answered",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} ({self.answered_at or 'shown'})"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            fields = kwargs.get("update_fields")
+            if fields is None or set(fields) != self._ANSWERED:
+                raise RuntimeError("What was shown does not change; only its answer is written.")
+            if self.answer_id is None or self.answered_at is None:
+                raise RuntimeError("An invite is answered as its story is written, and only once.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise RuntimeError("A prompt that was shown is not removed on its own.")

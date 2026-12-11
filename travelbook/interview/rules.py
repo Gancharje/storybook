@@ -30,5 +30,15 @@ KEY_SYNTAX = trips_rules.IDEMPOTENCY_KEY_SYNTAX
 # A visual funnel has four stages, 1 to 4 (spec/01). The contract of L3 says
 # the same (``interview.l3.STAGES``); a test holds the two together.
 STAGES = 4
+# The tail of the line of a prompt shown out of the plan's order, where there
+# is no "theme N of M" to count: the words that say the stage among the four.
+STAGES_OF = {"en": "of 4", "ru": "из 4"}
 
-__all__ = ["KEY_MAX_LENGTH", "KEY_SYNTAX", "SKIPS", "STAGES", "STATUS_OF_SKIP"]
+__all__ = [
+    "KEY_MAX_LENGTH",
+    "KEY_SYNTAX",
+    "SKIPS",
+    "STAGES",
+    "STAGES_OF",
+    "STATUS_OF_SKIP",
+]

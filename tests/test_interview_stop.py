@@ -311,6 +311,26 @@ def test_a_stop_or_a_resume_that_names_a_revision_the_trip_has_left_changes_noth
     assert session_of(spicy).status == OPEN
 
 
+def test_the_moments_of_a_stop_and_of_a_resume_are_written(spicy):
+    """A stop writes the moment it stopped at, a resume the moment it left
+    ``stopped`` -- each once, and the stop's moment is not rewritten (R13)."""
+    current(spicy)
+    services.stop(spicy.trip)
+    session = session_of(spicy)
+    assert (session.status, session.stopped_at is not None, session.resumed_at) == (
+        STOPPED,
+        True,
+        None,
+    )
+    written = session.stopped_at
+
+    services.resume(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.resumed_at is not None) == (OPEN, True)
+    assert session.resumed_at > written
+    assert session.stopped_at == written
+
+
 @pytest.mark.parametrize("command", (services.stop, services.resume))
 @pytest.mark.parametrize("value", ("1", True, 0), ids=["a string", "a flag", "zero"])
 def test_a_revision_that_is_not_a_whole_number_is_400(spicy, command, value):

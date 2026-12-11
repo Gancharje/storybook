@@ -41,7 +41,7 @@ from tests.test_gateway_completer import NOT_JSON, SNAPSHOT
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError
-from travelbook.interview import l3, l3_job, planning
+from travelbook.interview import l3, l3_job, l3_targeted, planning
 from travelbook.interview.models import Plan
 from travelbook.knowledge import analysis, grouping
 from travelbook.knowledge.models import Grouping, PhotoAnalysis, Topic, TopicMembership
@@ -1186,10 +1186,11 @@ def test_the_handler_is_registered_with_the_registry_of_the_runner_under_l3(book
     # What is registered is the handler itself: it plans the trip.
     result = registry.handlers["l3"](Job(book.trip))
     assert (result["operation"], counts(book.trip)[:2]) == ("l3", (1, 0))
-    # The branch of an interview is an operation of the runner too; nothing
-    # runs it until PR-14.
-    assert l3_job.TARGETED_OPERATION == "l3_targeted"
-    assert l3_job.TARGETED_OPERATION not in registry.handlers
+    # The branch of an interview is an operation of the runner too; its
+    # handler lives in a module of its own since the third round, and the
+    # interview app registers it -- nothing runs it from here.
+    assert l3_targeted.TARGETED_OPERATION == "l3_targeted"
+    assert l3_targeted.TARGETED_OPERATION not in registry.handlers
 
 
 @override_settings(LLM_MODE="offline")
@@ -1479,4 +1480,4 @@ def test_why_an_attempt_failed_is_shown_in_a_shape_that_is_safe():
 
 
 def test_the_operations_are_named_as_the_runner_names_them():
-    assert (l3_job.OPERATION, l3_job.TARGETED_OPERATION) == ("l3", "l3_targeted")
+    assert (l3_job.OPERATION, l3_targeted.TARGETED_OPERATION) == ("l3", "l3_targeted")

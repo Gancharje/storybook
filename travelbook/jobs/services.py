@@ -406,6 +406,19 @@ def checkpoint(job, data) -> None:
     job.result = kept
 
 
+def lease_is_ours(job) -> bool:
+    """Whether the worker that holds ``job`` in memory still holds its lease
+    in the database: the row is running and names the same worker. A handler
+    asks before it pays again, and stops when the answer is no (the branch of
+    an interview asks it before its call, PR-14)."""
+    row = Job.objects.filter(
+        pk=job.pk,
+        status=Status.RUNNING,
+        lease_owner=getattr(job, "lease_owner", "") or "",
+    ).exists()
+    return row
+
+
 # --- What the person sees ----------------------------------------------------------
 
 
