@@ -3,7 +3,7 @@
 from datetime import timedelta
 
 import pytest
-from django.db import connection
+from django.db import OperationalError, connection, transaction
 
 from tests import test_jobs_support as support
 from travelbook.core.errors import ApiError
@@ -55,22 +55,41 @@ def test_finish_reads_the_clock_after_both_locks(trip, broker, frozen, handlers)
     record = runner.claim(job.pk, "first")
     before = snapshot(job)
     assert frozen.at < record.lease_expires_at
-    locked = []
+    both_locked = False
 
-    def advance_at_job_lock(execute, sql, params, many, context):
+    def is_locked(model, pk):
+        # A separate connection tries to lock precisely this row. Only
+        # PostgreSQL's lock-not-available error establishes contention.
+        try:
+            with transaction.atomic():
+                model.objects.select_for_update(nowait=True).get(pk=pk)
+        except OperationalError as error:
+            cause = error.__cause__
+            assert getattr(cause, "sqlstate", getattr(cause, "pgcode", None)) == "55P03"
+            return True
+        return False
+
+    def advance_when_locked(execute, sql, params, many, context):
+        nonlocal both_locked
         result = execute(sql, params, many, context)
-        if sql.startswith("SELECT") and "FOR UPDATE" in sql:
-            locked.append(sql)
-            if 'FOR UPDATE OF "trips_trip"' not in sql:
-                # Model the time spent waiting for the second row lock.
+        if connection.in_atomic_block and not both_locked:
+            held = support.at_once(
+                lambda: is_locked(type(trip), trip.pk),
+                lambda: is_locked(Job, job.pk),
+            )
+            assert all(isinstance(value, bool) for value in held), held
+            trip_locked, job_locked = held
+            assert not job_locked or trip_locked
+            if trip_locked and job_locked:
+                # Model expiry while waiting for the second row lock,
+                # regardless of how the locking queries are written.
                 frozen.at = record.lease_expires_at
+                both_locked = True
         return result
 
-    with connection.execute_wrapper(advance_at_job_lock):
+    with connection.execute_wrapper(advance_when_locked):
         ended = runner.finish(record, {"late": True})
-    assert len(locked) == 2
-    assert 'FOR UPDATE OF "trips_trip"' in locked[0]
-    assert '"jobs_job"' in locked[1]
+    assert both_locked
     assert ended == runner.FENCED
     assert snapshot(job) == before
 
@@ -107,7 +126,10 @@ def test_live_lease_finishes_as_before(trip, broker, frozen, handlers, outcome, 
 
 
 @pytest.mark.parametrize("successor", (False, True), ids=("expired", "reclaimed"))
-def test_claim_read_is_bound_to_its_acquisition(trip, broker, frozen, handlers, successor):
+@pytest.mark.parametrize("entry", ("claim", "execute"))
+def test_claim_read_is_bound_to_its_acquisition(
+    trip, broker, frozen, handlers, successor, entry
+):
     ran = []
 
     def handler(record):
@@ -136,8 +158,11 @@ def test_claim_read_is_bound_to_its_acquisition(trip, broker, frozen, handlers, 
         return result
 
     with connection.execute_wrapper(stall_after_claim):
-        # Exercise the entry point too: a rejected claim never enters a handler.
-        first = runner.execute(job.pk, token="first")
+        # Pin the acquisition read itself as well as the full worker entry.
+        if entry == "claim":
+            first = runner.claim(job.pk, token="first")
+        else:
+            first = runner.execute(job.pk, token="first")
     assert observed
     assert first is None
     assert ran == []
