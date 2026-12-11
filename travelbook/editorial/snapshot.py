@@ -356,7 +356,9 @@ def project(trip) -> dict:
         elif refs & issues.keys():
             code = "retired_topic_link"
         else:
-            doc["topic_links"].append({key: value for key, value in link.items() if key != "_issue"})
+            doc["topic_links"].append(
+                {key: value for key, value in link.items() if key != "_issue"}
+            )
             continue
         _diagnose(found, link["ref"], code)
     _context(found)
