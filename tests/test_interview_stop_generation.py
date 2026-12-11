@@ -218,6 +218,97 @@ def test_deferred_fallback_rechecks_stop_generation(planned, targeted, monkeypat
     holder.refresh_from_db()
     assert holder.position is None
     assert holder.invalidated
-    assert holder.refusals[-1] == {"index": 1, "type": "finish_interview", "code": "after_stop"}
+    assert holder.refusals == [
+        {"index": 0, "type": "create_funnel", "code": "branch_failed"},
+        {"index": 1, "type": "finish_interview", "code": "after_stop"},
+    ]
     assert session_of(planned).status == "open"
     assert session_of(planned).extra_steps_started == 0
+
+
+def test_photo_and_text_answers_keep_their_generation_after_replay(planned):
+    services.stop(planned.trip)
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 1
+
+    first = current(planned.trip)
+    say(planned, first, option_ids=["k1_taste"])
+    photo = current(planned.trip)
+    assert photo["photos"]
+    asset = photo["photos"][0]["ref"]
+    photo_key = new_key()
+    photo_receipt = say(planned, photo, key=photo_key, asset_id=asset)
+    photo_answer = Answer.objects.get(pk=photo_receipt["answer_id"])
+    assert photo_answer.interaction_id == Interaction.objects.get(
+        pk=photo["interaction_id"]
+    ).pk
+    assert photo_answer.hero_ref == asset
+    assert (photo_answer.stop_generation, photo_answer.given_while_stopped) == (1, False)
+
+    cue = current(planned.trip)
+    assert cue["free_text"] and not cue["options"] and not cue["photos"]
+    words = "The evening light on the water."
+    text_key = new_key()
+    text_receipt = say(planned, cue, key=text_key, text=words)
+    text_answer = Answer.objects.get(pk=text_receipt["answer_id"])
+    assert str(text_answer.interaction_id) == cue["interaction_id"]
+    assert text_answer.text == words
+    assert (text_answer.stop_generation, text_answer.given_while_stopped) == (1, False)
+
+    services.stop(planned.trip)
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 2
+    count = Answer.objects.filter(trip=planned.trip).count()
+    for shown, key, choice, original in (
+        (photo, photo_key, {"asset_id": asset}, photo_answer),
+        (cue, text_key, {"text": words}, text_answer),
+    ):
+        replay = say(planned, shown, key=key, **choice)
+        assert replay["replayed"] is True
+        assert replay["answer_id"] == str(original.pk)
+        original.refresh_from_db()
+        assert (original.stop_generation, original.given_while_stopped) == (1, False)
+    assert Answer.objects.filter(trip=planned.trip).count() == count
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_invitation_story_keeps_its_generation_after_replay(planned, kind):
+    services.stop(planned.trip)
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 1
+    # Extract only the fresh boundary, not the memory fixture's older words.
+    source = services.story(planned.trip, text="A fresh story.", idempotency_key=new_key())
+    response = mine.response(
+        act=mine.action(kind, target_ref=memory_ref(planned), question="Who was there?")
+    )
+    result = mine.run(planned.trip, story_boundary(planned, source), Gateway(response))
+    (entry,) = result["extractions"]
+
+    shown = current(planned.trip)
+    assert shown["kind"] == ("clarify" if kind == "clarify_memory" else "invite")
+    invite = Invite.objects.get(pk=shown["interaction_id"])
+    assert str(invite.dispatch.extraction_id) == entry["extraction_id"]
+    assert invite.answer_id is None
+    words = "We were there together."
+    key = new_key()
+    receipt = services.story(planned.trip, text=words, idempotency_key=key)
+    answer = Answer.objects.get(pk=receipt["answer_id"])
+    invite.refresh_from_db()
+    assert invite.answer_id == answer.pk
+    assert answer.kind == Answer.Kind.STORY
+    assert answer.interaction_id is None
+    assert answer.text == words
+    assert (answer.stop_generation, answer.given_while_stopped) == (1, False)
+
+    services.stop(planned.trip)
+    services.resume(planned.trip)
+    assert session_of(planned).stop_generation == 2
+    count = Answer.objects.filter(trip=planned.trip).count()
+    replay = services.story(planned.trip, text=words, idempotency_key=key)
+    assert replay["replayed"] is True
+    assert replay["answer_id"] == receipt["answer_id"]
+    answer.refresh_from_db()
+    invite.refresh_from_db()
+    assert (answer.stop_generation, answer.given_while_stopped) == (1, False)
+    assert invite.answer_id == answer.pk
+    assert Answer.objects.filter(trip=planned.trip).count() == count
