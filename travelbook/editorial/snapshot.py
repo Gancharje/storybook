@@ -133,7 +133,27 @@ def _support_issue(sources, known, issues):
     return "retired_evidence"
 
 
-def _available(rows, expected, evidence):
+def _current_evidence_ids(manifest):
+    """Both recorded and verified evidence can support material.
+
+    Evidence is written once; retirement is represented by a successor,
+    not by mutating the old status. Only a local, same-target successor
+    retires its predecessor. The full manifest is still hashed.
+    """
+    replaced = {
+        edge["supersedes_id"]
+        for edge in manifest.values()
+        if edge["supersedes_id"] in manifest
+        and manifest[edge["supersedes_id"]]["target_ref"] == edge["target_ref"]
+    }
+    return {
+        ident
+        for ident, edge in manifest.items()
+        if ident not in replaced and edge["status"] in ("recorded", "verified")
+    }
+
+
+def _available(rows, expected, evidence, current_evidence):
     """Resolve mandatory dependencies and supporting evidence to a fixed point.
 
     Asset protection is checked on the actual protected ref after resolution,
@@ -143,7 +163,11 @@ def _available(rows, expected, evidence):
     issues = {ref: row["_issue"] for ref, row in rows.items() if row["_issue"]}
     known = expected | {CONTEXT}
     supporting = {
-        ref: {item["source_ref"] for item in evidence.get(ref, ())}
+        ref: {
+            item["source_ref"]
+            for item in evidence.get(ref, ())
+            if item["evidence_id"] in current_evidence
+        }
         for ref in rows
     }
     changed = True
@@ -154,7 +178,11 @@ def _available(rows, expected, evidence):
             if previous not in (None, "retired_dependency", "retired_evidence"):
                 continue
             required = set(row["_requires"])
-            support_issue = _support_issue(supporting[ref], known, issues)
+            support_issue = (
+                "retired_evidence"
+                if evidence.get(ref) and not supporting[ref]
+                else _support_issue(supporting[ref], known, issues)
+            )
             if not required <= known or any(
                 source in issues and _blocking(issues[source]) for source in required
             ):
@@ -173,7 +201,7 @@ def _available(rows, expected, evidence):
     return issues
 
 
-def _usable_evidence(found, evidence, expected, issues):
+def _usable_evidence(found, evidence, expected, issues, current_evidence):
     """Account for each unusable evidence edge without reading foreign rows."""
     usable = {}
     for target, items in sorted(evidence.items()):
@@ -182,6 +210,8 @@ def _usable_evidence(found, evidence, expected, issues):
             if target not in expected:
                 ref = f"evidence:{item['evidence_id']}"
                 code = "unresolved_evidence"
+            elif item["evidence_id"] not in current_evidence:
+                ref, code = target, "retired_evidence"
             elif source not in expected and source != CONTEXT:
                 ref, code = target, "unresolved_evidence"
             elif source in issues:
@@ -284,7 +314,8 @@ def project(trip) -> dict:
     rows = {row["ref"]: row for row in [*photos, *kept["rows"], *answers, *requests]}
     history = overlay.history(trip)
     protected = overlay.apply(rows, answers, kept["evidence"], kept["links"], history)
-    issues = _available(rows, expected, kept["evidence"])
+    current_evidence = _current_evidence_ids(kept["evidence_manifest"])
+    issues = _available(rows, expected, kept["evidence"], current_evidence)
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
     doc["protected_refs"] = sorted(protected)
@@ -307,7 +338,7 @@ def project(trip) -> dict:
     doc["topic_link_hashes"] = {
         link["ref"]: _digest(link) for link in kept["links"]
     }
-    evidence = _usable_evidence(found, evidence, expected, issues)
+    evidence = _usable_evidence(found, evidence, expected, issues, current_evidence)
 
     for ref, code in sorted(issues.items()):
         found["source_index"][ref] = {"status": "diagnostic"}
