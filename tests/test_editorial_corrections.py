@@ -22,7 +22,7 @@ from tests.l2 import runs_the_handler
 from tests.l3 import PROVENANCE
 from tests.test_api_trips import api, token
 from tests.test_editorial_corpus import material
-from tests.test_editorial_snapshot import backend_pid, wait_for_blocked
+from tests.test_editorial_snapshot import assert_trip_locked, backend_pid, wait_for_blocked
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current, new_key, say
 from tests.test_interview_kit import models_in_settings as models_in_settings
@@ -503,33 +503,64 @@ def test_two_corrections_share_the_trip_lock(trip, same_key):
     key = new_key()
     keys = [key, key if same_key else new_key()]
     attempted = [Event(), Event()]
+    receipt_written = Event()
+    release = Event()
     pids = {}
-    holder = backend_pid()
     table = type(trip)._meta.db_table.upper()
+    receipt_table = ApiRequest._meta.db_table.upper()
 
     def attempt(number):
         client = api(trip.owner)
-        pids[number] = backend_pid()
 
         def observe(execute, sql, params, many, context):
-            if table in sql.upper() and "FOR UPDATE" in sql.upper():
+            statement = sql.upper()
+            # Django's request signals can close the connection used for
+            # login or the CSRF GET. Identify the backend of the actual
+            # locking statement, not an earlier connection in this thread.
+            if (
+                table in statement
+                and "FOR UPDATE" in statement
+                and not attempted[number].is_set()
+            ):
+                pids[number] = context["connection"].connection.info.backend_pid
                 attempted[number].set()
-            return execute(sql, params, many, context)
+            result = execute(sql, params, many, context)
+            if (
+                number == 0
+                and statement.lstrip().startswith("INSERT INTO")
+                and receipt_table in statement
+            ):
+                assert context["connection"].connection.info.backend_pid == pids[0]
+                assert context["connection"].in_atomic_block
+                # Pause after the actual receipt INSERT, before the service
+                # commits. All correction writes must still be invisible.
+                receipt_written.set()
+                assert release.wait(30), "the test did not release the correction writer"
+            return result
 
         with connection.execute_wrapper(observe):
             return send(client, trip, body, key=keys[number])
 
     threads = []
     try:
-        # Both independent connections must actually contend on this trip row.
         with transaction.atomic():
             type(trip).objects.select_for_update().get(pk=trip.pk)
-            threads = [in_background(lambda n=n: attempt(n)) for n in range(2)]
-            for number, event in enumerate(attempted):
-                assert event.wait(10), "a correction did not reach the shared trip lock"
-                wait_for_blocked(pids[number], holder)
+            holder = backend_pid()
+            threads.append(in_background(lambda: attempt(0)))
+            assert attempted[0].wait(10), "the first correction never reached the trip lock"
+            wait_for_blocked(pids[0], holder)
             assert state(trip) == before
+        # The first request now owns the lock. Start the second only after
+        # the receipt write, so there is exactly one possible blocker. Two
+        # simultaneous waiters could instead block one another in the queue.
+        assert receipt_written.wait(10), "the correction never wrote its receipt"
+        assert_trip_locked(trip)
+        threads.append(in_background(lambda: attempt(1)))
+        assert attempted[1].wait(10), "the second correction never reached the trip lock"
+        wait_for_blocked(pids[1], pids[0])
+        assert state(trip) == before
     finally:
+        release.set()
         for thread in threads:
             thread.join(10)
     assert len(threads) == 2 and not any(thread.is_alive() for thread in threads)

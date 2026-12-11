@@ -94,6 +94,9 @@ class Correction(models.Model):
             ),
         ]
 
+    def __str__(self) -> str:
+        return f"Editorial {self.operation} {self.pk}"
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise RuntimeError("An editorial correction is written once.")

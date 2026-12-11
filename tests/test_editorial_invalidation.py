@@ -402,9 +402,8 @@ def test_publication_guard_owns_trip_until_the_write_ends(book):
         assert not contender.is_alive() and contender.outcome is None
     answer = original_answer(trip)
     apply(trip, correction(trip, ref("answer", answer)))
-    with pytest.raises(ApiError, match="snapshot"):
-        with snapshot.publication_guard(trip, **pin(old)):
-            pytest.fail("stale publication reached the writer")
+    with pytest.raises(ApiError, match="snapshot"), snapshot.publication_guard(trip, **pin(old)):
+        pytest.fail("stale publication reached the writer")
     assert KnowledgeSnapshot.objects.filter(trip=trip).count() == 1
 
 
