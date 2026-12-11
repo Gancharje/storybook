@@ -16,6 +16,7 @@ import contextlib
 import threading
 import time
 import uuid
+from datetime import UTC, datetime, timedelta
 from functools import partial
 
 import psycopg
@@ -311,24 +312,51 @@ def test_a_stop_or_a_resume_that_names_a_revision_the_trip_has_left_changes_noth
     assert session_of(spicy).status == OPEN
 
 
-def test_the_moments_of_a_stop_and_of_a_resume_are_written(spicy):
-    """A stop writes the moment it stopped at, a resume the moment it left
-    ``stopped`` -- each once, and the stop's moment is not rewritten (R13)."""
+def test_the_moments_of_a_stop_and_of_a_resume_are_written(spicy, monkeypatch):
+    """The actual transitions write their moments; repeated commands do not."""
     current(spicy)
-    services.stop(spicy.trip)
-    session = session_of(spicy)
-    assert (session.status, session.stopped_at is not None, session.resumed_at) == (
-        STOPPED,
-        True,
-        None,
-    )
-    written = session.stopped_at
+    first = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = [first]
+    monkeypatch.setattr(services.timezone, "now", lambda: clock[0])
 
+    stopped = services.stop(spicy.trip)
+    session = session_of(spicy)
+    assert (session.status, session.stopped_at, session.resumed_at) == (STOPPED, first, None)
+
+    clock[0] += timedelta(seconds=1)
+    assert services.stop(spicy.trip) == stopped
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (STOPPED, first, None)
+
+    clock[0] += timedelta(seconds=1)
+    resumed = clock[0]
     services.resume(spicy.trip)
     session.refresh_from_db()
-    assert (session.status, session.resumed_at is not None) == (OPEN, True)
-    assert session.resumed_at > written
-    assert session.stopped_at == written
+    assert (session.status, session.stopped_at, session.resumed_at) == (OPEN, first, resumed)
+
+    clock[0] += timedelta(seconds=1)
+    refused(services.resume, "conflict", 409, spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (OPEN, first, resumed)
+
+    clock[0] += timedelta(seconds=1)
+    stopped_again = clock[0]
+    services.stop(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (
+        STOPPED,
+        stopped_again,
+        resumed,
+    )
+
+    clock[0] += timedelta(seconds=1)
+    services.resume(spicy.trip)
+    session.refresh_from_db()
+    assert (session.status, session.stopped_at, session.resumed_at) == (
+        OPEN,
+        stopped_again,
+        clock[0],
+    )
 
 
 @pytest.mark.parametrize("command", (services.stop, services.resume))

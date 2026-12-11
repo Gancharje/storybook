@@ -17,7 +17,7 @@ from datetime import timedelta
 from uuid import UUID
 
 import pytest
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from tests import handoff
@@ -104,7 +104,7 @@ def branch_payload(
     reference = book.aliases[scope]
     return {
         "scope": {"kind": scope.partition(":")[0], "ref": reference},
-        "parent_memory_ref": reference,
+        "parent_memory_ref": book.aliases.get("memory:m01", "memory:none"),
         "new_goal": goal,
         "depth": depth,
         "spent_steps": spent,
@@ -711,3 +711,204 @@ def test_the_job_of_a_gone_hero_ends_failed_and_named(planned):
     job.refresh_from_db()
     assert (job.status, job.error_code, job.retryable) == (Status.FAILED, "branch_input", False)
     assert Plan.objects.filter(trip=planned.trip, status="accepted").count() == 1
+
+
+def test_malformed_first_branch_funnel_is_reported(planned):
+    scope = l3.Scope.of("memory", planned.aliases["memory:m01"])
+    malformed = {"funnels": [None], "active_order": ["funnel:branch"], "backlog_order": []}
+    problems = planning.branch_problems(malformed, scope)
+    assert any(problem.code == "branch_scope" for problem in problems)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("scope", {"kind": "trip", "ref": "funnel:trip_context"}),
+        ("new_goal", "x" * 501),
+        ("new_goal", "A goal\u200b"),
+        ("parent_memory_ref", "memory:missing"),
+        ("depth", False),
+        ("depth", 0),
+        ("depth", -1),
+        ("depth", 3),
+        ("depth", "1"),
+        ("spent_steps", True),
+        ("spent_steps", -1),
+        ("spent_steps", "4"),
+        ("selected_heroes", "asset:p01"),
+        ("selected_heroes", [False]),
+    ],
+)
+def test_malformed_targeted_payload_is_refused_before_payment(planned, field, value):
+    payload = branch_payload(planned)
+    payload[field] = value
+    row = row_of(planned, payload)
+    gateway = Gateway(branch_answer(planned))
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
+
+    assert (caught.value.status, caught.value.code) == (422, "branch_input")
+    assert gateway.calls == 0
+    assert not Plan.objects.filter(trip=planned.trip, kind="branch", status="accepted").exists()
+
+
+@pytest.mark.parametrize("field", ("depth", "spent_steps"))
+def test_missing_targeted_counter_is_refused_before_payment(planned, field):
+    payload = branch_payload(planned)
+    del payload[field]
+    row = row_of(planned, payload)
+    gateway = Gateway(branch_answer(planned))
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
+
+    assert (caught.value.status, caught.value.code) == (422, "branch_input")
+    assert gateway.calls == 0
+
+
+def test_a_topic_is_not_a_memory_parent(planned):
+    payload = branch_payload(planned)
+    payload["parent_memory_ref"] = planned.aliases["topic:street"]
+    row = row_of(planned, payload)
+    gateway = Gateway(branch_answer(planned))
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
+
+    assert (caught.value.status, caught.value.code) == (422, "branch_input")
+    assert gateway.calls == 0
+
+
+def test_earlier_targeted_job_blocks_payment(planned):
+    earlier = row_of(planned, branch_payload(planned, goal="An earlier goal"))
+    later = row_of(planned, branch_payload(planned, goal="A later goal"))
+    now = timezone.now()
+    earlier.started_at = now - timedelta(seconds=1)
+    earlier.save(update_fields=["started_at"])
+    later.started_at = now
+    later.save(update_fields=["started_at"])
+    gateway = Gateway(branch_answer(planned))
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(later)
+
+    assert (caught.value.code, caught.value.status, caught.value.retryable) == ("busy", 429, True)
+    assert caught.value.details["retry_after_seconds"] > 0
+    assert gateway.calls == 0
+    assert not Plan.objects.filter(trip=planned.trip, kind="branch").exists()
+
+
+def test_targeted_payment_is_never_inside_a_transaction(planned):
+    row = row_of(planned, branch_payload(planned))
+    gateway = Gateway(branch_answer(planned))
+    with transaction.atomic(), pytest.raises(RuntimeError, match="outside any transaction"):
+        l3_targeted.make_targeted_handler(gateway, model_id=MODEL)(row)
+    assert gateway.calls == 0
+
+
+@pytest.fixture
+def gateway_planned(trip, settings):
+    from tests.l3 import answer as plan_answer
+    from tests.test_gateway_completer import SNAPSHOT
+
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.RUNWARE_MODEL_L3 = "google:gemma@4-31b"
+    book = Book(trip).begin()
+    funnels = book.funnels("transitions.json")
+    versions = planning.versions_in_force()
+    planning.apply(
+        book.trip,
+        plan_answer(
+            [funnels["kitchen"], funnels["street"]], active=["kitchen"], backlog=["street"]
+        ),
+        model_call_ids=[uuid.uuid4()],
+        model_id=versions.model_id,
+        prompt_version=versions.prompt_version,
+        config_version=versions.config_version,
+    )
+    book.remember()
+    return book
+
+
+def test_revision_changes_before_payment(gateway_planned):
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+
+    book = gateway_planned
+    row = row_of(book, branch_payload(book))
+    transport = Scripted(answer(json.dumps(branch_answer(book))))
+    completer = make_completer(transport=transport)
+
+    def after_snapshot(prompt, **kwargs):
+        move_on(book.trip)
+        return completer(prompt, **kwargs)
+
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(after_snapshot)(row)
+
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details["expected_revision"] == row.revision
+    assert transport.requests == []
+    assert not ModelCall.objects.filter(job=row).exists()
+    assert not Plan.objects.filter(trip=book.trip, kind="branch").exists()
+
+
+def test_revision_changes_before_repair(gateway_planned):
+    from tests.test_gateway_completer import NOT_JSON
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+
+    book = gateway_planned
+    row = row_of(book, branch_payload(book))
+
+    class MovesRevision(Scripted):
+        def complete(self, request):
+            if not self.requests:
+                move_on(book.trip)
+            return super().complete(request)
+
+    transport = MovesRevision(answer(NOT_JSON), answer(json.dumps(branch_answer(book))))
+    with pytest.raises(ApiError) as caught:
+        l3_targeted.make_targeted_handler(make_completer(transport=transport))(row)
+
+    assert (caught.value.code, caught.value.status) == ("conflict", 409)
+    assert caught.value.details["expected_revision"] == row.revision
+    assert len(transport.requests) == 1
+    assert ModelCall.objects.filter(job=row).count() == 1
+    assert not Plan.objects.filter(trip=book.trip, kind="branch").exists()
+
+
+def test_paid_refusal_is_terminal(gateway_planned):
+    from tests.test_gateway_completer import NOT_JSON
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+
+    book = gateway_planned
+    row = row_of(book, branch_payload(book))
+    transport = Scripted(answer(NOT_JSON), answer(NOT_JSON))
+    with pytest.raises(ApiError) as first:
+        l3_targeted.make_targeted_handler(make_completer(transport=transport))(row)
+    verdict = runner._verdict(row, first.value, timezone.now())
+    assert (verdict["status"], verdict["retryable"]) == (Status.FAILED, False)
+    assert len(transport.requests) == 2
+
+    again = Scripted(answer(json.dumps(branch_answer(book))))
+    with pytest.raises(ApiError) as second:
+        l3_targeted.make_targeted_handler(make_completer(transport=again))(row)
+    assert (second.value.code, second.value.status, second.value.retryable) == (
+        "attempts_exhausted",
+        422,
+        False,
+    )
+    assert again.requests == []
+    assert ModelCall.objects.filter(job=row).count() == 2
+    assert not Plan.objects.filter(trip=book.trip, kind="branch", status="accepted").exists()
+    # Both paid attempts use the same JSON frame, also part of the call identity.
+    assert [request.response_format for request in transport.requests] == [
+        {"type": "json_object"},
+        {"type": "json_object"},
+    ]
