@@ -504,8 +504,9 @@ def _switch(session: Session, plan, target: str) -> tuple[str, dict] | ApiError:
         session.funnel_id is not None and session.funnel_id == funnel.pk
     ):
         return ApiError("already_started", "", CONFLICT)
-    if funnel.local_id in replaced_local_ids(session, plan) or funnel.scope_ref in closed_topic_refs(
-        session
+    if (
+        funnel.local_id in replaced_local_ids(session, plan)
+        or funnel.scope_ref in closed_topic_refs(session)
     ):
         return ApiError("unknown_target", "", CONFLICT)
     if _services()._prompt_from(funnel, 1, ()) is None:

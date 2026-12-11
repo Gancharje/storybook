@@ -2090,9 +2090,8 @@ def test_global_reservation_counts_waiting_branches_and_survives_stop(planned, t
     assert (session.steps_displayed, session.steps_reserved) == (1, 3)
     assert (session.branches_started, session.extra_steps_started) == (0, 0)
     assert services.admits(trips.limits_of(planned.trip), session, steps=6)
-    assert Job.objects.filter(
-        trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
-    ).get().pk == accepted.job_id
+    branch_jobs = Job.objects.filter(trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION)
+    assert branch_jobs.get().pk == accepted.job_id
     services.resume(planned.trip)
     assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
 
@@ -2163,7 +2162,9 @@ def test_branch_failure_release_is_once_even_with_another_reservation(planned, t
 
 
 @pytest.mark.django_db(transaction=True)
-def test_branch_transfer_restores_waiting_state_before_failure_release(planned, targeted, monkeypatch):
+def test_branch_transfer_restores_waiting_state_before_failure_release(
+    planned, targeted, monkeypatch
+):
     targeted(Gateway(branch_answer(planned)))
     extraction = propose(
         planned, branch_action(planned), fallbacks=[mine.action("finish_interview")]
@@ -2188,7 +2189,11 @@ def test_branch_transfer_restores_waiting_state_before_failure_release(planned, 
     assert current(planned.trip) is None
     assert observed == [("waiting", 0, 4)]
     session = session_of(planned)
-    assert (session.steps_displayed, session.steps_reserved, session.extra_steps_started) == (0, 0, 0)
+    assert (
+        session.steps_displayed,
+        session.steps_reserved,
+        session.extra_steps_started,
+    ) == (0, 0, 0)
     assert session.branches_started == 0
 
 
@@ -2208,7 +2213,11 @@ def test_finish_releases_active_and_waiting_branch_reservations(planned, targete
     assert (done.position, done.kind) == (0, "finish_interview")
     session = session_of(planned)
     assert session.status == "finished"
-    assert (session.steps_displayed, session.steps_reserved, session.extra_steps_started) == (1, 0, 1)
+    assert (
+        session.steps_displayed,
+        session.steps_reserved,
+        session.extra_steps_started,
+    ) == (1, 0, 1)
     assert session.branches_started == 1
     waiting.refresh_from_db()
     waiting.job.refresh_from_db()
@@ -2270,7 +2279,11 @@ def test_failed_replacement_restores_the_exact_root_and_its_estimate(planned, ta
     assert holder.invalidated
     assert holder.refusals == [{"index": 0, "type": "create_funnel", "code": "branch_failed"}]
     session = session_of(planned)
-    assert (session.funnels_started, session.branches_started, session.extra_steps_started) == (1, 0, 0)
+    assert (
+        session.funnels_started,
+        session.branches_started,
+        session.extra_steps_started,
+    ) == (1, 0, 0)
     assert services.state(planned.trip)["progress"]["remaining"] == 8
     assert Interaction.objects.get(pk=shown["interaction_id"]).funnel.local_id == "kitchen"
     walk(planned, first_option)
@@ -2291,7 +2304,8 @@ def test_replacement_does_not_skip_same_local_id_of_new_plan(planned, targeted, 
 
     monkeypatch.setattr("travelbook.knowledge.l2.PROMPT_VERSION", "f" * 64)
     planned.group([planned.uploads])
-    planned.plan(visual("street", planned.aliases[TOPIC], [planned.aliases[P01]]), active=["street"])
+    root_data = visual("street", planned.aliases[TOPIC], [planned.aliases[P01]])
+    planned.plan(root_data, active=["street"])
     new_root = planning.in_force(planned.trip).funnels.get(local_id="street")
     assert new_root.pk != old_root.pk
     shown = current(planned.trip)
