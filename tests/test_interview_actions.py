@@ -2145,16 +2145,23 @@ def test_branch_cannot_interrupt_a_funnel_between_prompts(planned, targeted, mon
 
 @pytest.mark.django_db(transaction=True)
 def test_branch_failure_release_is_once_even_with_another_reservation(planned, targeted):
+    cap_revision(planned, max_system_steps=10, max_extra_steps=20, max_extra_branches=4)
     pause = ApiError("budget_exhausted", "The budget has no room.", 429)
     targeted(Gateway(DEAD_CALL, pause))
     first = propose(planned, branch_action(planned, goal="First goal"))
     second = propose(planned, branch_action(planned, goal="Second goal"), text="Another story.")
-    _take_both_extractions(planned)
+    dispatch_under_lock(planned, first)
+    dispatch_under_lock(planned, second)
     dead = Dispatch.objects.get(extraction=first)
     other = Dispatch.objects.get(extraction=second)
     stale = Dispatch.objects.get(pk=dead.pk)
     assert dead.job.status == "failed"
     assert other.job.status == "paused"
+    limits = trips.limits_of(planned.trip)
+    session = session_of(planned)
+    assert actions.waiting_branch_steps(session) == 8
+    assert services.admits(limits, session, steps=2)
+    assert not services.admits(limits, session, steps=3)
 
     refused(services.interaction, "branch_pending", 409, planned.trip)
     with transaction.atomic():
@@ -2166,14 +2173,23 @@ def test_branch_failure_release_is_once_even_with_another_reservation(planned, t
     other.refresh_from_db()
     assert dead.refusals == [{"index": 0, "type": "create_funnel", "code": "branch_failed"}]
     assert (dead.invalidated, other.invalidated, other.state) == (True, False, "waiting")
+    assert (session.steps_displayed, session.steps_reserved) == (0, 0)
+    assert actions.waiting_branch_steps(session) == 4
+    assert services.admits(limits, session, steps=6)
+    assert not services.admits(limits, session, steps=7)
     services.stop(planned.trip)
-    assert session_of(planned).extra_steps_started == 0
+    session = session_of(planned)
+    assert session.extra_steps_started == 0
+    assert actions.waiting_branch_steps(session) == 0
+    assert services.admits(limits, session, steps=10)
+    assert not services.admits(limits, session, steps=11)
 
 
 @pytest.mark.django_db(transaction=True)
 def test_branch_transfer_restores_waiting_state_before_failure_release(
     planned, targeted, monkeypatch
 ):
+    cap_revision(planned, max_system_steps=10)
     targeted(Gateway(branch_answer(planned)))
     extraction = propose(
         planned, branch_action(planned), fallbacks=[mine.action("finish_interview")]
@@ -2182,21 +2198,24 @@ def test_branch_transfer_restores_waiting_state_before_failure_release(
     holder = Dispatch.objects.get(extraction=extraction)
     release = actions._release_branch
     observed = []
+    limits = trips.limits_of(planned.trip)
 
     def refuse_start(*args, **kwargs):
-        holder.refresh_from_db()
-        assert holder.state == "done"
         return None
 
     def observe_release(row, session, code):
-        row.refresh_from_db()
-        observed.append((row.state, session.steps_reserved, session.extra_steps_started))
+        session.refresh_from_db()
+        assert (session.steps_reserved, session.extra_steps_started) == (0, 4)
+        assert actions.waiting_branch_steps(session) == 4
+        assert services.admits(limits, session, steps=6)
+        assert not services.admits(limits, session, steps=7)
+        observed.append(code)
         return release(row, session, code)
 
     monkeypatch.setattr(services, "start_funnel", refuse_start)
     monkeypatch.setattr(actions, "_release_branch", observe_release)
     assert current(planned.trip) is None
-    assert observed == [("waiting", 0, 4)]
+    assert observed == ["cap"]
     session = session_of(planned)
     assert (
         session.steps_displayed,
@@ -2204,6 +2223,12 @@ def test_branch_transfer_restores_waiting_state_before_failure_release(
         session.extra_steps_started,
     ) == (0, 0, 0)
     assert session.branches_started == 0
+    assert session.status == "finished"
+    assert services.admits(limits, session, steps=10)
+    assert not services.admits(limits, session, steps=11)
+    holder.refresh_from_db()
+    assert (holder.position, holder.kind, holder.state) == (1, "finish_interview", "done")
+    assert holder.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -2320,6 +2345,7 @@ def test_replacement_does_not_skip_same_local_id_of_new_plan(planned, targeted, 
     shown = current(planned.trip)
     assert shown is not None
     assert Interaction.objects.get(pk=shown["interaction_id"]).funnel_id == new_root.pk
+    holder.refresh_from_db()
     assert holder.replaced_funnel_id == old_root.pk
     assert not old_root.interactions.exists()
 

@@ -241,11 +241,8 @@ def test_the_branch_migration_goes_forward_and_back():
     """Migration ``interview/0016`` is reversible on an empty database: the
     constraint it writes stands when it is applied and is replaced by the
     stricter one of ``0015`` when it is reversed, and nothing is left to run
-    either way. A rollback of the code therefore leaves ``0016`` in place:
-    reversed, the constraint would refuse the failed targeted attempts the
-    code writes -- rows stamped as branches that name no plan they departed
-    from -- and such rows can neither be removed nor updated while the trip is
-    active (the lows round)."""
+    either way. The populated rollback, including failed targeted plans,
+    is checked separately below."""
 
     def constraint() -> str:
         with connection.cursor() as cursor:
@@ -264,5 +261,150 @@ def test_the_branch_migration_goes_forward_and_back():
     finally:
         call_command("migrate", "interview", verbosity=0)
     assert "failed" in constraint()  # and 0016's stands again
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+def migration_state(target):
+    """Use the historical models, including jobs and trips, not the live ones."""
+    executor = MigrationExecutor(connection)
+    nodes = [node for node in executor.loader.graph.leaf_nodes() if node[0] != "interview"]
+    return executor.loader.project_state([*nodes, ("interview", target)]).apps
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("with_branch", (False, True), ids=("main-data", "pr14-data"))
+def test_populated_interview_migrations_preserve_0012_records(trip, with_branch):
+    before_name = "0012_extraction"
+    latest_name = "0017_dispatch_replaced_funnel"
+    revision = trips_services.revision_in_force(trip)
+    call_command("migrate", "interview", before_name, verbosity=0)
+    try:
+        old = migration_state(before_name)
+        plan_model = old.get_model("interview", "Plan")
+        session_model = old.get_model("interview", "Session")
+        answer_model = old.get_model("interview", "Answer")
+        extraction_model = old.get_model("interview", "Extraction")
+        funnel_model = old.get_model("interview", "Funnel")
+        job_model = old.get_model("jobs", "Job")
+        scope = {"trip_id": trip.pk, "revision_id": revision.pk}
+        identity = {
+            "model_id": "fixture:l3",
+            "prompt_version": "b" * 64,
+            "config_version": "c" * 64,
+            "model_call_ids": [str(uuid.uuid4())],
+        }
+        root = plan_model.objects.create(
+            **scope, **identity, status="accepted", input_hash="a" * 64,
+            active_order=["root"],
+        )
+        root_funnel = funnel_model.objects.create(
+            **scope, plan_id=root.pk, local_id="root", scope_kind="topic",
+            scope_ref="topic:fixture", title="A root", information_goal="What happened?",
+            position=0,
+        )
+        session = session_model.objects.create(
+            trip_id=trip.pk, plan_id=root.pk, status="open",
+            funnel_id=root_funnel.pk, stage=1, steps_displayed=1, steps_reserved=3,
+            funnels_started=1,
+        )
+        answer = answer_model.objects.create(
+            **scope, session_id=session.pk, kind="story", status="answered", option_ids=[],
+            text="A story that was there before PR-14.", idempotency_key="old-story",
+            request_hash="d" * 64,
+        )
+        extraction = extraction_model.objects.create(
+            **scope, **identity, status="applied", input_hash="e" * 64,
+            answer_refs=[f"answer:{answer.pk}"], action={"type": "create_funnel"},
+        )
+        job = job_model.objects.create(
+            trip_id=trip.pk, revision=revision.number, operation="l3",
+            input_hash="f" * 64, max_attempts=4, payload={"fixture": "old"},
+        )
+        kept = [
+            (old.get_model("trips", "Trip"), trip.pk),
+            (old.get_model("trips", "Revision"), revision.pk),
+            (plan_model, root.pk), (funnel_model, root_funnel.pk),
+            (session_model, session.pk), (answer_model, answer.pk),
+            (extraction_model, extraction.pk), (job_model, job.pk),
+        ]
+
+        def values():
+            return [model.objects.values().get(pk=pk) for model, pk in kept]
+
+        before = values()
+        call_command("migrate", "interview", verbosity=0)
+        new = migration_state(latest_name)
+        new_plan = new.get_model("interview", "Plan")
+        new_session = new.get_model("interview", "Session")
+        new_answer = new.get_model("interview", "Answer")
+        assert values() == before
+        assert new_session.objects.get(pk=session.pk).stop_generation == 0
+        stamped = new_answer.objects.get(pk=answer.pk)
+        assert (stamped.stop_generation, stamped.given_while_stopped) == (0, False)
+        assert new_plan.objects.get(pk=root.pk).kind == "root"
+
+        if with_branch:
+            branch = new_plan.objects.create(
+                **scope, **identity, status="accepted", input_hash="1" * 64,
+                kind="branch", branched_from_id=root.pk, active_order=["branch"],
+            )
+            failed = new_plan.objects.create(
+                **scope, **identity, status="failed", input_hash="2" * 64,
+                kind="branch", branched_from=None, failure={"code": "invalid_contract"},
+            )
+            funnel = new.get_model("interview", "Funnel").objects.create(
+                **scope, plan_id=branch.pk, local_id="branch", scope_kind="memory",
+                scope_ref="memory:fixture", title="A branch", information_goal="What else?",
+                position=0,
+            )
+            stage = new.get_model("interview", "Stage").objects.create(
+                **scope, funnel_id=funnel.pk, stage=1, question="What else?",
+            )
+            variant = new.get_model("interview", "QuestionVariant").objects.create(
+                **scope, funnel_id=funnel.pk, stage_id=stage.pk, position=0,
+                local_id="cue", guard_option_ids=[], kind="cue", question="What else?",
+                options=[], photo_ids=[], photo_context_only=False,
+            )
+            prompt = new.get_model("interview", "Interaction").objects.create(
+                **scope, session_id=session.pk, funnel_id=funnel.pk, stage_id=stage.pk,
+                variant_id=variant.pk, question_version=1, digest="3" * 64,
+                shown={"question": "What else?"}, pending=False,
+            )
+            branch_answer = new_answer.objects.create(
+                **scope, session_id=session.pk, interaction_id=prompt.pk,
+                kind="question", status="answered", option_ids=[], text="New branch words.",
+                idempotency_key="branch-words", request_hash="4" * 64,
+            )
+            dispatch = new.get_model("interview", "Dispatch").objects.create(
+                **scope, session_id=session.pk, extraction_id=extraction.pk,
+                kind="create_funnel", position=0, action={"type": "create_funnel"},
+                state="done", funnel_id=funnel.pk, replaced_funnel_id=root_funnel.pk,
+            )
+
+        call_command("migrate", "interview", before_name, verbosity=0)
+        assert values() == before
+        assert plan_model.objects.filter(trip_id=trip.pk).count() == 1
+        assert answer_model.objects.filter(trip_id=trip.pk).count() == 1
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT to_regclass('interview_dispatch')")
+            assert cursor.fetchone() == (None,)
+        call_command("migrate", "interview", verbosity=0)
+        assert values() == before
+        assert new_session.objects.get(pk=session.pk).stop_generation == 0
+        assert new_answer.objects.get(pk=answer.pk).stop_generation == 0
+        if with_branch:
+            for model, pk in (
+                (new_plan, branch.pk), (new_plan, failed.pk),
+                (new.get_model("interview", "Funnel"), funnel.pk),
+                (new.get_model("interview", "Stage"), stage.pk),
+                (new.get_model("interview", "QuestionVariant"), variant.pk),
+                (new.get_model("interview", "Interaction"), prompt.pk),
+                (new_answer, branch_answer.pk),
+                (new.get_model("interview", "Dispatch"), dispatch.pk),
+            ):
+                assert not model.objects.filter(pk=pk).exists()
+    finally:
+        call_command("migrate", "interview", verbosity=0)
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
