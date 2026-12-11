@@ -265,9 +265,8 @@ IN_FLIGHT_RETRY_AFTER_SECONDS = 15.0
 def _check_road(trip, job: Job) -> None:
     """The earlier live interview jobs hold the road, including between
     the initial payment and the gateway's one repair."""
-    if any(
-        jobs.running_before(trip, operation, job.id) for operation in (TARGETED_OPERATION, "l3", "l4")
-    ):
+    operations = (TARGETED_OPERATION, "l3", "l4")
+    if any(jobs.running_before(trip, operation, job.id) for operation in operations):
         raise ApiError(
             "busy",
             "Another interview call of this trip is running; this one must wait.",
