@@ -31,15 +31,21 @@ from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
-from django.db import transaction
+from django.db import connection, transaction
 
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref
-from travelbook.gateway.interface import Completer
+from travelbook.gateway.interface import Completer, response_format
 from travelbook.interview import l3, planning, rules
-from travelbook.interview.l3_job import MAX_KEPT_PROBLEMS, make_validator
+from travelbook.interview.l3_job import (
+    JSON_OUTPUT,
+    MAX_KEPT_PROBLEMS,
+    PAUSE_CODES,
+    WAIT_CODES,
+    make_validator,
+)
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import Handler, Job
 from travelbook.knowledge import grouping
@@ -95,15 +101,20 @@ def _keep_failure(
     *,
     input_hash: str | None,
     model_call_ids: list,
+    expected_revision: int,
 ) -> None:
     """Keep why an attempt of the branch failed, stamped as a branch: a row of
     its own that names no plan it departed from, for the call was never the
     plan of the trip (third round) -- ``_why`` reads the plans of the whole
-    trip alone. A conflict is not a failure: the revision moved on or the trip
-    went, and nothing is kept for it. When the reason itself cannot be kept,
+    trip alone. Conflicts, pauses and waits are not failures of planning.
+    When the reason itself cannot be kept,
     the error still goes to the runner, which keeps its own."""
-    if isinstance(error, ApiError) and error.status == errors.CONFLICT:
-        return
+    if isinstance(error, ApiError):
+        if error.status == errors.CONFLICT or error.code in PAUSE_CODES | WAIT_CODES:
+            return
+        carried = (error.details or {}).get("model_call_id")
+        if isinstance(carried, str) and carried and carried not in map(str, model_call_ids):
+            model_call_ids = [*model_call_ids, carried]
     with contextlib.suppress(Exception):
         planning.record_failure(
             trip,
@@ -113,6 +124,7 @@ def _keep_failure(
             failure=failure_of(error),
             input_hash=input_hash,
             model_call_ids=model_call_ids,
+            expected_revision=expected_revision,
             targeted=True,
         )
 
@@ -246,6 +258,9 @@ def _result_of(
 
 # --- The job ------------------------------------------------------------------
 
+# The runner counts this as a wait, not a paid attempt, and asks again.
+IN_FLIGHT_RETRY_AFTER_SECONDS = 15.0
+
 
 # What the call answered, as a job keeps it between the call and the write:
 # the answer and the id of the call that produced it, which the applied row
@@ -284,6 +299,11 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
     """
 
     def branch(job: Job) -> Mapping[str, Any]:
+        if connection.in_atomic_block:
+            raise RuntimeError(
+                "a targeted call of L3 is paid for outside any transaction; "
+                "the handler was entered inside one"
+            )
         trip = job.trip
         scope = _scope_of(job.payload)
         goal, parent = _branch_askings(job.payload)
@@ -298,6 +318,19 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
         try:
             with transaction.atomic():
                 revision = trips.revision_in_force(trip, expected_revision=job.revision)
+                if jobs.running_before(trip, TARGETED_OPERATION, job.id):
+                    raise ApiError(
+                        "busy",
+                        "Another targeted call of this trip is running; this one must wait.",
+                        errors.THROTTLED,
+                        {
+                            "kind": "branch",
+                            "retry_after": IN_FLIGHT_RETRY_AFTER_SECONDS,
+                            "retry_after_seconds": IN_FLIGHT_RETRY_AFTER_SECONDS,
+                        },
+                        retryable=True,
+                        job_id=str(job.id),
+                    )
                 limits = trips.limits_of(trip)
                 if depth > limits.max_branch_depth or spent > limits.max_system_steps:
                     raise ApiError(
@@ -330,7 +363,14 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                     # same way.
                     raise ApiError("branch_input", str(error), errors.UNPROCESSABLE) from None
         except Exception as error:
-            _keep_failure(trip, versions, error, input_hash=None, model_call_ids=[])
+            _keep_failure(
+                trip,
+                versions,
+                error,
+                input_hash=None,
+                model_call_ids=[],
+                expected_revision=job.revision,
+            )
             raise
         # The identity of a branch carries the goal and the parent the
         # dispatch asked it under: two branches about one scope whose goals
@@ -377,13 +417,24 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                     # written by this worker; the delivery that comes after
                     # carries the branch on.
                     return _result_of(stopped="lease_lost")
-                answer = completer(
-                    l3.build_prompt(call),
-                    trip=trip,
-                    job=job,
-                    schema=l3.SCHEMA,
-                    validate=validate,
-                )
+                def still_held(held_job: Job) -> None:
+                    # The gateway asks before every paid attempt, including repair.
+                    trips.revision_in_force(trip, expected_revision=held_job.revision)
+                    if not jobs.lease_is_ours(held_job):
+                        raise errors.conflict(
+                            "The worker no longer holds the job.",
+                            {"job_id": str(held_job.id)},
+                        )
+
+                with response_format(JSON_OUTPUT):
+                    answer = completer(
+                        l3.build_prompt(call),
+                        trip=trip,
+                        job=job,
+                        schema=l3.SCHEMA,
+                        validate=validate,
+                        still_held=still_held,
+                    )
                 calls.append(answer.model_call_id)
                 data, call_id = dict(answer.data), answer.model_call_id
                 # Kept with the job before the write, and the write is made
@@ -409,7 +460,14 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
         except Exception as error:
             # Kept for the branch, then handed on: what it means for the job --
             # paused, failed, terminal -- is the runner's decision.
-            _keep_failure(trip, versions, error, input_hash=sent, model_call_ids=calls)
+            _keep_failure(
+                trip,
+                versions,
+                error,
+                input_hash=sent,
+                model_call_ids=calls,
+                expected_revision=job.revision,
+            )
             raise
 
     return branch
