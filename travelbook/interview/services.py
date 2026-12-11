@@ -1216,8 +1216,10 @@ def answer(
     a reading and not a stored result --, marked ``"replayed": True``.
 
     Refused, and then nothing is stored: 400 ``invalid`` for a member of the
-    wrong type or a key that is not a key; 409 ``stopped`` for a new answer
-    after a stop. A replay is checked before revision and stop; 409 ``conflict``
+    wrong type or a key that is not a key; 409 ``stopped`` for ordinary
+    answers after stop, including replays (spec/01). Only an explicit
+    invitation receipt can be replayed after stop. Receipts precede revision
+    rejection; 409 ``conflict``
     for a stale ``expected_revision`` and for a key sent again with another
     body; 409 ``stale_interaction`` when the interaction or the version is not
     the current one, the interview is finished, or another plan took the place
@@ -1245,12 +1247,15 @@ def answer(
     with transaction.atomic():
         revision, session = _locked(trip, None)
         earlier = _receipt(trip, key)
+        invitation_receipt = earlier is not None and earlier.invites.exists()
+        # Spec/01 refuses ordinary prompt answers after stop, even replays.
+        # Only a stored invitation answer has the receipt-first exception.
+        if session is not None and session.status == STOPPED and not invitation_receipt:
+            raise _refused("stopped", STOPPED_MESSAGE, None)
         if earlier is not None:
-            kind = Answer.Kind.STORY if earlier.invites.exists() else Answer.Kind.QUESTION
+            kind = Answer.Kind.STORY if invitation_receipt else Answer.Kind.QUESTION
             return _replayed(trip, earlier, fingerprint, kind)
         _check_revision(revision, command["expected_revision"])
-        if session is not None and session.status == STOPPED:
-            raise _refused("stopped", STOPPED_MESSAGE, None)
         plan = planning.barrier(trip, planning.versions_in_force())
         invitation = _pending_invite(session, revision, plan)
         if invitation is not None:
