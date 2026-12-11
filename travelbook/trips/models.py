@@ -90,6 +90,8 @@ class Trip(models.Model):
         max_length=8, choices=StageStatus.choices, default=StageStatus.OK
     )
     current_revision = models.PositiveSmallIntegerField(default=1)
+    # Fence same-revision changes that can restore an older corpus digest.
+    corpus_generation = models.PositiveBigIntegerField(default=0, editable=False)
     active = models.BooleanField(default=True)
     # When the owner agreed that photos and stories go to the configured AI provider.
     consent_at = models.DateTimeField()

@@ -56,6 +56,7 @@ from travelbook.knowledge.models import (
     Topic,
     TopicMembership,
 )
+from travelbook.trips import corpus as trip_corpus
 from travelbook.trips import services as trips
 
 PRODUCER = "L2"
@@ -377,6 +378,8 @@ def _take_the_place(trip, grouping: Grouping) -> bool:
     )
     changed += Topic.objects.filter(grouping=grouping, retracted=True).update(retracted=False)
     changed += Relation.objects.filter(grouping=grouping, active=False).update(active=True)
+    if changed:
+        trip_corpus.changed(trip)
     return bool(changed)
 
 

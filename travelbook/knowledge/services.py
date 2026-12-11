@@ -68,6 +68,7 @@ from travelbook.knowledge.models import (
     Priority,
     Relation,
 )
+from travelbook.trips import corpus as trip_corpus
 from travelbook.trips import services as trips
 
 if TYPE_CHECKING:
@@ -614,6 +615,20 @@ def record_memory(
         return memory
 
 
+def _memory_contents(memory):
+    """The mutable material that can change without changing the memory ID."""
+    return (
+        memory.summary,
+        memory.priority,
+        memory.visual_constraints,
+        memory.original_answer_refs,
+        memory.topic_refs,
+        memory.event_asset_ids,
+        memory.context_asset_ids,
+        set(memory.claims.values_list("pk", flat=True)),
+    )
+
+
 def merge_memory(
     trip,
     memory: Memory,
@@ -657,6 +672,9 @@ def merge_memory(
             problems.add("$.memory", "ref", "is not a memory of this trip")
         elif not kept.filter(active=True).exists():
             problems.add("$.memory", "ref", "is a memory that was excluded")
+        else:
+            # The caller may have read this instance before waiting for the trip lock.
+            memory.refresh_from_db()
         answers = reader.listed(answer_refs, ("answer",), "$.original_answer_refs")
         topics = reader.listed(topic_refs, ("topic",), "$.topic_refs")
         events = reader.listed(event_asset_ids, ("asset",), "$.event_asset_ids")
@@ -702,6 +720,8 @@ def merge_memory(
         if problems:
             raise refusal(problems)
 
+        # Compare content, not the volatile updated_at timestamp.
+        previous = _memory_contents(memory)
         # What the memory was made from already stands in its answers; their
         # evidence rows stand too, and a second one is written only for what
         # is new to the memory.
@@ -722,6 +742,8 @@ def merge_memory(
             memory.priority = priority
         memory.save()
         memory.claims.add(*claims)
+        if _memory_contents(memory) != previous:
+            trip_corpus.changed(trip)
         for answer, text in originals.items():
             if str(answer) in held:
                 continue
@@ -758,7 +780,10 @@ def add_claims(
         _check_claims(trip, claims, problems, "$.claims")
         if problems:
             raise refusal(problems)
+        previous = set(memory.claims.values_list("pk", flat=True))
         memory.claims.add(*claims)
+        if any(claim.pk not in previous for claim in claims):
+            trip_corpus.changed(trip)
     return memory
 
 

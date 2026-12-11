@@ -1,5 +1,7 @@
-"""The complete L5 corpus projection; persistence is a separate step."""
+"""The complete L5 corpus projection and its immutable, current-only versions."""
 
+import hashlib
+import json
 from dataclasses import asdict
 
 from django.db import transaction
@@ -8,12 +10,14 @@ from travelbook.catalog import corpus as catalog
 from travelbook.catalog import registry
 from travelbook.contracts import loader
 from travelbook.core.refs import TRIP_CONTEXT
+from travelbook.editorial.models import KnowledgeSnapshot
 from travelbook.interview import corpus as interview
 from travelbook.knowledge import corpus as knowledge
 from travelbook.trips import corpus as trips
 from travelbook.trips import services as trip_services
 
 CONTEXT = str(TRIP_CONTEXT)
+SCHEMA_VERSION = 1
 
 DIAGNOSTICS = {
     "missing_analysis": (
@@ -168,6 +172,7 @@ def _context(found):
 def project(trip) -> dict:
     """Freeze a trip's material and account for every corpus ID, without writing rows."""
     trip_services.revision_in_force(trip)
+    trips.generation(trip)
     photos = trips.photos(trip)
     kept = knowledge.read(trip)
     answers = interview.answers(trip)
@@ -187,6 +192,13 @@ def project(trip) -> dict:
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
     evidence = kept["evidence"]
+    # Even nonselectable material participates in the input identity. Only its
+    # hash, not its text or unresolved dependencies, is exposed in the document.
+    doc["corpus_content_hashes"] = {
+        ref: _digest({"row": row, "evidence": evidence.get(ref, [])})
+        for ref, row in sorted(rows.items())
+    }
+    doc["knowledge_versions"] = kept["versions"]
 
     for ref, code in sorted(issues.items()):
         found["source_index"][ref] = {"status": "diagnostic"}
@@ -236,9 +248,12 @@ def project(trip) -> dict:
         if ref in issues:
             _diagnose(found, ref, "protected_unavailable")
 
-    if not kept["grouped"] and any(row["active"] for row in photos):
-        if not any(code == "stale_grouping" for code in issues.values()):
-            _diagnose(found, "grouping:current", "stale_grouping")
+    if (
+        not kept["grouped"]
+        and any(row["active"] for row in photos)
+        and "stale_grouping" not in issues.values()
+    ):
+        _diagnose(found, "grouping:current", "stale_grouping")
     for link in kept["links"]:
         refs = {link["left_ref"], link["right_ref"], *link["source_refs"]}
         if refs <= expected - issues.keys():
@@ -248,3 +263,81 @@ def project(trip) -> dict:
     if set(found["source_index"]) != expected:
         raise RuntimeError("The editorial source index does not cover the complete corpus.")
     return found
+
+
+def _digest(value) -> str:
+    """Canonical UTF-8 JSON; the projection orders unordered rows by ID."""
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _input_digest(revision, found) -> str:
+    return _digest(
+        {
+            "revision": revision.number,
+            "schema_version": SCHEMA_VERSION,
+            **found,
+        }
+    )
+
+
+def _latest(trip):
+    return KnowledgeSnapshot.objects.filter(trip_id=trip.pk).order_by("-version").first()
+
+
+def _matches(row, revision, generation, digest):
+    return (
+        row is not None
+        and row.revision_id == revision.pk
+        and row.schema_version == SCHEMA_VERSION
+        and row.corpus_generation == generation
+        and row.digest == digest
+    )
+
+
+@transaction.atomic
+def materialize(trip) -> KnowledgeSnapshot:
+    """Reuse only an identical current version; otherwise append a new one.
+
+    The outer transaction holds the trip's row from before any source read
+    until after insertion. A historical digest is never looked up for reuse.
+    """
+    revision = trip_services.revision_in_force(trip)
+    generation = trips.generation(trip)
+    found = project(trip)
+    digest = _input_digest(revision, found)
+    latest = _latest(trip)
+    if _matches(latest, revision, generation, digest):
+        return latest
+    return KnowledgeSnapshot.objects.create(
+        trip=trip,
+        revision=revision,
+        version=1 if latest is None else latest.version + 1,
+        schema_version=SCHEMA_VERSION,
+        corpus_generation=generation,
+        digest=digest,
+        **found,
+    )
+
+
+@transaction.atomic
+def current(trip) -> KnowledgeSnapshot | None:
+    """The newest snapshot if its complete input and source fence still match.
+
+    This is a read, not a materialization or a permission to call L5: a
+    consumer must also refuse blocking diagnostics and recheck under the lock.
+    """
+    revision = trip_services.revision_in_force(trip)
+    generation = trips.generation(trip)
+    latest = _latest(trip)
+    if (
+        latest is None
+        or latest.revision_id != revision.pk
+        or latest.schema_version != SCHEMA_VERSION
+        or latest.corpus_generation != generation
+    ):
+        return None
+    digest = _input_digest(revision, project(trip))
+    return latest if _matches(latest, revision, generation, digest) else None

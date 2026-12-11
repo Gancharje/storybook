@@ -1,4 +1,29 @@
-"""Read the complete photo manifest, including removed assets."""
+"""Trip-scoped editorial inputs and the fence for reversible source changes."""
+
+from django.db import connection
+from django.db.models import F
+
+from travelbook.trips.models import Trip
+
+
+def generation(trip) -> int:
+    """Read the marker and language while the caller owns the trip lock."""
+    trip.refresh_from_db(fields=["corpus_generation", "language"])
+    return trip.corpus_generation
+
+
+def changed(trip) -> None:
+    """Advance the fence in the owning writer's transaction under the trip lock.
+
+    Append-only sources and new project revisions also change the full digest.
+    Writers of reversible material must call this even within a revision.
+    The increment is rolled back with the source change, never on a read.
+    """
+    if not connection.in_atomic_block:
+        raise RuntimeError("The corpus fence must be advanced in the writer's transaction.")
+    Trip.objects.filter(pk=trip.pk, active=True).update(
+        corpus_generation=F("corpus_generation") + 1
+    )
 
 
 def photos(trip) -> list[dict]:

@@ -1,6 +1,7 @@
 """Complete, trip-scoped editorial reads of L1, L2 and accumulated knowledge."""
 
 from collections import defaultdict
+from dataclasses import asdict
 
 from travelbook.knowledge import analysis, grouping
 from travelbook.knowledge.models import (
@@ -174,10 +175,9 @@ def read(trip) -> dict:
     """Enumerate all rows before deciding which can be used in the document."""
     versions = analysis.versions_in_force()
     accepted = analysis.accepted_in_force(trip, versions)
+    grouping_versions = grouping.versions_in_force()
     try:
-        current = grouping.grouping_in_force(
-            trip, grouping.versions_in_force(), l1_versions=versions
-        )
+        current = grouping.grouping_in_force(trip, grouping_versions, l1_versions=versions)
     except analysis.AnalysisBlocked:
         current = None
     evidence = defaultdict(list)
@@ -212,6 +212,7 @@ def read(trip) -> dict:
         ],
         "accepted": {ref: str(row.pk) for ref, row in accepted.items()},
         "grouped": current is not None,
+        "versions": {"L1": asdict(versions), "L2": asdict(grouping_versions)},
         "evidence": dict(evidence),
         "links": links,
     }
