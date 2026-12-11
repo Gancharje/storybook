@@ -562,7 +562,8 @@ def _clarify(trip, revision, limits, session: Session, item: dict, *, pending):
     if problem is not None:
         # Keep the existing missing-question verdict, but do not let
         # str.strip() disguise a prohibited whitespace character.
-        code = "no_question" if question is None or problem == "The text is empty." else "invalid_text"
+        missing = question is None or problem == "The text is empty."
+        code = "no_question" if missing else "invalid_text"
         return ApiError(code, problem, CONFLICT)
     if not _services().admits(limits, session, extra=1, clarifications=1):
         return ApiError("cap", "", CONFLICT)

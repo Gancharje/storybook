@@ -799,7 +799,9 @@ def test_a_replacement_still_counts_against_the_branches(planned, targeted):
 
 
 @pytest.mark.django_db(transaction=True)
-@pytest.mark.parametrize("default_caps", (False, True), ids=("depth-isolated", "default-acceptance"))
+@pytest.mark.parametrize(
+    "default_caps", (False, True), ids=("depth-isolated", "default-acceptance")
+)
 def test_a_third_level_is_too_deep(planned, targeted, default_caps):
     """A REAL depth-2 branch is made -- the depth follows the execution parent:
     the extraction of the words given at the end of a branch covers that
@@ -841,9 +843,12 @@ def test_a_third_level_is_too_deep(planned, targeted, default_caps):
     assert (session.branch_depth, session.branches_started) == (2, 2)
     if default_caps:
         assert session.extra_steps_started == 6
-        assert Job.objects.filter(
-            trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
-        ).count() == 2
+        assert (
+            Job.objects.filter(
+                trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
+            ).count()
+            == 2
+        )
         return
 
     # The third level is refused whole: nothing is reserved, no call is made,
@@ -1787,9 +1792,8 @@ def test_invitation_version_is_a_safe_integer(planned, kind, digest, expected, m
     act = mine.action(kind, target_ref=memory_ref(planned), question="Who was there?")
     propose(planned, act)
     # Replace only the hash object used by actions, not the shared hashlib module.
-    monkeypatch.setattr(
-        actions, "hashlib", SimpleNamespace(sha256=lambda _: SimpleNamespace(hexdigest=lambda: digest))
-    )
+    fake_hash = SimpleNamespace(sha256=lambda _: SimpleNamespace(hexdigest=lambda: digest))
+    monkeypatch.setattr(actions, "hashlib", fake_hash)
 
     shown = current(planned.trip)
     invite = Invite.objects.get(pk=shown["interaction_id"])
@@ -1994,7 +1998,8 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
         )
         shown = current(planned.trip)
         assert shown["kind"] == "invite"
-        assert Invite.objects.get(pk=shown["interaction_id"]).dispatch.extraction_id == extraction.pk
+        invite = Invite.objects.get(pk=shown["interaction_id"])
+        assert invite.dispatch.extraction_id == extraction.pk
     extraction = propose(planned, branch_action(planned), text="A new branch.")
     with transaction.atomic():
         revision, session = services._locked(planned.trip, None)
@@ -2011,10 +2016,15 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
     dispatch.refresh_from_db()
     session = session_of(planned)
     assert (session.steps_displayed, session.steps_reserved) == (displayed, 0)
-    jobs_for_branch = Job.objects.filter(trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION)
+    jobs_for_branch = Job.objects.filter(
+        trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
+    )
     if displayed == 6:
         assert (dispatch.position, dispatch.state, dispatch.extra, dispatch.refusals) == (
-            0, "waiting", 4, []
+            0,
+            "waiting",
+            4,
+            [],
         )
         assert (session.branches_started, session.extra_steps_started) == (1, 4)
         assert session.steps_displayed + session.steps_reserved + dispatch.extra == 10

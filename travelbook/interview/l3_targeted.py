@@ -266,8 +266,7 @@ def _check_road(trip, job: Job) -> None:
     """The earlier live interview jobs hold the road, including between
     the initial payment and the gateway's one repair."""
     if any(
-        jobs.running_before(trip, operation, job.id)
-        for operation in (TARGETED_OPERATION, "l3", "l4")
+        jobs.running_before(trip, operation, job.id) for operation in (TARGETED_OPERATION, "l3", "l4")
     ):
         raise ApiError(
             "busy",

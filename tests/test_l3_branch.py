@@ -918,7 +918,10 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
     assert runner.execute(row.pk) == Status.FAILED
     row.refresh_from_db()
     assert (row.status, row.error_code, row.retryable, row.retry_after) == (
-        Status.FAILED, "invalid_contract", False, None
+        Status.FAILED,
+        "invalid_contract",
+        False,
+        None,
     )
     assert len(transport.requests) == 2
     assert runner.execute(row.pk) is None
@@ -932,7 +935,10 @@ def test_paid_refusal_is_terminal(gateway_planned, monkeypatch):
     jobs.retry(book.trip, row.pk)
     row.refresh_from_db()
     assert (row.status, row.error_code, row.retryable, row.retry_after) == (
-        Status.FAILED, "attempts_exhausted", False, None
+        Status.FAILED,
+        "attempts_exhausted",
+        False,
+        None,
     )
     assert row.attempts == 2
     assert again.requests == []
