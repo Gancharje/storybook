@@ -239,9 +239,7 @@ def test_photo_and_text_answers_keep_their_generation_after_replay(planned):
     photo_key = new_key()
     photo_receipt = say(planned, photo, key=photo_key, asset_id=asset)
     photo_answer = Answer.objects.get(pk=photo_receipt["answer_id"])
-    assert photo_answer.interaction_id == Interaction.objects.get(
-        pk=photo["interaction_id"]
-    ).pk
+    assert photo_answer.interaction_id == Interaction.objects.get(pk=photo["interaction_id"]).pk
     assert photo_answer.hero_ref == asset
     assert (photo_answer.stop_generation, photo_answer.given_while_stopped) == (1, False)
 

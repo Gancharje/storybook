@@ -45,9 +45,7 @@ def test_newer_deferred_switch_executes_backlog_before_natural_next(planned):
     assert current(planned.trip)["interaction_id"] == first["interaction_id"]
 
     seen = walk(planned, first_option)
-    order = [
-        Interaction.objects.get(pk=shown["interaction_id"]).funnel_id for shown in seen
-    ]
+    order = [Interaction.objects.get(pk=shown["interaction_id"]).funnel_id for shown in seen]
     # The newer switch must take the backlog before the natural next root.
     # Silently discarding it would instead walk kitchen then street alone.
     assert order == [kitchen.pk] * 3 + [homeward.pk] + [street.pk] * 3
