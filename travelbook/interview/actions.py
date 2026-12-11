@@ -34,8 +34,8 @@ The actions and what executing one does:
 * ``close_topic`` -- the unstarted funnels of the topic are passed over from
   now on.
 * ``create_funnel`` -- a branch: the counters are reserved here, in this
-  transaction (branches, depth, extra steps, and the global steps the branch
-  will reserve when it starts), and the targeted call of L3 is asked for the
+  transaction (branches, depth, extra steps, and global steps), then the
+  reservation transfers to the funnel at its boundary. The targeted call of L3 is asked for the
   branch's funnel. It takes the next turn of the session; until its call has
   answered, ``interaction`` says so (409 ``branch_pending``) rather than
   walking past it. A funnel of a branch that already holds interactions is
@@ -81,12 +81,6 @@ INVITES = frozenset({Dispatch.Kind.INVITE_STORY, Dispatch.Kind.CLARIFY_MEMORY})
 STEPS = bridge.l3.STEPS_PER_FUNNEL
 
 WAITING, DONE = Dispatch.State.values
-
-# For an effect taken between prompts (the fallback after a dead branch):
-# nothing is shown in the turn that gives the branch up -- an invitation or a
-# clarification waits for a moment with nothing shown, as it would have at
-# first.
-NOT_NOW = object()
 
 # The one predicate of "an action that took effect": the interview took an
 # item of the extraction -- the row carries a position -- and nothing has
@@ -258,10 +252,10 @@ def take_turn(trip, revision, limits, session: Session, plan, *, pending) -> dic
             # extraction was allowed here, the walk goes on at once.
             if holder is not None and holder.position is None:
                 holder = None
-    return _take_holder(trip, revision, limits, session, plan, holder, pending=pending)
+    return _take_holder(trip, revision, limits, session, plan, holder)
 
 
-def _take_holder(trip, revision, limits, session, plan, holder, *, pending):
+def _take_holder(trip, revision, limits, session, plan, holder):
     """Execute the chosen holder, including a fallback, before another extraction."""
     if holder is None or holder.invalidated or session.status != Session.Status.OPEN:
         return None
@@ -846,7 +840,7 @@ def _fall_back_at_turn(trip, revision, limits, session, plan, holder, code):
     next_holder = _release_and_fall_back(
         trip, revision, session, plan, holder, code, pending=pending
     )
-    return _take_holder(trip, revision, limits, session, plan, next_holder, pending=pending)
+    return _take_holder(trip, revision, limits, session, plan, next_holder)
 
 
 def _refuse_effect(holder: Dispatch, code: str) -> None:
