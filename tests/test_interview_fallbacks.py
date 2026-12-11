@@ -127,6 +127,7 @@ def test_terminal_branch_fallback_respects_actual_pending_prompt(planned, target
         ],
     )
     holder = dispatch_under_lock(planned, extraction)
+    holder.refresh_from_db()
     assert holder.job.status == "failed"
     later = propose(planned, mine.action("finish_interview"), text="A later story.")
 
@@ -166,6 +167,8 @@ def test_repeated_fallback_release_preserves_other_global_reservation(planned, t
     dead = dispatch_under_lock(planned, first)
     second = propose(planned, branch_action(planned, goal="Second goal"), text="Second story.")
     other = dispatch_under_lock(planned, second)
+    dead.refresh_from_db()
+    other.refresh_from_db()
     assert (dead.job.status, other.job.status) == ("failed", "paused")
     assert actions.waiting_branch_steps(session_of(planned)) == 8
 
