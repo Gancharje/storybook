@@ -658,3 +658,106 @@ def test_superseded_analysis_and_retracted_claim_and_topics_are_not_selectable(b
     assert material(found, current_analysis.asset_ref)["analysis_id"] == str(current_analysis.pk)
     assert old.description not in json.dumps(found, ensure_ascii=False)
     assert material(found, answer_ref)["original_text"] == words
+
+
+def test_obsolete_hero_request_does_not_block_protected_photo(spicy):
+    from travelbook.editorial import snapshot
+
+    trip = spicy.trip
+    say(spicy, option_ids=["s1_taste"])
+    say(spicy, option_ids=["s2_spicy"])
+    hero = current(spicy)["photos"][0]["ref"]
+    chosen = say(spicy, asset_id=hero)
+    assert Answer.objects.get(pk=chosen["answer_id"]).hero_ref == hero
+    topic = spicy.topics[0]
+    scope = f"topic:{topic.pk}"
+    sample = ComponentRequest.objects.get(trip=trip, type="V01", subject_ref=hero)
+    obsolete = ComponentRequest.objects.create(
+        trip=trip,
+        revision=topic.revision,
+        producer=sample.producer,
+        type=sample.type,
+        role="hero",
+        subject_ref=hero,
+        scope_ref=scope,
+        source_refs=[hero],
+        payload=sample.payload,
+        description=sample.description,
+        visual_constraints=sample.visual_constraints,
+        priority=sample.priority,
+        activation=None,
+        dependencies=[],
+        status="candidate",
+        spec_version=sample.spec_version,
+    )
+    request_ref = f"request:{obsolete.pk}"
+    before = project(trip)
+    assert material(before, request_ref)["role"] == "hero"
+
+    spicy.extend("blocks.png")
+    spicy.group(spicy.topics_by_default())
+    topic.refresh_from_db()
+    assert topic.retracted
+    frozen = snapshot.materialize(trip)
+    found = {
+        "document": frozen.document,
+        "source_index": frozen.source_index,
+        "diagnostics": frozen.diagnostics,
+    }
+    assert hero in frozen.document["protected_refs"]
+    assert material(found, hero)["description"]
+    assert material(found, f"request:{sample.pk}")["subject_ref"] == hero
+    assert frozen.source_index[request_ref]["status"] == "diagnostic"
+    diagnostic(found, request_ref, "retired_dependency", blocker=False)
+    assert request_ref not in {
+        row["ref"] for row in frozen.document["available_component_requests"]
+    }
+    assert not [item for item in frozen.diagnostics if item["severity"] == "blocker"]
+
+
+def test_loss_of_only_supporting_evidence_retires_material_transitively(book):
+    trip = book.trip
+    source = book.remember("Evidence that will retire.")
+    source_ref = f"memory:{source.pk}"
+    photo = book.uploads[0]
+
+    def observation_with_support(text, sources):
+        # The asset is the location; the separate evidence rows are the
+        # actual support. Model an imported historical record directly.
+        row = Observation.objects.create(
+            trip=trip,
+            revision=source.revision,
+            asset_ref=photo,
+            text=text,
+            certainty="visible",
+        )
+        target = f"observation:{row.pk}"
+        for ref in sources:
+            Evidence.objects.create(
+                trip=trip,
+                revision=source.revision,
+                source_ref=ref,
+                target_ref=target,
+                original_text=text,
+                provenance=PROVENANCE,
+            )
+        return target
+
+    only = observation_with_support("Only historical support.", [source_ref])
+    dependent = observation_with_support("Indirect historical support.", [only])
+    optional = observation_with_support("Independent photo support.", [photo, source_ref])
+    before = project(trip)
+    for ref in (only, dependent, optional):
+        assert material(before, ref)["evidence"]
+
+    Memory.objects.filter(pk=source.pk).update(active=False)
+    found = project(trip)
+    assert material(found, photo)["description"]
+    for ref in (only, dependent):
+        assert found["source_index"][ref]["status"] == "diagnostic"
+        diagnostic(found, ref, "retired_evidence", blocker=False)
+    assert {item["source_ref"] for item in material(found, optional)["evidence"]} == {photo}
+    diagnostic(found, optional, "retired_evidence", blocker=False)
+    for kept in found["document"]["photo_descriptions"]:
+        assert not {only, dependent}.intersection(row["ref"] for row in kept["observations"])
+    assert Evidence.objects.filter(trip=trip, target_ref=only).exists()
