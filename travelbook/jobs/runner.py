@@ -137,31 +137,42 @@ def in_force(job_id) -> bool:
 
 
 def claim(job_id, token: str | None = None, *, now: datetime | None = None, lease=None):
-    """Claim the job for this worker, in one statement; answer it as it is
-    now, or None when there was nothing to claim.
+    """Claim the job for this worker, in one statement; answer only the
+    acquisition made by that statement while its lease still holds, or None.
 
     Only a queued job whose ``run_after`` has passed and whose revision is
     still the one in force (``in_force``, read first) is claimed. The
     statement is the compare-and-set: two workers that receive the same job
     at once — one row, one claim. ``attempts`` is the number of this attempt,
-    and 1 for the first.
+    and 1 for the first. The read uses the current time, or the supplied
+    moment, and never hands this worker a successor's acquisition.
     """
-    now = clock.now() if now is None else now
+    claimed_at = clock.now() if now is None else now
     lease = lease_length() if lease is None else lease
     token = worker_token() if token is None else token
     if not in_force(job_id):
         return None
-    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(now)).update(
+    claimed = Job.objects.filter(Q(pk=job_id, status=Status.QUEUED), _due(claimed_at)).update(
         status=Status.RUNNING,
         attempts=F("attempts") + 1,
         lease_owner=token,
-        lease_expires_at=now + lease,
-        started_at=now,
-        updated_at=now,
+        lease_expires_at=claimed_at + lease,
+        started_at=claimed_at,
+        updated_at=claimed_at,
     )
     if not claimed:
         return None
-    return Job.objects.select_related("trip").get(pk=job_id)
+    read_at = clock.now() if now is None else now
+    return (
+        Job.objects.select_related("trip")
+        .filter(
+            pk=job_id,
+            status=Status.RUNNING,
+            lease_owner=token,
+            lease_expires_at__gt=read_at,
+        )
+        .first()
+    )
 
 
 def extend(job_id, token: str, *, now: datetime | None = None, lease=None) -> bool:
@@ -472,18 +483,25 @@ def finish(record: Job, outcome: object, *, now: datetime | None = None) -> str:
     """Write the end of the attempt of ``record`` — fenced by its lease.
 
     The trip's row is locked, then the job's. A job that is no longer running
-    under the lease of ``record`` is left as it is (``FENCED``). A job whose
-    trip moved on, or was deleted, ends ``stale`` and keeps no result.
+    under the unexpired lease of ``record`` is left as it is (``FENCED``).
+    Expiry is checked after both locks, at the current or supplied moment.
+    With the lease still held, a job whose trip moved on, or was deleted,
+    ends ``stale`` and keeps no result.
     """
-    now = clock.now() if now is None else now
     with transaction.atomic():
         state = locks.trip_of_job(record.trip_id, record.pk)
         job = Job.objects.select_for_update().filter(pk=record.pk).first()
         if job is None:
             return GONE
-        if job.status != Status.RUNNING or job.lease_owner != record.lease_owner:
-            # An expected handover, not a fault: the reconciler gave the job
-            # to another worker, or a person ended it. One line, no traceback.
+        now = clock.now() if now is None else now
+        if (
+            job.status != Status.RUNNING
+            or job.lease_owner != record.lease_owner
+            or job.lease_expires_at is None
+            or job.lease_expires_at <= now
+        ):
+            # An expected loss of the lease, not a fault: it expired, the
+            # job was taken back, or a person ended it. One line, no traceback.
             logger.warning("Job %s: the lease was lost; its worker changed nothing.", job.pk)
             return FENCED
         revision, active = state if state is not None else (job.revision, False)
