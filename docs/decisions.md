@@ -3639,3 +3639,196 @@ exact merge head remain outstanding. Run #441 on `66b187c8` was in
 progress at the records check, with lint failed and the test job still
 running. The Lead owns lint and merge. Neither this record nor the
 historical green runs substitutes for the final gate.
+
+
+## ADR-0045 — PR-15: complete, immutable editorial snapshots
+
+*Status: design confirmed with amendments; implementation and evidence pending.*
+
+**Context.** PR-14 was merged at `86708551`. PR-15 starts from that
+commit on `tb/pr-15-snapshot`. The older PR-15 entry in PROGRESS.md
+describes a different implementation and does not authorize edits to it.
+The two design readings requested amendments; the Lead consolidated them.
+The code reviewer could not access the repository through its connector;
+its implementation review will use the code supplied for review. The
+test reviewer could inspect the branch. Neither reading is a test run.
+
+**Decision.** Retain the original choice of one immutable JSON document
+per project snapshot, not one row per entity or per interview session.
+The editorial module orchestrates via public services of trips, knowledge,
+interview and catalog, respecting the existing architecture map. No
+reverse dependency on editorial and no new semantic role.
+
+The projection service (`editorial.snapshot.project(trip)`) returns a
+document, a source index and diagnostics before persistence. Its document
+always has language, trip_context, photo_descriptions, topics, raw_answers,
+memories, claims, available_component_requests, protected_refs,
+excluded_refs, text_capacity_bands and editorial_preferences. Include the
+versioned component capability descriptions as data alongside these
+fields, not a layout decision. Optional unset preferences and Trip
+Context have explicit empty values and informational diagnostics; no
+invented content. Text capacity bands and capability versions come from
+the configured, validated contract, not guesses about templates.
+
+Independently enumerate the trip's corpus and then project its material.
+Canonical refs are the keys for assets, observations, objects, topics,
+answers, memories, claims and requests. Photo descriptions identify their
+accepted analysis; analysis attempt IDs can be indexed with a
+manifest-only namespace, not a new runtime reference kind. Include
+provenance, scope and originating revision. Preserve topic overlap,
+original words and the chosen option labels exactly as displayed in the
+stored interaction. Include actual Trip Context evidence only, not the
+unanswered plan's suggestions. Freeze full memory contents and links,
+not just memory identifiers.
+
+The index maps each expected reference to either material (status
+`material`, a path into the document) or a diagnostic (status
+`diagnostic`). Paths are arrays of section names and list indexes;
+diagnostics identify the reference, code, severity and message with a
+remedy. Codes distinguish missing analysis, stale grouping, inactive or
+superseded records, exclusion, missing optional input and unresolved
+dependencies. A blocker forbids L5 consumption; an optional absence or
+historical omission is not a blocker. Every ID must be accounted for,
+including historical/ineligible records; material used only for audit
+must not be selectable. Compare coverage against the independently
+enumerated set, not against the projection's own keys. A dangling or
+foreign dependency never supplies another trip's data. Do not truncate
+the corpus to fit a model request.
+
+**Versions and consistency.** The persisted KnowledgeSnapshot has a trip
+and revision, monotonic per-trip version, schema version, full document,
+index, diagnostics, and SHA-256 digest. Canonical serialization uses
+UTF-8 JSON with sorted object keys, stable ordering by canonical IDs
+where order is not meaningful, preserved meaningful list order, and
+no volatile timestamps in the digest. Hash complete contents of every
+corpus item, including raw text, mutable memory summaries and links,
+topics, descriptions, claims and requests; also hash the revision,
+schema and capability/configuration versions, language, Trip Context,
+protection/exclusion state, text capacity bands and editorial
+preferences, index and diagnostic meaning. Do not hash just IDs.
+Store the frozen data, not a lazy query that changes later.
+
+Acquire the trip lock through trips services inside an outer transaction
+before enumeration, projection, digest and version allocation. Audit
+all contributing writers (including same-revision memory merges,
+analysis/grouping, answers, component changes and preferences); they
+must take that same lock before writing and retain it until commit.
+Atomic alone at READ COMMITTED is insufficient. No paid calls under
+the lock. Enforce unique (trip, version), write-once payloads in the
+database and explicit project-deletion compatibility. Serialize
+concurrent creation. Reuse only the newest snapshot if still current
+and identical; A to B to A creates C, never reactivates A. A source
+change invalidates current eligibility even if a later change restores
+old content; track a monotonic corpus-change marker through owning
+services, without importing editorial into those modules. Pin ID,
+version and digest for downstream readers. Recompute the complete
+digest and check current eligibility at consumption and immediately
+before publication; reject stale workers under the trip lock.
+
+**Consequences.** Original immutable JSON shape, pinned readers and
+explicit diagnostics stand; digest, lock protocol, version allocation
+and complete input schema are strengthened. No L5 call or layout in
+this PR. Concurrency and same-revision changes must be tested, not
+assumed safe.
+
+## ADR-0046 — PR-15: append-only corrections and dependency invalidation
+
+*Status: design confirmed with amendments; implementation pending.*
+
+Use the single POST `/api/v1/trips/{id}/corrections` envelope rather
+than the three initially proposed routes. This is the specified route;
+the three actions are distinguished by a required `operation`
+(`correct`, `exclude`, `protect`). The mandatory body members are
+`target_ref` and positive integer `expected_revision` in addition
+to the operation. For correct, require `replacement` with exactly
+`field` and `value`. For exclude/protect require `excluded` or
+`protected` respectively, a JSON boolean. Reject unknown or mixed
+operation fields. Require session authentication, CSRF and the
+Idempotency-Key header. A successful response (200) gives operation
+ID, resulting revision and the affected references/invalidation
+summary; no queued generation is implied.
+
+Permitted corrections: answer original text (including a textual
+choice's displayed words, as a correction overlay, not a change to the
+choice or its ID), claim value, memory summary. Text and summaries
+must be nonblank strings within the existing domain limits, checked
+by the existing Unicode rules. Claim value follows the existing
+scalar/string-list schema; no client-supplied status, source, scope or
+provenance changes. No correction of skipped/photographic-only
+answers into fictional text. Exclude/protect target kinds are asset,
+observation, object, topic, answer, claim, memory and request; no
+unowned kinds or arbitrary paths. Resolve references in the owner's
+active trip and revision, validate scope and permitted target/field
+pairs. Inaccessible targets are 404, stale/conflicting actions 409,
+malformed envelopes 400 and invalid contract values 422. Use the
+existing API error envelope.
+
+Use trips.services.answer_request and the shared request fingerprint.
+Owner-scoped lock and receipt lookup precede stale revision rejection;
+an identical replay returns the original receipt, changed body under
+the key conflicts. A new valid correction appends a versioned operation
+record (target, field, original and replacement, provenance, revision,
+supersedes link when applicable). A new repeated correction reads the
+effective predecessor; no-op requests return a stable receipt without
+another revision or operation. Never update historical Answer text,
+option labels or evidence. The Answer docstring that says a correction
+is a new answer will be reconciled in batch C: the correction is a new
+record, not another answer to the same interaction. No schema change
+to Answer for that wording. Original quotes remain exactly readable;
+a corrected text is separately attributed, never passed off as the
+original quotation.
+
+Separate historical validity from current editorial eligibility.
+Build reverse dependency edges from source, subject and scope refs,
+memory answer/claim/topic/photo links, observation/object and topic
+membership/grouping inputs, request source/dependency refs and
+downstream snapshots. Traverse transitively with cycle protection.
+Invalidated claims, memory summaries and requests cannot leak
+corrected/excluded evidence indirectly. Preserve originals and
+unaffected material; use owning services for retirement or versioned
+overlays rather than deleting records. L2 reuse uses the complete
+effective signature (assets, selected analyses, language, allowed
+capabilities, prompt/model/configuration and other actual inputs);
+an answer correction alone does not force L2 regeneration. Reuse
+is permitted only while all relevant inputs still match. No automatic
+paid regeneration on a correction.
+
+Protect actual user hero selections from Answer.hero_ref, not context
+photos or model preferences. Preserve them across replanning and
+regeneration; protection is an asset-level requirement supported by
+all relevant selections, not a single current plan. A protect false
+operation on that asset explicitly withdraws all existing hero
+protections for it; a subsequent actual hero selection establishes a
+new protection. Explicit protect true restores protection. Exclusion
+of a protected ref conflicts until withdrawal; protecting an excluded
+ref conflicts until unexcluded. Indirect invalidation cannot silently
+drop protected material: return a blocking diagnostic if a protected
+item cannot be used. Exclusion is editorial, not physical deletion.
+Correction/exclusion/protection, new revision, invalidation of
+current eligibility and stale-job fencing commit atomically.
+Publication must use the still-current snapshot; old results remain
+historical. Extend trips' revision reasons and phase transition
+service rather than bypassing them.
+
+**Amended delivery plan, tests first in each batch.**
+
+A. Corpus projections and source coverage: independent enumeration,
+   complete input shape, originals/labels, overlapping topics,
+   optional context, historical and missing diagnostics, isolation.
+B. Snapshot persistence, write-once constraints, monotonic versions,
+   full digest/currentness, A-B-A, concurrent creation and competing
+   source mutation (including same-revision memory updates); verify
+   the shared writer lock protocol.
+C. Correction records, exact envelope, validated field schemas,
+   immutable history, owner/revision fence and trip-wide receipts;
+   reconcile Answer documentation.
+D. Transitive invalidation, unaffected-layer reuse, hero withdrawal
+   precedence and late-worker refusal; atomic revision transition.
+E. API integration, populated migration forward/reverse/forward,
+   ownership/replay and regression tests, architecture and evidence
+   records. No narrative or layout.
+
+The first decision is unchanged in direction, but no guarantee of
+currency, exhaustive coverage or correct invalidation is claimed
+until these tests and the independent review pass. No spending or
+live execution is authorized by this design.
