@@ -1264,12 +1264,12 @@ def test_a_job_that_started_earlier_is_seen_running_until_its_lease_runs_out(tri
     it (8). An id that is no row holds nothing (7), and the asked job that
     was not claimed yet reads no road either, whoever runs (10).
 
-    The table reads the road ONCE, for one job of the trip and of the
-    operation -- the asked job -- claimed after every row but the later one
-    (9): every row was made first, then one reading of the clock
-    (``base``), then each claim at the moment after it, a millisecond
-    apart, so the starts are ordered by the claims and each lease runs from
-    its own claim's moment (sixty seconds; the table stays inside them)."""
+    The table reads the road for one job of the trip and of the operation
+    -- the asked job -- claimed after every row but the later one (9):
+    every row was made first, then one reading of the clock (``base``),
+    then each claim at the moment after it, a millisecond apart, so the
+    starts are ordered by the claims and each lease runs from its own
+    claim's moment (sixty seconds; the table stays inside them)."""
     stranger = trips.create_trip(
         get_user_model().objects.create_user("stranger-of-the-road", password=PHRASE),
         language="ru",
