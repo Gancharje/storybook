@@ -1978,8 +1978,8 @@ def test_clarification_and_extra_step_boundaries_are_independent(planned, bounda
 @pytest.mark.parametrize("displayed", (6, 7))
 def test_global_step_boundary_is_independent(planned, targeted, displayed):
     cap_revision(planned, max_system_steps=10, max_extra_steps=20, max_extra_branches=4)
-    paused = ApiError("budget_exhausted", "The budget has no room.", 429)
-    targeted(Gateway(paused))
+    calls = Gateway(branch_answer(planned))
+    targeted(calls)
     for index in range(displayed):
         extraction = propose(
             planned, mine.action("invite_story"), text=f"Another story {index}."
@@ -2011,8 +2011,19 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
         assert (session.branches_started, session.extra_steps_started) == (1, 4)
         assert session.steps_displayed + session.steps_reserved + dispatch.extra == 10
         assert jobs_for_branch.get().pk == dispatch.job_id
+        assert len(calls.answers) == 1
+        shown = current(planned.trip)
+        prompt = Interaction.objects.get(pk=shown["interaction_id"])
+        dispatch.refresh_from_db()
+        session = session_of(planned)
+        assert (dispatch.state, dispatch.funnel_id) == ("done", prompt.funnel_id)
+        assert (session.steps_displayed, session.steps_reserved) == (7, 3)
+        assert session.steps_displayed + session.steps_reserved == 10
+        assert current(planned.trip)["interaction_id"] == shown["interaction_id"]
+        assert jobs_for_branch.count() == 1
     else:
         assert dispatch.position is None
         assert dispatch.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
         assert (session.branches_started, session.extra_steps_started) == (0, 0)
         assert not jobs_for_branch.exists()
+        assert calls.calls == 0
