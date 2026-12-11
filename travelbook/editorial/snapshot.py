@@ -278,7 +278,9 @@ def project(trip) -> dict:
         row["_issue"] = (
             "inactive" if not row["active"] else None if ref in accepted else "missing_analysis"
         )
-        row["_requires"] = []
+        # A photo is selectable here only together with its accepted L1 row.
+        # Feed this dependency into eligibility before constructing index paths.
+        row["_requires"] = [f"analysis:{accepted[ref]}"] if ref in accepted else []
     rows = {row["ref"]: row for row in [*photos, *kept["rows"], *answers, *requests]}
     history = overlay.history(trip)
     protected = overlay.apply(rows, answers, kept["evidence"], kept["links"], history)
