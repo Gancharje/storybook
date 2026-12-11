@@ -1,5 +1,6 @@
 """The targeted worker owns its input and its particular lease (PR-14)."""
 
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
@@ -19,7 +20,7 @@ from tests.test_l3_branch import branch_answer, branch_payload, row_of
 from tests.test_l3_branch import planned as planned
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Verdict, resolve
-from travelbook.interview import l3_targeted, planning, services
+from travelbook.interview import l3, l3_targeted, planning, services
 from travelbook.interview.models import Dispatch, Plan, Session
 from travelbook.jobs import reconcile, runner, tasks
 from travelbook.jobs import services as jobs
@@ -38,8 +39,16 @@ def branches(book):
     return Plan.objects.filter(trip=book.trip, kind="branch")
 
 
-@pytest.mark.parametrize("kind", ("scope", "hero"))
-@pytest.mark.parametrize("origin", ("foreign", "future_revision"))
+@pytest.mark.parametrize(
+    ("origin", "kind"),
+    (
+        ("foreign", "scope"),
+        ("foreign", "hero"),
+        ("future_revision", "scope"),
+        ("future_revision", "hero"),
+        ("future_revision", "parent"),
+    ),
+)
 def test_targeted_references_are_resolved_independently(planned, monkeypatch, kind, origin):
     trip = planned.trip
     revision = trip.current_revision
@@ -56,7 +65,7 @@ def test_targeted_references_are_resolved_independently(planned, monkeypatch, ki
     else:
         # Keep a real later-revision record while the expected revision remains
         # the earlier one. This models a corrupt boundary, not a normal upload.
-        if kind == "scope":
+        if kind in ("scope", "parent"):
             move_on(trip)
             planned.remember("Words from a later revision.")
             reference = planned.aliases["memory:m01"]
@@ -68,11 +77,30 @@ def test_targeted_references_are_resolved_independently(planned, monkeypatch, ki
     assert resolve(trip.id, Ref.parse(reference), revision=revision).verdict == verdict
     if kind == "scope":
         payload["scope"] = {"kind": "memory", "ref": reference}
+    elif kind == "parent":
+        payload["parent_memory_ref"] = reference
     else:
         payload["selected_heroes"] = [reference]
 
-    # The ownership fence must not rely on a context supplier excluding the
-    # bad reference. Keep an otherwise valid snapshot and root available.
+    # Deliberately admit the offending reference into the supplied snapshot,
+    # including the typed input of the branch. Membership is insufficient.
+    scope = l3.Scope.of(payload["scope"]["kind"], payload["scope"]["ref"])
+    source = replace(
+        found.source,
+        scope=scope,
+        selected_heroes=tuple(payload["selected_heroes"]),
+        budget=replace(
+            found.source.budget, spent_steps=payload["spent_steps"], trip_context=False
+        ),
+    )
+    if kind == "hero":
+        found = replace(found, source=source, assets=found.assets | {reference})
+        assert reference in found.assets and reference in found.shown.heroes
+    else:
+        found = replace(found, source=source, memories=found.memories | {reference})
+        assert reference in found.memories
+    assert found.context["scope"] == payload["scope"]
+    assert found.context["selected_heroes"] == payload["selected_heroes"]
     monkeypatch.setattr(planning, "snapshot", lambda *args, **kwargs: found)
     monkeypatch.setattr(planning, "in_force", lambda *args, **kwargs: root)
     job = row_of(planned, payload)
@@ -174,6 +202,12 @@ def test_reclaimed_lease_cannot_persist_failure(planned, monkeypatch):
     (successor,) = successors
     successor.refresh_from_db()
     assert (successor.status, successor.result) == (Status.RUNNING, {})
+    assert (successor.error, successor.error_code, successor.reason) == ("", "", "")
+    assert (successor.retryable, successor.retry_after, successor.finished_at) == (
+        False,
+        None,
+        None,
+    )
 
 
 def test_stop_after_checkpoint_prevents_apply(planned, targeted, monkeypatch):
