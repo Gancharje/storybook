@@ -662,7 +662,11 @@ def branch_problems(
             )
     active = response.get("active_order")
     active = active if isinstance(active, list) else []
-    if len(active) != 1 or (listed and active != [f"funnel:{listed[0].get('local_id')}"]):
+    if (
+        len(listed) != 1
+        or not isinstance(listed[0], dict)
+        or active != [f"funnel:{listed[0].get('local_id')}"]
+    ):
         problems.add(
             "$.active_order",
             "branch_scope",

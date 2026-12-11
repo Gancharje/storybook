@@ -36,8 +36,9 @@ from django.db import transaction
 from travelbook.contracts.parsing import NotAnObject
 from travelbook.core import errors
 from travelbook.core.errors import ApiError
+from travelbook.core.refs import Ref
 from travelbook.gateway.interface import Completer
-from travelbook.interview import l3, planning
+from travelbook.interview import l3, planning, rules
 from travelbook.interview.l3_job import MAX_KEPT_PROBLEMS, make_validator
 from travelbook.jobs import services as jobs
 from travelbook.jobs.interface import Handler, Job
@@ -128,14 +129,18 @@ def _scope_of(payload: Mapping[str, Any]) -> l3.Scope:
     same named 422 -- not the bare ``ValueError`` of the parser, which the
     runner would retry (the lows round)."""
     scope = payload.get("scope")
-    if not isinstance(scope, Mapping):
+    if (
+        not isinstance(scope, Mapping)
+        or scope.get("kind") not in ("topic", "memory")
+        or not isinstance(scope.get("ref"), str)
+    ):
         raise ApiError(
             "branch_input",
             "the payload of a branch names its scope in payload['scope']",
             errors.UNPROCESSABLE,
         )
     try:
-        return l3.Scope.of(str(scope.get("kind")), str(scope.get("ref")))
+        return l3.Scope.of(scope["kind"], scope["ref"])
     except ValueError:
         raise ApiError(
             "branch_input",
@@ -144,9 +149,16 @@ def _scope_of(payload: Mapping[str, Any]) -> l3.Scope:
         ) from None
 
 
-def _whole(value: object) -> int:
-    """A whole number the dispatch reported; 0 for anything else."""
-    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+def _counter(payload: Mapping[str, Any], name: str, minimum: int) -> int:
+    """Counters from the dispatch are integers, never coerced or defaulted."""
+    value = payload.get(name)
+    if not isinstance(value, int) or isinstance(value, bool) or value < minimum:
+        raise ApiError(
+            "branch_input",
+            f"payload['{name}'] must be a whole number of {minimum} or more.",
+            errors.UNPROCESSABLE,
+        )
+    return value
 
 
 def _branch_askings(payload: Mapping[str, Any]) -> tuple[str, str]:
@@ -156,20 +168,38 @@ def _branch_askings(payload: Mapping[str, Any]) -> tuple[str, str]:
     anything is read (third round) -- a refusal the runner does not retry,
     for asking again would end the same way."""
     goal, parent = payload.get("new_goal"), payload.get("parent_memory_ref")
-    if not (isinstance(goal, str) and goal.strip()) or not isinstance(parent, str) or not parent:
+    problem = rules.action_text_problem(goal, rules.ACTION_GOAL_MAX_LENGTH)
+    if problem is not None:
+        raise ApiError("branch_input", f"payload['new_goal']: {problem}", errors.UNPROCESSABLE)
+    try:
+        memory = Ref.parse(parent)
+        if memory.kind != "memory":
+            raise ValueError
+    except ValueError:
         raise ApiError(
             "branch_input",
-            "the payload of a branch names its goal in payload['new_goal'] "
-            "and its memory parent in payload['parent_memory_ref']",
+            "payload['parent_memory_ref'] must name a memory.",
             errors.UNPROCESSABLE,
-        )
-    return goal, parent
+        ) from None
+    return goal, str(memory)
 
 
 def _heroes(payload: Mapping[str, Any]) -> list[str]:
     """The photos chosen as heroes so far, as the dispatch reported them."""
     heroes = payload.get("selected_heroes")
-    return [hero for hero in heroes if isinstance(hero, str)] if isinstance(heroes, list) else []
+    try:
+        if not isinstance(heroes, list):
+            raise ValueError
+        parsed = [Ref.parse(hero) for hero in heroes]
+        if any(hero.kind != "asset" for hero in parsed):
+            raise ValueError
+    except ValueError:
+        raise ApiError(
+            "branch_input",
+            "payload['selected_heroes'] must be a list of photo references.",
+            errors.UNPROCESSABLE,
+        ) from None
+    return [str(hero) for hero in parsed]
 
 
 def compact_plan(plan) -> dict[str, Any]:
@@ -257,6 +287,9 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
         trip = job.trip
         scope = _scope_of(job.payload)
         goal, parent = _branch_askings(job.payload)
+        depth = _counter(job.payload, "depth", 1)
+        spent = _counter(job.payload, "spent_steps", 0)
+        heroes = _heroes(job.payload)
         versions = planning.versions_in_force(model_id)
         # Nothing is paid for a result that could not be written any more: the
         # revision in force, the plan the branch stands under, and the input
@@ -265,6 +298,13 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
         try:
             with transaction.atomic():
                 revision = trips.revision_in_force(trip, expected_revision=job.revision)
+                limits = trips.limits_of(trip)
+                if depth > limits.max_branch_depth or spent > limits.max_system_steps:
+                    raise ApiError(
+                        "branch_input",
+                        "The branch counters exceed the revision's budget.",
+                        errors.UNPROCESSABLE,
+                    )
                 plan = planning.in_force(trip)
                 if plan is None:
                     raise ApiError(
@@ -277,9 +317,11 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                         trip,
                         grouping.versions_in_force(),
                         scope=scope,
-                        spent_steps=_whole(job.payload.get("spent_steps")),
-                        selected_heroes=_heroes(job.payload),
+                        spent_steps=spent,
+                        selected_heroes=heroes,
                     )
+                    if parent not in found.memories:
+                        raise ValueError("The branch's parent must be a memory of this trip.")
                 except ValueError as error:
                     # The trip moved under the branch while the call was on
                     # its way: a hero whose photo is gone, a scope no longer
@@ -360,8 +402,8 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                 prompt_version=versions.prompt_version,
                 config_version=versions.config_version,
                 expected_revision=job.revision,
-                spent_steps=_whole(job.payload.get("spent_steps")),
-                selected_heroes=_heroes(job.payload),
+                spent_steps=spent,
+                selected_heroes=heroes,
             )
             return _result_of(applied)
         except Exception as error:

@@ -63,7 +63,7 @@ from django.db.models import Q
 
 from travelbook.core.errors import CONFLICT, ApiError
 from travelbook.core.refs import Ref, resolve
-from travelbook.interview import bridge
+from travelbook.interview import bridge, rules
 from travelbook.interview.models import Answer, Dispatch, Invite, Session
 from travelbook.jobs import services as jobs
 from travelbook.trips import services as trips
@@ -332,6 +332,11 @@ def _take(
 ) -> tuple[str, dict] | ApiError:
     """Validate one item and take its effect: ``(state, fields of the row)``.
     ``ApiError`` is a refusal; only its code is kept, never its words."""
+    if item.get("target_ref") is not None:
+        try:
+            Ref.parse(item["target_ref"])
+        except ValueError:
+            return ApiError("unknown_target", "", CONFLICT)
     target = _target_of(item)
     if kind == Dispatch.Kind.FINISH_INTERVIEW:
         _finish(session)
@@ -487,8 +492,10 @@ def _invite(session: Session, plan, item: dict, *, pending) -> tuple[str, dict] 
         elif not resolve(session.trip_id, ref, revision=session.trip.current_revision).ok:
             return ApiError("unknown_target", "", CONFLICT)
     question = item.get("question")
-    if not (isinstance(question, str) and question.strip()):
-        question = _in(session.trip, INVITE_TEXT)
+    if question is not None:
+        problem = rules.action_text_problem(question, rules.ACTION_QUESTION_MAX_LENGTH)
+        if problem is not None:
+            return ApiError("invalid_text", problem, CONFLICT)
     state = WAITING if pending is not None else DONE
     return state, {"extra": 0}
 
@@ -511,6 +518,9 @@ def _clarify(trip, revision, limits, session: Session, item: dict, *, pending):
     question = item.get("question")
     if not isinstance(question, str) or not question.strip():
         return ApiError("no_question", "", CONFLICT)
+    problem = rules.action_text_problem(question, rules.ACTION_QUESTION_MAX_LENGTH)
+    if problem is not None:
+        return ApiError("invalid_text", problem, CONFLICT)
     if not _services().admits(limits, session, extra=1, clarifications=1):
         return ApiError("cap", "", CONFLICT)
     state = WAITING if pending is not None else DONE
@@ -528,6 +538,9 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
     parent_ref = item.get("parent_memory_ref")
     if not isinstance(goal, str) or not goal.strip() or not isinstance(parent_ref, str):
         return ApiError("no_parent", "", CONFLICT)
+    problem = rules.action_text_problem(goal, rules.ACTION_GOAL_MAX_LENGTH)
+    if problem is not None:
+        return ApiError("invalid_text", problem, CONFLICT)
     try:
         parent = Ref.parse(parent_ref)
     except ValueError:
@@ -553,7 +566,7 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
             return ApiError("unknown_target", "", CONFLICT)
         scope_ref = scope
     replaced = item.get("replace_unstarted_funnel_ref")
-    if replaced:
+    if replaced is not None:
         try:
             root = Ref.parse(replaced)
         except ValueError:
