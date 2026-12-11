@@ -62,7 +62,7 @@ from typing import Any
 from django.db.models import Q
 
 from travelbook.core.errors import CONFLICT, ApiError
-from travelbook.core.refs import Ref, resolve
+from travelbook.core.refs import REF_MAX_LENGTH, Ref, resolve
 from travelbook.interview import bridge, rules
 from travelbook.interview.models import Answer, Dispatch, Invite, Session
 from travelbook.jobs import services as jobs
@@ -327,16 +327,58 @@ def _target_of(item: dict) -> str:
 # --- One item of one extraction ---------------------------------------------------
 
 
+# The L4 envelope always carries the optional fields, with null for fields
+# not used by an action. A non-null field must belong to that action.
+_ACTION_FIELDS = {
+    Dispatch.Kind.CONTINUE_FUNNEL: {"target_ref"},
+    Dispatch.Kind.SKIP_STAGE: {"target_ref"},
+    Dispatch.Kind.INVITE_STORY: {"target_ref", "question"},
+    Dispatch.Kind.CLARIFY_MEMORY: {"target_ref", "question"},
+    Dispatch.Kind.SWITCH_FUNNEL: {"target_ref"},
+    BRANCH: {"target_ref", "parent_memory_ref", "new_goal", "replace_unstarted_funnel_ref"},
+    CLOSE: {"target_ref"},
+    Dispatch.Kind.FINISH_INTERVIEW: set(),
+}
+_OPTIONAL_FIELDS = {
+    "target_ref",
+    "parent_memory_ref",
+    "new_goal",
+    "question",
+    "replace_unstarted_funnel_ref",
+}
+
+
+def _candidate_problem(item: dict, kind: str) -> ApiError | None:
+    target = item.get("target_ref")
+    if target is not None:
+        if not isinstance(target, str) or len(target) > REF_MAX_LENGTH:
+            return ApiError("unknown_target", "", CONFLICT)
+        try:
+            Ref.parse(target)
+        except ValueError:
+            return ApiError("unknown_target", "", CONFLICT)
+        if "target_ref" not in _ACTION_FIELDS[kind]:
+            # Finishing is untargeted, including when a reference happens to
+            # name a real record of this trip.
+            return ApiError("unknown_target", "", CONFLICT)
+    if set(item) != _OPTIONAL_FIELDS | {"type", "reason"} or any(
+        item.get(field) is not None for field in _OPTIONAL_FIELDS - _ACTION_FIELDS[kind]
+    ):
+        return ApiError("invalid_action", "Fields do not belong to this action.", CONFLICT)
+    problem = rules.action_text_problem(item["reason"], rules.ACTION_QUESTION_MAX_LENGTH)
+    if problem is not None:
+        return ApiError("invalid_text", problem, CONFLICT)
+    return None
+
+
 def _take(
     trip, revision, limits, session: Session, plan, item: dict, kind: str, *, pending, extraction
 ) -> tuple[str, dict] | ApiError:
     """Validate one item and take its effect: ``(state, fields of the row)``.
     ``ApiError`` is a refusal; only its code is kept, never its words."""
-    if item.get("target_ref") is not None:
-        try:
-            Ref.parse(item["target_ref"])
-        except ValueError:
-            return ApiError("unknown_target", "", CONFLICT)
+    problem = _candidate_problem(item, kind)
+    if problem is not None:
+        return problem
     target = _target_of(item)
     if kind == Dispatch.Kind.FINISH_INTERVIEW:
         _finish(session)
@@ -516,11 +558,12 @@ def _clarify(trip, revision, limits, session: Session, item: dict, *, pending):
     ):
         return ApiError("unknown_target", "", CONFLICT)
     question = item.get("question")
-    if not isinstance(question, str) or not question.strip():
-        return ApiError("no_question", "", CONFLICT)
     problem = rules.action_text_problem(question, rules.ACTION_QUESTION_MAX_LENGTH)
     if problem is not None:
-        return ApiError("invalid_text", problem, CONFLICT)
+        # Keep the existing missing-question verdict, but do not let
+        # str.strip() disguise a prohibited whitespace character.
+        code = "no_question" if question is None or problem == "The text is empty." else "invalid_text"
+        return ApiError(code, problem, CONFLICT)
     if not _services().admits(limits, session, extra=1, clarifications=1):
         return ApiError("cap", "", CONFLICT)
     state = WAITING if pending is not None else DONE
@@ -536,11 +579,12 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
     session waits for it (409 ``branch_pending``) rather than walking past."""
     goal = item.get("new_goal")
     parent_ref = item.get("parent_memory_ref")
-    if not isinstance(goal, str) or not goal.strip() or not isinstance(parent_ref, str):
-        return ApiError("no_parent", "", CONFLICT)
     problem = rules.action_text_problem(goal, rules.ACTION_GOAL_MAX_LENGTH)
     if problem is not None:
-        return ApiError("invalid_text", problem, CONFLICT)
+        code = "no_parent" if goal is None or problem == "The text is empty." else "invalid_text"
+        return ApiError(code, problem, CONFLICT)
+    if not isinstance(parent_ref, str):
+        return ApiError("no_parent", "", CONFLICT)
     try:
         parent = Ref.parse(parent_ref)
     except ValueError:
