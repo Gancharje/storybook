@@ -50,9 +50,7 @@ def test_targeted_references_are_resolved_independently(planned, monkeypatch, ki
         other = Book(trips.create_trip(trip.owner, language="ru", consent=True)).begin()
         other.remember()
         reference = other.aliases["memory:m01"] if kind == "scope" else other.uploads[0]
-        outcome = resolve(
-            other.trip.id, Ref.parse(reference), revision=other.trip.current_revision
-        )
+        outcome = resolve(other.trip.id, Ref.parse(reference), revision=other.trip.current_revision)
         assert outcome.ok
         verdict = Verdict.DANGLING
     else:

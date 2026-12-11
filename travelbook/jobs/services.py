@@ -397,9 +397,7 @@ def _lease_identity(job) -> dict:
 
 def lease_is_ours(job) -> bool:
     """A read before payment; a write must instead hold the locked fence."""
-    return Job.objects.filter(
-        **_lease_identity(job), lease_expires_at__gt=clock.now()
-    ).exists()
+    return Job.objects.filter(**_lease_identity(job), lease_expires_at__gt=clock.now()).exists()
 
 
 @contextmanager
