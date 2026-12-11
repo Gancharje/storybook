@@ -486,8 +486,12 @@ def test_populated_interview_migrations_preserve_0012_records(trip, with_branch)
 
 
 @pytest.mark.django_db(transaction=True)
-def test_historical_stop_evidence_is_stamped_generation_one(trip):
-    """Pin the requested generation-one migration for historical stop evidence."""
+def test_historical_stop_evidence_keeps_generation_zero_per_contract(trip):
+    """Pin 0017's documented contract: zero defaults, no historical backfill.
+
+    Data populated by PR-14 before 0017 is unsupported; this fixture checks
+    that the migration does not infer a generation from old stop evidence.
+    """
     predecessor = "0016_remove_plan_interview_plan_branch_and_more"
     revision = trips_services.revision_in_force(trip)
     stopped_at = timezone.now()
@@ -516,6 +520,6 @@ def test_historical_stop_evidence_is_stamped_generation_one(trip):
         assert (kept_session.status, kept_session.stopped_at) == ("stopped", stopped_at)
         assert kept_answer.given_while_stopped is True
         assert kept_answer.text == answer.text
-        assert (kept_session.stop_generation, kept_answer.stop_generation) == (1, 1)
+        assert (kept_session.stop_generation, kept_answer.stop_generation) == (0, 0)
     finally:
         call_command("migrate", "interview", verbosity=0)

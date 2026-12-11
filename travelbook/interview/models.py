@@ -1059,36 +1059,6 @@ class Invite(Stamped):
 
     _ANSWERED = frozenset({"answer", "answered_at"})
 
-    @classmethod
-    def pending_for(cls, session):
-        """Displayed, unanswered and not invalidated, under the session lock."""
-        return cls.objects.filter(
-            session_id=session.pk, answer__isnull=True, dispatch__invalidated=False
-        )
-
-    @classmethod
-    def invalidate_pending(cls, session, code, *, include_waiting=False):
-        """Keep the immutable screens; invalidate their dispatches, not their words.
-
-        Called with the trip and session locked. Displayed steps are never refunded.
-        """
-        pending = Q(invite__isnull=False, invite__answer__isnull=True)
-        if include_waiting:
-            pending |= Q(state=Dispatch.State.WAITING)
-        for holder in Dispatch.objects.filter(
-            pending,
-            session=session,
-            invalidated=False,
-            kind__in=(Dispatch.Kind.INVITE_STORY, Dispatch.Kind.CLARIFY_MEMORY),
-        ):
-            holder.invalidated = True
-            holder.state = Dispatch.State.DONE
-            holder.refusals = [
-                *holder.refusals,
-                {"index": holder.position, "type": holder.kind, "code": code},
-            ]
-            holder.save(update_fields=["invalidated", "state", "refusals", "updated_at"])
-
     class Meta:
         constraints = [
             models.CheckConstraint(
@@ -1124,3 +1094,33 @@ class Invite(Stamped):
 
     def delete(self, *args, **kwargs):
         raise RuntimeError("A prompt that was shown is not removed on its own.")
+
+    @classmethod
+    def pending_for(cls, session):
+        """Displayed, unanswered and not invalidated, under the session lock."""
+        return cls.objects.filter(
+            session_id=session.pk, answer__isnull=True, dispatch__invalidated=False
+        )
+
+    @classmethod
+    def invalidate_pending(cls, session, code, *, include_waiting=False):
+        """Keep the immutable screens; invalidate their dispatches, not their words.
+
+        Called with the trip and session locked. Displayed steps are never refunded.
+        """
+        pending = Q(invite__isnull=False, invite__answer__isnull=True)
+        if include_waiting:
+            pending |= Q(state=Dispatch.State.WAITING)
+        for holder in Dispatch.objects.filter(
+            pending,
+            session=session,
+            invalidated=False,
+            kind__in=(Dispatch.Kind.INVITE_STORY, Dispatch.Kind.CLARIFY_MEMORY),
+        ):
+            holder.invalidated = True
+            holder.state = Dispatch.State.DONE
+            holder.refusals = [
+                *holder.refusals,
+                {"index": holder.position, "type": holder.kind, "code": code},
+            ]
+            holder.save(update_fields=["invalidated", "state", "refusals", "updated_at"])
