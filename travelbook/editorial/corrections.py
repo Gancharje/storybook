@@ -6,8 +6,8 @@ from dataclasses import dataclass
 
 from travelbook.catalog import corpus as catalog
 from travelbook.core.errors import conflict, invalid, not_found, unprocessable
-from travelbook.core.refs import TRIP_CONTEXT, Ref, resolve
-from travelbook.core.text import unstorable
+from travelbook.core.refs import REF_MAX_LENGTH, TRIP_CONTEXT, Ref, resolve
+from travelbook.core.text import named, unstorable
 from travelbook.editorial import overlay
 from travelbook.editorial.models import Correction
 from travelbook.interview import corpus as interview
@@ -46,8 +46,11 @@ def _envelope(body):
     revision = body["expected_revision"]
     if type(revision) is not int or revision < 1:
         raise _malformed()
+    reference = body["target_ref"]
+    if not isinstance(reference, str) or len(reference) > REF_MAX_LENGTH:
+        raise _malformed()
     try:
-        target = Ref.parse(body["target_ref"])
+        target = Ref.parse(reference)
     except ValueError:
         raise _malformed() from None
     if operation == "correct":
@@ -76,12 +79,17 @@ def _original(trip, command, row):
         if row["status"] != "answered" or not original:
             raise _invalid_value()
         value = command.value
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or len(value) > trips.limits_of(trip).max_story_chars
-            or unstorable(value) is not None
-        ):
+        if not isinstance(value, str):
+            raise _invalid_value()
+        # Name the first prohibited code point even when stripping the text
+        # would make it empty. Never normalize or echo the proposed words.
+        character = unstorable(value)
+        if character is not None:
+            message = (
+                f"The replacement holds {named(character)}, a character that cannot be stored."
+            )
+            raise unprocessable("invalid_input", message, {"replacement.value": [message]})
+        if not value.strip() or len(value) > trips.limits_of(trip).max_story_chars:
             raise _invalid_value()
         return original
     knowledge.validate_replacement(command.field, command.value)
@@ -130,21 +138,23 @@ def _change(trip, body):
     if row is None or row["revision"] > command.revision:
         raise not_found()
 
+    # Every operation must address a locally scoped record. A historical
+    # local dependency can still be read; missing, foreign and future ones
+    # must not be made eligible through any editorial operation.
+    known = set(rows) | {str(TRIP_CONTEXT)}
+    dependencies = set(row.get("_requires", ()))
+    if (
+        not dependencies <= known
+        or row.get("_issue") == "unresolved_dependency"
+        or any(rows[ref]["revision"] > command.revision for ref in dependencies & rows.keys())
+    ):
+        raise _invalid_value()
+
     history = overlay.history(trip)
     previous = overlay.latest(history, command.operation, target)
     excluded = overlay.exclusions(history)
     protected = overlay.protections(history, answers)
     if command.operation == "correct":
-        # A corrupt or foreign dependency cannot be made into local evidence
-        # by a correction. Historical local references remain readable.
-        known = set(rows) | {str(TRIP_CONTEXT)}
-        dependencies = set(row.get("_requires", ()))
-        if (
-            not dependencies <= known
-            or row.get("_issue") == "unresolved_dependency"
-            or any(rows[ref]["revision"] > command.revision for ref in dependencies & rows.keys())
-        ):
-            raise _invalid_value()
         original = _original(trip, command, row)
         old = previous.replacement if previous is not None else original
     elif command.operation == "exclude":
