@@ -951,6 +951,7 @@ def test_a_dead_branch_takes_an_invitation_fallback(planned, targeted):
     say(planned, shown, text=WORDS)
     again = current(planned.trip)
     assert again is not None and again["kind"] != "invite"
+    assert Invite.objects.filter(trip=planned.trip).count() == 1
 
 
 @pytest.mark.django_db(transaction=True)

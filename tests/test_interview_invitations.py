@@ -1,8 +1,12 @@
 """The invitation is a current screen; its answer is a trip-wide command."""
 
+import json
+import subprocess
 import uuid
+from pathlib import Path
 
 import pytest
+from django.core.serializers.json import DjangoJSONEncoder
 
 from tests import l4 as mine
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
@@ -13,9 +17,10 @@ from tests.test_interview_actions import cap_revision, dispatch_under_lock, memo
 from tests.test_interview_actions import planned as planned
 from tests.test_interview_kit import current, new_key, refused, say, session_of
 from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_interview_script import SCRIPT
 from tests.test_web_interview import page_client, page_url
 from tests.test_web_interview_real import screen_of
-from travelbook.interview import services
+from travelbook.interview import l4, services
 from travelbook.interview.models import Answer, Dispatch, Interaction, Invite
 
 pytestmark = [pytest.mark.django_db, runs_the_handler]
@@ -38,6 +43,18 @@ def command(shown):
         "expected_revision": shown["revision"],
         "text": "We were there together.",
     }
+
+
+def receipt_now(book, first):
+    # The receipt is immutable except for the documented live job_state reading.
+    state = json.loads(json.dumps(l4.extraction_state(book.trip), cls=DjangoJSONEncoder))
+    return {**first.json(), "job_state": state}
+
+
+def assert_replay(response, expected):
+    assert response.status_code == 201, response.content
+    assert response["Idempotency-Key-Replayed"] == "true"
+    assert response.json() == expected
 
 
 @pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
@@ -82,14 +99,15 @@ def test_api_invitation_answer_identity_and_trip_wide_replay(planned, kind):
     assert linked.answered_at is not None
     assert linked.answer.text == body["text"]
     assert Answer.objects.filter(trip=planned.trip).count() == before + 1
+    assert_replay(post(client, path, body, key=key), first.json())
+    other = post(client, STORY.format(trip=planned.trip.pk), body, key=key)
+    assert (other.status_code, other.json()["code"]) == (409, "conflict")
     late = post(client, path, body, key=new_key())
     assert (late.status_code, late.json()["code"]) == (409, "stale_interaction")
     services.stop(planned.trip)
     move_on(planned.trip)
-    again = post(client, path, body, key=key)
-    assert again.status_code == 201
-    assert again["Idempotency-Key-Replayed"] == "true"
-    assert again.json()["answer_id"] == first.json()["answer_id"]
+    expected = receipt_now(planned, first)
+    assert_replay(post(client, path, body, key=key), expected)
     for change in ({"text": "Other words."}, {"question_version": body["question_version"] + 1}):
         conflict = post(client, path, {**body, **change}, key=key)
         assert (conflict.status_code, conflict.json()["code"]) == (409, "conflict")
@@ -112,9 +130,13 @@ def test_story_endpoint_links_only_the_explicit_current_invitation(planned):
     assert first.status_code == 201
     linked = Invite.objects.get(pk=shown["interaction_id"])
     assert str(linked.answer_id) == first.json()["answer_id"]
+    assert_replay(post(client, path, body, key=key), first.json())
+    other = post(client, ANSWER.format(trip=planned.trip.pk), body, key=key)
+    assert (other.status_code, other.json()["code"]) == (409, "conflict")
     services.stop(planned.trip)
-    again = post(client, path, body, key=key)
-    assert again.status_code == 201 and again["Idempotency-Key-Replayed"] == "true"
+    move_on(planned.trip)
+    expected = receipt_now(planned, first)
+    assert_replay(post(client, path, body, key=key), expected)
     changed = post(
         client, path, {**body, "question_version": body["question_version"] + 1}, key=key
     )
@@ -123,8 +145,9 @@ def test_story_endpoint_links_only_the_explicit_current_invitation(planned):
 
 
 @pytest.mark.parametrize("end", ("stop", "replan", "finish"))
-def test_unanswered_invitation_is_invalidated_by_lifecycle(planned, monkeypatch, end):
-    shown = invitation(planned)
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_unanswered_invitation_is_invalidated_by_lifecycle(planned, monkeypatch, end, kind):
+    shown = invitation(planned, kind)
     row = Invite.objects.get(pk=shown["interaction_id"])
     if end == "stop":
         services.stop(planned.trip)
@@ -158,6 +181,60 @@ def test_unanswered_invitation_is_invalidated_by_lifecycle(planned, monkeypatch,
     assert after is None or after["interaction_id"] != shown["interaction_id"]
 
 
+@pytest.mark.parametrize("endpoint", (ANSWER, STORY), ids=("answer", "story"))
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_replay_does_not_answer_the_next_pending_invitation(planned, endpoint, kind):
+    client = api(planned.trip.owner)
+    path = endpoint.format(trip=planned.trip.pk)
+    first_screen = invitation(planned, kind)
+    body = command(first_screen)
+    key = new_key()
+    first = post(client, path, body, key=key)
+    assert first.status_code == 201, first.content
+    assert_replay(post(client, path, body, key=key), first.json())
+
+    second_screen = invitation(planned, kind)
+    assert second_screen["interaction_id"] != first_screen["interaction_id"]
+    invites = Invite.objects.filter(trip=planned.trip)
+    assert invites.count() == 2
+    original = invites.values().get(pk=first_screen["interaction_id"])
+    waiting = invites.values().get(pk=second_screen["interaction_id"])
+    assert str(original["answer_id"]) == first.json()["answer_id"]
+    assert waiting["answer_id"] is None and waiting["answered_at"] is None
+    session = session_of(planned)
+    session_rows = type(session).objects.filter(pk=session.pk)
+    before = session_rows.values().get()
+    answers = Answer.objects.filter(trip=planned.trip).count()
+    dispatches = Dispatch.objects.filter(trip=planned.trip).count()
+    expected = receipt_now(planned, first)
+
+    assert_replay(post(client, path, body, key=key), expected)
+    other = STORY if endpoint == ANSWER else ANSWER
+    response = post(client, other.format(trip=planned.trip.pk), body, key=key)
+    assert (response.status_code, response.json()["code"]) == (409, "conflict")
+    assert current(planned) == second_screen
+    assert session_rows.values().get() == before
+    assert invites.values().get(pk=first_screen["interaction_id"]) == original
+    assert invites.values().get(pk=second_screen["interaction_id"]) == waiting
+    assert invites.count() == 2
+    assert Answer.objects.filter(trip=planned.trip).count() == answers
+    assert Dispatch.objects.filter(trip=planned.trip).count() == dispatches
+
+
+def script_submission(page, words):
+    """Run the shipped script against the controls parsed from a real response."""
+    harness = Path(__file__).with_name("interview_submit.js")
+    result = subprocess.run(
+        ["node", str(harness), str(SCRIPT)],
+        input=json.dumps({"forms": page.forms, "tags": page.tags, "words": words}),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    return json.loads(result.stdout)
+
+
 def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
     shown = invitation(planned, "clarify_memory")
     client = page_client(planned.trip.owner)
@@ -166,14 +243,26 @@ def test_page_submits_the_invitation_identity_and_replays_its_nonce(planned):
     assert fields["interaction_id"] == shown["interaction_id"]
     assert int(fields["question_version"]) == shown["question_version"]
     assert int(fields["revision"]) == shown["revision"]
-    body = {**fields, "text": "We were there together."}
-    first = client.post(page_url(planned.trip, "answer"), body)
+    reloaded = screen_of(client, planned.trip)
+    again_fields = reloaded.fields("answer")
+    for name in ("interaction_id", "question_version", "revision"):
+        assert again_fields[name] == fields[name]
+    words = "We were there together."
+    submitted = script_submission(page, words)
+    submitted_again = script_submission(reloaded, words)
+    assert submitted["action"] == submitted_again["action"] == page_url(planned.trip, "answer")
+    body = submitted["body"]
+    replay_body = submitted_again["body"]
+    assert body == {**fields, "text": words}
+    assert replay_body == {**again_fields, "text": words}
+    assert fields["nonce"] == again_fields["nonce"]
+    first = client.post(submitted["action"], body)
     assert first.status_code == 302
     row = Invite.objects.get(pk=shown["interaction_id"])
     assert row.answer_id is not None and row.answer.text == body["text"]
     before = Answer.objects.filter(trip=planned.trip).count()
     services.stop(planned.trip)
-    again = client.post(page_url(planned.trip, "answer"), body)
+    again = client.post(submitted_again["action"], replay_body)
     assert again.status_code == 302 and again.url == first.url
     changed = client.post(page_url(planned.trip, "answer"), {**body, "text": "Different."})
     assert changed.status_code == 409
