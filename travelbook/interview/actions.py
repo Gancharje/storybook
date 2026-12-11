@@ -59,6 +59,7 @@ import json
 import uuid
 from typing import Any
 
+from django.db import transaction
 from django.db.models import Q
 
 from travelbook.core.errors import CONFLICT, ApiError
@@ -140,6 +141,21 @@ def turn_holder(session: Session) -> Dispatch | None:
         return None
     return (
         session.dispatches.filter(TOOK_EFFECT, state=WAITING).order_by("-created_at", "-pk").first()
+    )
+
+
+def waiting_branch_steps(session: Session) -> int:
+    """Global steps reserved by admitted branches that have not started.
+
+    The dispatch is the reservation until it becomes DONE under the lock
+    that starts its funnel. A released or consumed row reserves nothing.
+    """
+    if session.pk is None:
+        return 0
+    return sum(
+        session.dispatches.filter(TOOK_EFFECT, kind=BRANCH, state=WAITING).values_list(
+            "extra", flat=True
+        )
     )
 
 
@@ -237,8 +253,19 @@ def take_turn(trip, revision, limits, session: Session, plan, *, pending) -> dic
     if holder is None or holder.invalidated:
         return None
     if holder.kind == BRANCH:
-        if pending is not None:
+        if pending is not None and session.plan_id == plan.id:
             return None  # the prompt that waits is answered first
+        # A gap between prompts is not a funnel boundary. Let the current
+        # funnel spend its own reservation before the branch takes the turn.
+        services = _services()
+        if session.funnel_id is not None and session.plan_id == plan.id:
+            found = services._prompt_from(
+                session.funnel, session.stage, services._chosen(session, session.funnel)
+            )
+            if found is not None:
+                return None
+            services._end_funnel(session)
+            session.save()
         return _branch_turn(trip, revision, limits, session, plan, holder)
     if holder.kind in INVITES:
         if pending is not None:
@@ -411,9 +438,9 @@ def _finish(session: Session) -> None:
     for stale in session.interactions.filter(pending=True):
         stale.pending = False
         stale.save(update_fields=["pending"])
-    session.funnel = None
-    session.stage = None
-    session.steps_reserved = 0
+    for holder in session.dispatches.filter(TOOK_EFFECT, kind=BRANCH, state=WAITING):
+        _release_branch(holder, session, "finished")
+    _services()._end_funnel(session)
     session.status = Session.Status.FINISHED
     session.save()
 
@@ -767,26 +794,24 @@ def _branch_turn(trip, revision, limits, session: Session, plan, holder: Dispatc
         # the walk goes on.
         _release_branch(holder, session, "shows_nothing")
         return None
-    services._follow(session, plan)  # the session runs on the plan in force
-    shown = services.start_funnel(
-        # The plan in force, not the branch's own plan: where the person is is
-        # said against the plan of the trip, and the branch names itself.
-        trip,
-        revision,
-        limits,
-        session,
-        plan,
-        funnel,
-        first,
-        branch=True,
-    )
+    # Transfer the reservation under the trip/session lock. The ordinary
+    # start admission counts every OTHER waiting branch, not this one a
+    # second time. Both writes live in one savepoint: a refused start restores
+    # the waiting reservation before the fallback releases it.
+    with transaction.atomic():
+        services._follow(session, plan)
+        holder.state = DONE
+        holder.save(update_fields=["state", "updated_at"])
+        shown = services.start_funnel(
+            trip, revision, limits, session, plan, funnel, first, branch=True
+        )
+        if shown is None:
+            transaction.set_rollback(True)
     if shown is None:
-        # The budget closed while the call was in the air: nothing is
-        # displayed, and the next fallback is taken here, under the lock.
+        session.refresh_from_db()
+        holder.refresh_from_db()
         holder = _release_and_fall_back(trip, revision, session, plan, holder, "cap")
         return take_turn(trip, revision, limits, session, plan, pending=None)
-    holder.state = DONE
-    holder.save(update_fields=["state", "updated_at"])
     return dict(shown.shown)
 
 
@@ -797,7 +822,8 @@ def _release_and_fall_back(
     same extraction: the items after the branch, in their order. The dispatch
     is valid again when a fallback is taken -- the row holds its effect now --
     and stays given up when none was allowed here."""
-    _release_branch(holder, session, code)
+    if not _release_branch(holder, session, code):
+        return None
     items = [holder.action, *holder.extraction.fallback_actions]
     # The refusal of the branch itself is on the row already (_release_branch
     # wrote it, once): what is added below is only what the next items did.
@@ -845,11 +871,22 @@ def _release_and_fall_back(
     return None
 
 
-def _release_branch(holder: Dispatch, session: Session, code: str) -> None:
+def _release_branch(holder: Dispatch, session: Session, code: str) -> bool:
     """Give the counters a branch reserved back: the branch slot and its extra
     steps. The depth already reached stays: it is how deep the interview went,
     not how many branches it may still make. A stop, a call that cannot be
-    made and a funnel that shows nothing all end here."""
+    made and a funnel that shows nothing all end here. An old instance
+    of a dispatch cannot release a reservation that is already consumed
+    or invalidated.
+    """
+    holder.refresh_from_db()
+    if (
+        holder.kind != BRANCH
+        or holder.state != WAITING
+        or holder.invalidated
+        or holder.position is None
+    ):
+        return False
     if holder.job_id is not None:
         with contextlib.suppress(Exception):
             # The job may already be gone (a trip's jobs go with the trip);
@@ -872,6 +909,7 @@ def _release_branch(holder: Dispatch, session: Session, code: str) -> None:
         {"index": holder.position, "type": holder.kind, "code": code},
     ]
     holder.save()
+    return True
 
 
 def _release_dead_branches(trip, revision, session: Session, plan, *, pending) -> None:

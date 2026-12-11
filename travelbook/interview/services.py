@@ -517,7 +517,11 @@ def admits(
     steps of a funnel of the plan.
     """
     return (
-        session.steps_reserved + session.steps_displayed + steps <= limits.max_system_steps
+        session.steps_reserved
+        + session.steps_displayed
+        + actions.waiting_branch_steps(session)
+        + steps
+        <= limits.max_system_steps
         and (funnels == 0 or not _funnel_cap_reached(limits, session))
         and session.branches_started + branches <= limits.max_extra_branches
         and max(session.branch_depth, depth) <= limits.max_branch_depth
@@ -585,8 +589,7 @@ def _end_funnel(session: Session) -> None:
 def _finish(session: Session) -> None:
     """The interview has no prompt left to show, or none the budget admits:
     it ends here, with everything that was answered."""
-    session.status = FINISHED
-    session.save()
+    actions._finish(session)
 
 
 def _follow(session: Session, plan) -> None:
@@ -767,6 +770,7 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
         found = _prompt_from(funnel, session.stage, _chosen(session, funnel))
         if found is None:
             _end_funnel(session)
+            session.save()
             continue
         number, variant, passed = found
         session.steps_reserved -= passed
@@ -826,7 +830,12 @@ def interaction(trip) -> dict[str, Any] | None:
             served = dict(current.shown)
             served["revision"] = revision.number
             return served
-        if holder is not None and holder.kind == actions.BRANCH and holder.funnel_id is None:
+        if (
+            holder is not None
+            and holder.kind == actions.BRANCH
+            and holder.funnel_id is None
+            and (session.funnel_id is None or session.plan_id != plan.id)
+        ):
             # The branch holds the turn and its call is still on its way.
             # The refusal leaves the transaction: what it reserved stands.
             # The details say what the job is doing (third round) -- a screen
