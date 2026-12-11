@@ -1511,13 +1511,18 @@ def _store_story(
     """Keep the words and the explicitly selected invitation in one transaction."""
     limits = trips.limits_of(trip)
     _text_problems(text, limits)
-    kept = Answer.objects.filter(trip_id=trip.pk, kind=Answer.Kind.STORY).count()
-    if kept >= limits.max_story_submissions:
-        raise unprocessable(
-            "invalid_input",
-            STORY_LIMIT.format(limit=limits.max_story_submissions),
-            {"text": [STORY_LIMIT.format(limit=limits.max_story_submissions)]},
-        )
+    # An invitation already spent its display step; only voluntary stories
+    # consume the separate submission quota.
+    if invite is None:
+        kept = Answer.objects.filter(
+            trip_id=trip.pk, kind=Answer.Kind.STORY, invites__isnull=True
+        ).count()
+        if kept >= limits.max_story_submissions:
+            raise unprocessable(
+                "invalid_input",
+                STORY_LIMIT.format(limit=limits.max_story_submissions),
+                {"text": [STORY_LIMIT.format(limit=limits.max_story_submissions)]},
+            )
     if session is None:
         session = Session.objects.create(trip=trip)
     stored = Answer.objects.create(
