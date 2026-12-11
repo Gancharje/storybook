@@ -1428,14 +1428,17 @@ def _about(trip, revision, command: dict) -> None:
             )
 
 
+_OMITTED = object()
+
+
 def story(
     trip,
     *,
     text,
     topic_ref=None,
     memory_ref=None,
-    interaction_id=None,
-    question_version=None,
+    interaction_id=_OMITTED,
+    question_version=_OMITTED,
     idempotency_key,
     expected_revision=None,
 ) -> dict[str, Any]:
@@ -1447,8 +1450,9 @@ def story(
     now, a reading and not a stored result --, marked ``"replayed": True``.
     It counts as no question: nothing is reserved and nothing displayed.
     An ordinary story is never attached to a prompt. To answer an invitation,
-    name both interaction_id and question_version; the invitation must still
-    be current in the revision in force. Only ordinary stories may arrive
+    name both interaction_id and question_version; null or incomplete
+    identity is 422 invalid_input. The invitation must still be current.
+    Only ordinary stories may arrive
     while stopped or finished, and they never resume the interview.
 
     Refused: 400 ``invalid`` (a member of the wrong type, no key); 409
@@ -1465,13 +1469,22 @@ def story(
     }
     if command["text"] is None:
         raise invalid(MALFORMED, {"text": [NOT_A_STRING]})
-    if interaction_id is not None or question_version is not None:
-        command["interaction_id"] = _string(interaction_id, "interaction_id")
-        command["question_version"] = _integer(question_version, "question_version")
-        if command["interaction_id"] is None:
-            raise invalid(MALFORMED, {"interaction_id": [NOT_A_STRING]})
-        if command["question_version"] is None:
-            raise invalid(MALFORMED, {"question_version": [NOT_AN_INTEGER]})
+    if interaction_id is not _OMITTED or question_version is not _OMITTED:
+        # Only omission of both members means a voluntary story. An explicit
+        # null or an incomplete identity must never turn into unbound words.
+        problems = {}
+        if not isinstance(interaction_id, str) or not interaction_id:
+            problems["interaction_id"] = [NOT_A_STRING]
+        if (
+            isinstance(question_version, bool)
+            or not isinstance(question_version, int)
+            or question_version < 1
+        ):
+            problems["question_version"] = [NOT_AN_INTEGER]
+        if problems:
+            raise unprocessable("invalid_input", MALFORMED, problems)
+        command["interaction_id"] = interaction_id
+        command["question_version"] = question_version
     key = _key(idempotency_key)
     fingerprint = _digest("story", command)
     with transaction.atomic():
