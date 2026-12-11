@@ -214,8 +214,14 @@ def branch_funnel(holder: Dispatch, trip):
     if holder.funnel_id is not None:
         return holder.funnel
     result = holder.job.result if holder.job_id is not None else {}
+    if not isinstance(result, dict):
+        return None
     plan_id, local = result.get("plan_id"), result.get("funnel_local_id")
     if not isinstance(plan_id, str) or not isinstance(local, str):
+        return None
+    try:
+        plan_id = uuid.UUID(plan_id)
+    except ValueError:
         return None
     funnel = bridge.planning.branch_funnel(trip, plan_id, local)
     if funnel is not None:
@@ -241,8 +247,9 @@ def take_turn(trip, revision, limits, session: Session, plan, *, pending) -> dic
     """
     if session is None:
         return None
-    _release_dead_branches(trip, revision, session, plan, pending=pending)
-    holder = turn_holder(session)
+    holder = _release_dead_branches(trip, revision, session, plan, pending=pending)
+    if holder is None:
+        holder = turn_holder(session)
     if holder is None:
         extraction = _oldest_undispatched(session)
         if extraction is not None:
@@ -251,8 +258,15 @@ def take_turn(trip, revision, limits, session: Session, plan, *, pending) -> dic
             # extraction was allowed here, the walk goes on at once.
             if holder is not None and holder.position is None:
                 holder = None
-    if holder is None or holder.invalidated:
+    return _take_holder(trip, revision, limits, session, plan, holder, pending=pending)
+
+
+def _take_holder(trip, revision, limits, session, plan, holder, *, pending):
+    """Execute the chosen holder, including a fallback, before another extraction."""
+    if holder is None or holder.invalidated or session.status != Session.Status.OPEN:
         return None
+    # A fallback may have skipped the pending stage or ended the interview.
+    pending = _services()._pending(session)
     if holder.kind == BRANCH:
         if pending is not None and session.plan_id == plan.id:
             return None  # the prompt that waits is answered first
@@ -593,7 +607,7 @@ def _clarify(trip, revision, limits, session: Session, item: dict, *, pending):
         missing = question is None or problem == "The text is empty."
         code = "no_question" if missing else "invalid_text"
         return ApiError(code, problem, CONFLICT)
-    if not _services().admits(limits, session, extra=1, clarifications=1):
+    if not _services().admits(limits, session, steps=1, extra=1, clarifications=1):
         return ApiError("cap", "", CONFLICT)
     state = WAITING if pending is not None else DONE
     return state, {"extra": 0}
@@ -798,15 +812,15 @@ def _branch_turn(trip, revision, limits, session: Session, plan, holder: Dispatc
         # and starting it once more would ask the same questions again. The
         # branch gives up, what it reserved is given back, and the next
         # fallback is taken (third round).
-        holder = _release_and_fall_back(trip, revision, session, plan, holder, "already_started")
-        return take_turn(trip, revision, limits, session, plan, pending=None)
+        return _fall_back_at_turn(
+            trip, revision, limits, session, plan, holder, "already_started"
+        )
     services = _services()
     first = services._prompt_from(funnel, 1, ())
     if first is None:
-        # The branch shows nothing at all: its extra steps are given back and
-        # the walk goes on.
-        _release_branch(holder, session, "shows_nothing")
-        return None
+        return _fall_back_at_turn(
+            trip, revision, limits, session, plan, holder, "shows_nothing"
+        )
     # Transfer the reservation under the trip/session lock. The ordinary
     # start admission counts every OTHER waiting branch, not this one a
     # second time. Both writes live in one savepoint: a refused start restores
@@ -823,25 +837,45 @@ def _branch_turn(trip, revision, limits, session: Session, plan, holder: Dispatc
     if shown is None:
         session.refresh_from_db()
         holder.refresh_from_db()
-        holder = _release_and_fall_back(trip, revision, session, plan, holder, "cap")
-        return take_turn(trip, revision, limits, session, plan, pending=None)
+        return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "cap")
     return dict(shown.shown)
 
 
+def _fall_back_at_turn(trip, revision, limits, session, plan, holder, code):
+    pending = _services()._pending(session)
+    next_holder = _release_and_fall_back(
+        trip, revision, session, plan, holder, code, pending=pending
+    )
+    return _take_holder(trip, revision, limits, session, plan, next_holder, pending=pending)
+
+
+def _refuse_effect(holder: Dispatch, code: str) -> None:
+    holder.invalidated = True
+    holder.state = DONE
+    holder.refusals = [
+        *list(holder.refusals),
+        {"index": holder.position, "type": holder.kind, "code": code},
+    ]
+    holder.save()
+
+
 def _release_and_fall_back(
-    trip, revision, session: Session, plan, holder: Dispatch, code: str
+    trip, revision, session: Session, plan, holder: Dispatch, code: str, *, pending
 ) -> Dispatch | None:
-    """Give a branch's reservation back and take the next fallback of the
-    same extraction: the items after the branch, in their order. The dispatch
-    is valid again when a fallback is taken -- the row holds its effect now --
-    and stays given up when none was allowed here."""
-    if not _release_branch(holder, session, code):
+    """Refuse the current effect once, then try the original extraction's
+    remaining candidates. Only waiting branches own a reservation.
+    """
+    holder.refresh_from_db()
+    if holder.invalidated or holder.position is None:
         return None
-    items = [holder.action, *holder.extraction.fallback_actions]
-    # The refusal of the branch itself is on the row already (_release_branch
-    # wrote it, once): what is added below is only what the next items did.
+    if holder.kind == BRANCH:
+        if not _release_branch(holder, session, code):
+            return None
+    else:
+        _refuse_effect(holder, code)
+    items = [holder.extraction.action, *holder.extraction.fallback_actions]
     refusals = list(holder.refusals)
-    for index in range((holder.position or 0) + 1, len(items)):
+    for index in range(holder.position + 1, len(items)):
         item = items[index]
         kind = item.get("type") if isinstance(item, dict) else None
         named = {"index": index, "type": kind if isinstance(kind, str) else None}
@@ -857,7 +891,7 @@ def _release_and_fall_back(
             plan,
             item,
             kind,
-            pending=NOT_NOW,
+            pending=pending,
             extraction=holder.extraction,
         )
         if isinstance(taken, ApiError):
@@ -868,7 +902,9 @@ def _release_and_fall_back(
         holder.kind = kind
         holder.action = dict(item)
         holder.target_ref = _target_of(item)
-        holder.state = state
+        # Invitations selected here still need their display. Keep a holder
+        # for the fetch even when there is currently no prompt pending.
+        holder.state = WAITING if kind in INVITES else state
         holder.refusals = refusals
         holder.extra = fields.get("extra", 0)
         holder.depth = fields.get("depth", 0)
@@ -916,39 +952,35 @@ def _release_branch(holder: Dispatch, session: Session, code: str) -> bool:
     session.branches_started = max(0, session.branches_started - 1)
     session.extra_steps_started = max(0, session.extra_steps_started - holder.extra)
     session.save()
-    holder.invalidated = True
-    holder.state = DONE
-    holder.refusals = [
-        *list(holder.refusals),
-        {"index": holder.position, "type": holder.kind, "code": code},
-    ]
-    holder.save()
+    _refuse_effect(holder, code)
     return True
 
 
-def _release_dead_branches(trip, revision, session: Session, plan, *, pending) -> None:
-    """A branch whose targeted call can no longer be made -- the job failed,
-    was paused for the budget, or was canceled -- gives its reservation back
-    and its extraction takes the next fallback, here under the lock."""
-    for holder in session.dispatches.filter(kind=BRANCH, state=WAITING, invalidated=False).order_by(
+def _release_dead_branches(trip, revision, session: Session, plan, *, pending):
+    """Release terminal branches and return the first fallback that took effect.
+    A paused job or one with a scheduled retry still owns its reservation.
+    A missing job or a success without a resolvable funnel has ended.
+    """
+    for holder in session.dispatches.filter(TOOK_EFFECT, kind=BRANCH, state=WAITING).order_by(
         "created_at", "pk"
     ):
         if holder.funnel_id is not None:
-            continue  # its funnel is made: its turn starts it
+            continue
         job = holder.job
-        if job is None:
-            continue
-        job.refresh_from_db(fields=["status", "retry_after"])
-        # The words of ``jobs.models.Status``. The job may still make its call
-        # while it is queued, running or done, while it waits for a person
-        # (``paused``), and while it waits for the retry the runner has
-        # already scheduled (``failed`` with a time to ask again): the retry
-        # reaches the branch. Any other end is final, and gives the branch up.
-        if job.status in ("queued", "running", "succeeded", "paused"):
-            continue
-        if job.status == "failed" and job.retry_after is not None:
-            continue
-        _release_and_fall_back(trip, revision, session, plan, holder, "branch_failed")
+        if job is not None:
+            job.refresh_from_db(fields=["status", "retry_after", "result"])
+            if job.status in ("queued", "running", "paused"):
+                continue
+            if job.status == "failed" and job.retry_after is not None:
+                continue
+            if job.status == "succeeded" and branch_funnel(holder, trip) is not None:
+                continue
+        fallback = _release_and_fall_back(
+            trip, revision, session, plan, holder, "branch_failed", pending=pending
+        )
+        if fallback is not None:
+            return fallback
+    return None
 
 
 # --- What an invitation does at its turn ---------------------------------------------
@@ -964,14 +996,7 @@ def _display(trip, revision, limits, session: Session, plan, holder: Dispatch) -
     clarify = holder.kind == Dispatch.Kind.CLARIFY_MEMORY
     extra = 1 if clarify else 0
     if not services.admits(limits, session, steps=1, extra=extra, clarifications=extra):
-        holder.state = DONE
-        holder.invalidated = True
-        holder.refusals = [
-            *list(holder.refusals),
-            {"index": holder.position, "type": holder.kind, "code": "cap"},
-        ]
-        holder.save()
-        return None
+        return _fall_back_at_turn(trip, revision, limits, session, plan, holder, "cap")
     ident = uuid.uuid4()
     remaining = services._remaining(plan, session, None)
     document = {
