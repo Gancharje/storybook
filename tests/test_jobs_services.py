@@ -1227,7 +1227,9 @@ def test_the_newest_job_of_an_operation_is_read_once_whatever_its_revision(trip,
     from django.test.utils import CaptureQueriesContext
 
     older = queued(trip, "l2")
-    older_l4 = queued(trip, "l4", payload={"answers": [1]})
+    # An older job of the operation exists too, so the newest is read, not
+    # any of them.
+    queued(trip, "l4", payload={"answers": [1]})
     newest = queued(trip, "l4", payload={"answers": [1, 2]})
     moved_on(trip, 2)
     # Two jobs of the operation exist; the NEWEST is read, not any of them.

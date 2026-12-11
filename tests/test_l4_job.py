@@ -644,9 +644,7 @@ def test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry(
     # A retry written to the PAST is still a retry scheduled -- the answer
     # keeps waiting (``failed == 0``) until the reconciler hands the job
     # over and it runs.
-    Job.objects.filter(pk=job.pk).update(
-        retry_after=timezone.now() - timezone.timedelta(seconds=1)
-    )
+    Job.objects.filter(pk=job.pk).update(retry_after=timezone.now() - timezone.timedelta(seconds=1))
     state = l4.extraction_state(book.trip)
     assert (state["pending"], state["failed"]) == (4, 0)
     # Nothing scheduled now, the attempts spent -- the only row the runner
@@ -1361,7 +1359,9 @@ def test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_t
     assert len(mine.applied(book.trip).answer_refs) == 5
 
 
-def test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road(book, registered, monkeypatch):
+def test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road(
+    book, registered, monkeypatch
+):
     """A job whose boundary has NOTHING left to cover -- an applied
     extraction already lists every answer its payload names -- answers
     ``asked = False`` without the read that decides the road: even while a
@@ -1377,9 +1377,7 @@ def test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road(book, regi
     payload = mine.payload_of(book)
     # The story job runs once and applies an extraction that covers every
     # answer the payload names.
-    [cue, story] = Job.objects.filter(trip=book.trip, operation="l4").order_by(
-        "created_at", "pk"
-    )
+    [cue, story] = Job.objects.filter(trip=book.trip, operation="l4").order_by("created_at", "pk")
     assert runner.execute(story.id) == Status.SUCCEEDED
     assert gateway.calls == 1
     assert len(mine.applied(book.trip).answer_refs) == 5
