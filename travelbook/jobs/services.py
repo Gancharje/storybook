@@ -2,7 +2,9 @@
 
 A layer never writes the row of a job. It enqueues work by its logical key,
 keeps what a paid call gave it before it commits (``checkpoint``), asks how
-a trip is doing (``progress``), and stops or resumes one job. The runner owns
+a trip is doing (``progress``), reads the newest job of an operation and
+whether one runs (``newest_of``, ``running_before``), and stops or resumes
+one job. The runner owns
 the lease, the attempts, the pause and the compare-and-set of the commit
 (``travelbook.jobs.runner``).
 
@@ -31,7 +33,7 @@ from typing import Any
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, OperationalError, connection, transaction
-from django.db.models import Count
+from django.db.models import Count, Q, Subquery
 
 from travelbook.core.clock import iso
 from travelbook.core.errors import CONFLICT, UNPROCESSABLE, ApiError, conflict, not_found
@@ -448,6 +450,49 @@ def jobs_of(trip) -> list[dict]:
     return [_summary(row) for row in rows.order_by("-created_at", "-pk")]
 
 
+def newest_of(trip, operation) -> dict | None:
+    """The newest job of ``operation`` on the trip, whatever the revision it
+    was made for: what ``_summary`` says of it and its payload -- one row,
+    read once --, or None when the trip asked for none. For a layer whose
+    page narrows its state to what the last request named (the extraction of
+    a boundary of the interview): the job rows are reached through here and
+    never through the model."""
+    row = (
+        Job.objects.filter(trip_id=trip.pk, operation=operation)
+        .order_by("-created_at", "-pk")
+        .values(*FIELDS, "payload")
+        .first()
+    )
+    return None if row is None else {**_summary(row), "payload": row["payload"]}
+
+
+def running_before(trip, operation, job_id) -> bool:
+    """Whether a job of ``operation`` on the trip that started before the job
+    ``job_id`` did is running under a lease that has not run out -- read
+    without a lock; False for a job that is no row of the database.
+
+    For a layer whose work on one trip is held by one attempt at a time,
+    whatever job asks for it. A job is running from its claim to its end --
+    ``started_at`` is the moment of the claim -- and one whose worker died
+    stops running when its lease runs out. So the job that started first
+    never waits, two jobs can never wait on each other, and of two jobs
+    delivered at once the one claimed later waits: it asks nothing and lets
+    the runner ask it again (a wait of the runner's). The order is the one
+    the workers' clocks wrote into the claims: the workers are taken to
+    share one clock, and a job claimed again takes the last place."""
+    started = Subquery(Job.objects.filter(pk=job_id).values("started_at"))
+    return (
+        Job.objects.filter(
+            trip_id=trip.pk,
+            operation=operation,
+            status=Status.RUNNING,
+            lease_expires_at__gt=clock.now(),
+        )
+        .filter(Q(started_at__lt=started) | Q(started_at=started, pk__lt=job_id))
+        .exists()
+    )
+
+
 def progress(trip) -> dict:
     """Where the jobs of the trip are, read from the database alone: how many
     are in each status, the ones running, the ones failed with what the person
@@ -668,10 +713,12 @@ __all__ = [
     "input_hash",
     "job_payload",
     "jobs_of",
+    "newest_of",
     "pause",
     "progress",
     "record",
     "resume",
     "retry",
     "revision_advanced",
+    "running_before",
 ]

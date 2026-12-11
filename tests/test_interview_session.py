@@ -150,7 +150,10 @@ def test_the_last_answer_ends_the_interview_and_nothing_comes_next(spicy):
     for _ in range(3):
         say(spicy, **first_option(current(spicy)))
     last = say(spicy, text="Помню свет.")
-    assert (last["next"], last["job_state"]) == (None, None)
+    # The words of the last answer end the funnel: their extraction waits
+    # (PR-13), and nothing comes next.
+    assert last["next"] is None
+    assert last["job_state"]["pending"] == 4
     assert services.state(spicy.trip)["finished"] is True
     assert current(spicy) is None
 

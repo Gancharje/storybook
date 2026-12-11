@@ -47,6 +47,8 @@ _POSITIVE_CAPS = (
     "MAX_CLARIFICATIONS",
     "MAX_ART_ATTEMPTS",
     "MAX_ART_CONCURRENCY",
+    # The context budget of one call of L4 (PR-13), in estimated tokens.
+    "L4_INPUT_TOKENS",
     # Jobs (PR-05): a lease, the attempts of a job, its waits — whole seconds.
     "JOBS_LEASE_SECONDS",
     "JOBS_MAX_ATTEMPTS",

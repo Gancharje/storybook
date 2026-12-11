@@ -27,7 +27,7 @@ registry, knowledge records and the reference resolution.
 | 10 L3 funnels, planner | base | 05, 06, 09 | 09 | — |
 | 11 Interview session | 10 | 07 | 10 | — |
 | 12 Interview interface | the HTTP contract of the spec | 11 | 11 | — |
-| 13 L4 extraction | base | 11, 07 | 11 | — |
+| 13 L4 extraction | base | 11, 07, 05 (the jobs sync — built on this head) | 11 | — |
 | 14 L4 dispatch | 10, 11, 13 | 11 (a replan whose replacement starts no funnel is not paid for) | 13 | — |
 | 15 Snapshot, correction | 13, 14 | — | 14 | — |
 | 16 L5 plan | base | 15, 07 | 15 | — |
@@ -95,3 +95,30 @@ see (`Cf`, `Cc`) with a local rule that follows the session's text rule; the
 shared `unstorable()` (`travelbook/core/text.py`, on the base since PR-08)
 is not that rule — it keeps a soft hyphen and a zero-width space — so one
 rule of a storable text for the session and the page is owed (ADR-0041).
+
+PR-13 (L4 extraction; moved onto `main` on 2026-12-10, its jobs sync built
+there): no new runtime dependency. L4 lives in `travelbook.interview` (`l4`,
+`l4_job`, the row `interview.Extraction`, migration `interview/0012_extraction`
+after the session's `0011`), and the trip's records are read through
+`knowledge.services` (`claims_standing`, `claims_of_subject`,
+`memories_standing`, `object_inputs`). The jobs sync the lane deferred is
+built on `main`'s runner, gateway and budget: the boundary asks for the one
+job of the operation through `jobs.services.enqueue`; the answer of a paid
+call is kept in the runner's checkpoint before it is applied, under the
+versions it was accepted in; the state reads the newest job of the operation
+through `jobs.services.newest_of`; the handler is registered at the start
+beside the plan's; and one road of the extraction for a trip is held by a
+`busy` wait of the layer, raised when a job of the trip that started earlier
+still runs (`jobs.services.running_before`). Nothing of that deferral is
+open, so PR-14 and PR-15 are not gated by it. The lease, the attempts
+ending and the redelivery of one job are the runner's, tested there. The
+output bound of one call (`OUTPUT_RESERVE`, 8000) stands in the layer, tied
+by a test to the bound the gateway names for `l4`: the layer reads no module
+of the gateway beyond its interface. What PR-13 takes from the jobs beyond
+`enqueue` and `checkpoint` is two reads written for it in
+`travelbook/jobs/services.py` (`newest_of`, `running_before`), because the
+module map lets no module import another module's models; the runner itself
+is unchanged. PR-14's lane (`B14`) was written on the layout before the
+move — L4 under `travelbook/knowledge/`, with migrations `0005`–`0008`
+— and takes its own move onto `main` when it is next; none of its files may
+overwrite the modules as they stand on `main`.

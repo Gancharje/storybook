@@ -376,7 +376,8 @@ def test_a_story_is_kept_as_typed_and_counts_as_no_question(book):
     before = counts(book.trip)
     kept = services.story(book.trip, text=STORY, idempotency_key=new_key())
     uuid.UUID(kept["answer_id"])
-    assert set(kept) == {"answer_id"}
+    assert set(kept) == {"answer_id", "job_state"}
+    assert kept["job_state"]["pending"] == 1
     (row,) = Answer.objects.filter(trip=book.trip)
     assert (row.kind, row.status, row.text) == ("story", "answered", STORY)
     assert (row.interaction_id, row.hero_ref, row.option_ids) == (None, "", [])
@@ -478,13 +479,36 @@ def test_a_story_is_no_longer_than_the_revision_of_the_trip_keeps(book):
 
 
 def test_a_story_that_cannot_be_stored_is_refused_and_line_breaks_are_words(book):
-    for bad in ("\ud800", "a\x00b", "a\x07b", "a\u202eb"):
+    for bad, code_point in (
+        ("\ud800", "U+D800"),
+        ("a\x00b", "U+0000"),
+        ("a\x07b", "U+0007"),
+        ("a\u202eb", "U+202E"),
+        # Every format character: the soft hyphen and the zero-width ones too.
+        # And of two refused in one text, the first is named.
+        ("a\u00adb", "U+00AD"),
+        ("a\u200bb", "U+200B"),
+        ("a\u200cb", "U+200C"),
+        ("a\u202eb\u00adc", "U+202E"),
+        ("a\u00adb\u202ec", "U+00AD"),
+    ):
         error = refused(
             services.story, "invalid_input", 422, book.trip, text=bad, idempotency_key=new_key()
         )
-        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
+        assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} ({code_point})"]}
     kept = services.story(book.trip, text="Строка\nтаб\tвозврат\r", idempotency_key=new_key())
     assert Answer.objects.get(id=kept["answer_id"]).text == "Строка\nтаб\tвозврат\r"
+    # The session refuses every format character, as the base does (PR-12):
+    # the joiners that hold a family emoji together, by name.
+    error = refused(
+        services.story,
+        "invalid_input",
+        422,
+        book.trip,
+        text="семья 👨\u200d👩\u200d👧 у воды",
+        idempotency_key=new_key(),
+    )
+    assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} (U+200D)"]}
 
 
 # The cue of the last stage answers with free text too: one rule for both.
@@ -516,9 +540,13 @@ def test_a_cue_is_no_longer_than_the_revision_of_the_trip_keeps(spicy):
 def test_a_cue_that_cannot_be_stored_is_refused(spicy):
     shown = to_the_cue(spicy)
     before = counts(spicy.trip)
-    for bad in ("\ud800", "a\x00b", "a\u202eb"):
+    for bad, code_point in (
+        ("\ud800", "U+D800"),
+        ("a\x00b", "U+0000"),
+        ("a\u202eb", "U+202E"),
+    ):
         error = refused(say, "invalid_input", 422, spicy, shown, text=bad)
-        assert error.details == {"text": [services.TEXT_UNSTORABLE]}
+        assert error.details == {"text": [f"{services.TEXT_UNSTORABLE} ({code_point})"]}
     error = refused(say, "invalid_input", 422, spicy, shown, text=chr(0x200B))
     assert error.details == {"text": [services.EMPTY_TEXT]}
     assert counts(spicy.trip) == before
