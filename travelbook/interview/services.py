@@ -712,11 +712,16 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
         return None
     _follow(session, plan)
     while True:
+        if session.status == FINISHED:
+            return None
         if session.funnel is None:
             if actions.turn_holder(session) is not None:
                 # The dispatch holds the turn: the invitation is shown, or the
                 # branch is started or waited for, before the walk goes on.
                 # The interview is not over while it holds something.
+                return None
+            switched = actions.pending_switch(trip, revision, session, plan)
+            if session.status == FINISHED or actions.turn_holder(session) is not None:
                 return None
             replaced, closed = (
                 actions.replaced_local_ids(session, plan),
@@ -731,10 +736,9 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                     session.position += 1
                     continue
                 break
-            if session.position >= len(plan.active_order):
+            if switched is None and session.position >= len(plan.active_order):
                 _finish(session)
                 return None
-            switched = actions.pending_switch(session)
             funnel = (
                 switched.funnel
                 if switched is not None
@@ -742,11 +746,18 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
             )
             first = _prompt_from(funnel, 1, ())
             if first is None:
-                # The funnel shows nothing at all: it is not started, and
-                # nothing is reserved for it.
-                session.position += 1
+                if switched is not None:
+                    actions.refuse_switch(
+                        trip, revision, session, plan, switched, "shows_nothing"
+                    )
+                else:
+                    # An ordinary empty root is not started or reserved.
+                    session.position += 1
                 continue
             if _funnel_cap_reached(limits, session):
+                if switched is not None:
+                    actions.refuse_switch(trip, revision, session, plan, switched, "cap")
+                    continue
                 # The cap of initial funnels of the budget is reached: like
                 # the steps cap, the interview ends here, with everything it
                 # answered -- the plan asked for more funnels than the budget
@@ -765,6 +776,9 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                 switched=switched is not None,
             )
             if shown is None:
+                if switched is not None:
+                    actions.refuse_switch(trip, revision, session, plan, switched, "cap")
+                    continue
                 _finish(session)
                 return None
             return shown

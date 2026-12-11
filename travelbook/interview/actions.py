@@ -189,16 +189,51 @@ def branch_of_funnel(funnel_id) -> Dispatch | None:
     )
 
 
-def pending_switch(session: Session) -> Dispatch | None:
-    """The newest switch whose funnel the session has not reached yet: the
-    next funnel of the walk, instead of the plan's next. A switch whose
-    funnel has been displayed is used up."""
+def _unstarted_switches(session: Session):
+    """Accepted switches whose exact target has not been displayed."""
     for dispatch in session.dispatches.filter(TOOK_EFFECT, kind=SWITCH, state=DONE).order_by(
         "-created_at", "-pk"
     ):
         if dispatch.funnel_id is not None and not dispatch.funnel.interactions.exists():
-            return dispatch
+            yield dispatch
+
+
+def pending_switch(trip, revision, session: Session, plan) -> Dispatch | None:
+    """Revalidate the selected switch before walking or declaring exhaustion.
+
+    A switch is bound to the exact root, not a local name reused by a replan.
+    Refusals take ordered fallbacks; a new waiting holder takes the next turn.
+    """
+    while session.status == Session.Status.OPEN:
+        holder = next(_unstarted_switches(session), None)
+        if holder is None:
+            return None
+        # Older deferred switches must never resurface, including rows made
+        # before this rule was installed.
+        for older in _unstarted_switches(session):
+            if older.pk != holder.pk:
+                _refuse_effect(older, "superseded")
+        if holder.funnel.plan_id != plan.pk or holder.revision_id != revision.pk:
+            code = "unknown_target"
+        else:
+            taken = _switch_target(session, plan, holder.target_ref)
+            if isinstance(taken, ApiError):
+                code = taken.code
+            elif taken[1]["funnel"].pk != holder.funnel_id:
+                code = "unknown_target"
+            else:
+                return holder
+        fallback = refuse_switch(trip, revision, session, plan, holder, code)
+        if fallback is not None and fallback.state == WAITING:
+            return None
     return None
+
+
+def refuse_switch(trip, revision, session, plan, holder, code):
+    """Release a deferred switch that cannot execute at the funnel boundary."""
+    return _release_and_fall_back(
+        trip, revision, session, plan, holder, code, pending=None
+    )
 
 
 def branch_funnel(holder: Dispatch, trip):
@@ -449,6 +484,8 @@ def _finish(session: Session) -> None:
         stale.save(update_fields=["pending"])
     for holder in session.dispatches.filter(TOOK_EFFECT, kind=BRANCH, state=WAITING):
         _release_branch(holder, session, "finished")
+    for holder in _unstarted_switches(session):
+        _refuse_effect(holder, "finished")
     _services()._end_funnel(session)
     session.status = Session.Status.FINISHED
     session.save()
@@ -489,6 +526,14 @@ def _topic_in_force(trip, revision, target: str) -> bool:
 
 
 def _switch(session: Session, plan, target: str) -> tuple[str, dict] | ApiError:
+    taken = _switch_target(session, plan, target)
+    if not isinstance(taken, ApiError):
+        for older in _unstarted_switches(session):
+            _refuse_effect(older, "superseded")
+    return taken
+
+
+def _switch_target(session: Session, plan, target: str) -> tuple[str, dict] | ApiError:
     """A switch to a funnel the session has not reached. It takes its funnel
     from the plan in force, never from a branch that shares the local id (the
     lows round): a switch meant for the plan's funnel must not be refused for
@@ -1055,6 +1100,8 @@ def invalidate_for_stop(session: Session) -> None:
     branch that never started gives its reservation back and its job is
     canceled -- nothing is paid for a funnel nobody will be asked about.
     What was already displayed or started stays."""
+    for holder in _unstarted_switches(session):
+        _refuse_effect(holder, "after_stop")
     for holder in session.dispatches.filter(state=WAITING, invalidated=False):
         if holder.kind == BRANCH:
             _release_branch(holder, session, "after_stop")
