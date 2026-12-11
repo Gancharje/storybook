@@ -10,16 +10,13 @@ real runner in ``tests/test_l4_job.py``.
 import pytest
 from django.test import override_settings
 
-pytestmark = [pytest.mark.django_db]
-
 
 @override_settings(LLM_MODE="offline")
 def test_after_ready_the_registry_holds_the_handler_of_l4(monkeypatch):
     """The interview app's ``ready`` registers the handler of the
     extraction, as it registers the plan's: after it, the registry holds a
     handler for ``l4`` beside the one for ``l3``. Offline the completer of
-    the mode exists when the start ends, and the start builds no network
-    client."""
+    the mode exists when the start ends."""
     from django.apps import apps
 
     from tests.l2 import Model
@@ -38,6 +35,30 @@ def test_after_ready_the_registry_holds_the_handler_of_l4(monkeypatch):
     monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
     apps.get_app_config("interview").ready()
     assert sorted(job_registry.registered()) == ["l3", "l4"]
+
+
+@override_settings(LLM_MODE="offline")
+def test_a_blank_runware_model_l4_ends_the_start_with_nothing_registered_for_l4(monkeypatch):
+    """A blank ``RUNWARE_MODEL_L4`` ends the START here -- never a per-job
+    retry of a start-up mistake: ``ready()`` raises naming the setting,
+    and nothing is registered for ``l4`` (the plan's registration, the
+    first half of the start, stands). (The twin of the plan's blank-L3
+    test of ``tests/test_l3_job.py``.)"""
+    from django.apps import apps
+
+    from tests.l2 import Model
+    from tests.l3 import about
+    from travelbook.gateway import runtime
+    from travelbook.jobs import registry as job_registry
+
+    monkeypatch.setattr(job_registry, "_handlers", {})
+    monkeypatch.setattr(runtime, "default_completer", lambda **given: Model(about))
+    with (
+        override_settings(RUNWARE_MODEL_L4=""),
+        pytest.raises(ValueError, match="RUNWARE_MODEL_L4"),
+    ):
+        apps.get_app_config("interview").ready()
+    assert "l4" not in job_registry.registered()
 
 
 @override_settings(LLM_MODE="offline", L4_INPUT_TOKENS=1)
