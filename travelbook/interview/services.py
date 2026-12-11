@@ -213,20 +213,22 @@ def _pending(session: Session | None) -> Interaction | None:
 
 def _remaining(plan, session: Session | None, pending) -> int:
     """How many prompts the plan still holds for the session, as the plan
-    states them: what is reserved and not shown, the prompt that waits, and
-    four for every funnel of the active order that was not reached yet -- less
-    the funnels a branch replaced, whose steps were released with it (PR-14).
-    Zero for a session that is finished, and for one that has no plan in
-    force."""
+    states them: actual reservations (including waiting branches), the prompt
+    that waits, and four prospective steps for each unreached root that has
+    not been replaced in this plan. Replacing a root removes its prospective
+    slot, never steps_reserved or funnels_started.
+    Zero for a finished session or one without a plan in force.
+    """
     if session is None or plan is None or session.status == FINISHED:
         return 0
-    left = session.steps_reserved + (1 if pending is not None else 0)
-    if session.plan_id != plan.id:
-        # Another plan took the place of the one the session runs on.
-        return STEPS * len(plan.active_order)
-    ahead = plan.active_order[session.position :]
-    replaced = len([local for local in ahead if local in actions.replaced_local_ids(session)])
-    return left + STEPS * max(len(ahead) - replaced, 0)
+    left = actions.waiting_branch_steps(session)
+    if session.plan_id == plan.id:
+        left += session.steps_reserved + (1 if pending is not None else 0)
+        ahead = plan.active_order[session.position :]
+    else:
+        ahead = plan.active_order
+    replaced = actions.replaced_local_ids(session, plan)
+    return left + STEPS * sum(local not in replaced for local in ahead)
 
 
 def _line(trip, place: int, total: int, number: int) -> str:
@@ -717,7 +719,7 @@ def _next_prompt(trip, revision, limits, session, plan, *, after=None):
                 # The interview is not over while it holds something.
                 return None
             replaced, closed = (
-                actions.replaced_local_ids(session),
+                actions.replaced_local_ids(session, plan),
                 actions.closed_topic_refs(session),
             )
             while session.position < len(plan.active_order):

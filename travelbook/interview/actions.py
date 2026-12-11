@@ -159,17 +159,18 @@ def waiting_branch_steps(session: Session) -> int:
     )
 
 
-def replaced_local_ids(session: Session) -> set[str]:
-    """The local ids of the roots a branch replaced: the walk passes them
-    over, and the steps they would have taken are no longer counted. A root
-    the session has already reached was never replaced in time; nothing here
-    takes a displayed prompt back."""
-    skipped: set[str] = set()
-    for dispatch in session.dispatches.filter(TOOK_EFFECT, kind=BRANCH):
-        replaced = dispatch.action.get("replace_unstarted_funnel_ref")
-        if isinstance(replaced, str) and replaced:
-            skipped.add(Ref.parse(replaced).id)
-    return skipped
+def replaced_local_ids(session: Session, plan) -> set[str]:
+    """Roots removed from THIS plan by valid replacement dispatches.
+
+    The exact FK identifies the root; a later plan can reuse its local id.
+    A failed or canceled waiting branch restores the root by invalidation.
+    These are prospective slots, never charges to the actual counters.
+    """
+    return set(
+        session.dispatches.filter(
+            TOOK_EFFECT, kind=BRANCH, replaced_funnel__plan=plan
+        ).values_list("replaced_funnel__local_id", flat=True)
+    )
 
 
 def closed_topic_refs(session: Session) -> set[str]:
@@ -503,7 +504,7 @@ def _switch(session: Session, plan, target: str) -> tuple[str, dict] | ApiError:
         session.funnel_id is not None and session.funnel_id == funnel.pk
     ):
         return ApiError("already_started", "", CONFLICT)
-    if funnel.local_id in replaced_local_ids(session) or funnel.scope_ref in closed_topic_refs(
+    if funnel.local_id in replaced_local_ids(session, plan) or funnel.scope_ref in closed_topic_refs(
         session
     ):
         return ApiError("unknown_target", "", CONFLICT)
@@ -638,6 +639,7 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
             return ApiError("unknown_target", "", CONFLICT)
         scope_ref = scope
     replaced = item.get("replace_unstarted_funnel_ref")
+    replaced_funnel = None
     if replaced is not None:
         try:
             root = Ref.parse(replaced)
@@ -645,7 +647,7 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
             root = None
         funnel = plan.funnels.filter(local_id=root.id if root else "").first()
         closed = closed_topic_refs(session)
-        blocked = replaced_local_ids(session) | {
+        blocked = replaced_local_ids(session, plan) | {
             funnel.local_id for funnel in plan.funnels.filter(scope_ref__in=closed)
         }
         if (
@@ -654,9 +656,11 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
             or funnel is None
             or funnel.local_id not in plan.active_order
             or funnel.interactions.exists()
+            or session.funnel_id == funnel.pk
             or funnel.local_id in blocked
         ):
             return ApiError("unknown_target", "", CONFLICT)
+        replaced_funnel = funnel
     depth = _depth_of(session, extraction)
     if not _services().admits(limits, session, steps=STEPS, branches=1, depth=depth, extra=STEPS):
         if depth > limits.max_branch_depth:
@@ -703,7 +707,12 @@ def _branch(trip, revision, limits, session: Session, plan, item: dict, extracti
     session.extra_steps_started += STEPS
     session.branch_depth = max(session.branch_depth, depth)
     session.save()
-    return WAITING, {"depth": depth, "extra": STEPS, "job": job}
+    return WAITING, {
+        "depth": depth,
+        "extra": STEPS,
+        "job": job,
+        "replaced_funnel": replaced_funnel,
+    }
 
 
 def _stop_released(session: Session, job) -> bool:
@@ -860,6 +869,7 @@ def _release_and_fall_back(
         holder.extra = fields.get("extra", 0)
         holder.depth = fields.get("depth", 0)
         holder.funnel = fields.get("funnel")
+        holder.replaced_funnel = fields.get("replaced_funnel")
         holder.stage = fields.get("stage")
         holder.job = fields.get("job")
         holder.invalidated = False

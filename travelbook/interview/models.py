@@ -922,7 +922,9 @@ class Dispatch(Stamped):
 
     A branch carries its ``funnel`` (the funnel its targeted call planned,
     once it is there), its ``depth`` and the steps it took from the extra
-    budget (``extra``), and the ``job`` it asked for. A skip of a stage names
+    budget (``extra``), and the ``job`` it asked for. The exact unstarted root
+    it replaces is ``replaced_funnel``, not a name shared by later plans.
+    A skip of a stage names
     the stage it passed over (``stage``). ``refusals`` keeps why each item was
     refused -- the trace of what the interview did with what the extraction
     proposed.
@@ -965,6 +967,13 @@ class Dispatch(Stamped):
         blank=True,
         on_delete=models.CASCADE,
         related_name="dispatches",
+    )
+    replaced_funnel = models.ForeignKey(
+        "interview.Funnel",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="replacement_dispatches",
     )
     depth = models.PositiveSmallIntegerField(default=0)
     extra = models.PositiveSmallIntegerField(default=0)
