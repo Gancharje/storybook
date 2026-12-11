@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from contextlib import contextmanager
 from dataclasses import asdict
 
 from django.db import transaction
@@ -534,9 +535,8 @@ def require_current(
     caller does not supply them separately. Recompute the complete input
     digest under the same trip lock; never materialize as a side effect.
 
-    A publishing caller must hold an outer atomic transaction around this
-    guard and its final database write, so the lock survives until commit.
-    Do not hold it across a paid call or rendering.
+    This read alone is not a publication transaction. Publishing callers
+    use publication_guard, which holds the lock through their final write.
     """
     revision, generation = _locked_fence(
         trip,
@@ -555,3 +555,29 @@ def require_current(
     if any(item["severity"] == "blocker" for item in latest.diagnostics):
         raise conflict("The editorial snapshot has unresolved blocking inputs.")
     return latest
+
+
+@contextmanager
+def publication_guard(
+    trip,
+    *,
+    snapshot_id,
+    version: int,
+    digest: str,
+    expected_revision: int | None = None,
+    expected_corpus_generation: int | None = None,
+):
+    """Retain the trip lock through the caller's final publication write.
+
+    Enter after paid work and rendering, not around either. A stale pin
+    never reaches the body; an exception in the body rolls back its writes.
+    """
+    with transaction.atomic():
+        yield require_current(
+            trip,
+            snapshot_id=snapshot_id,
+            version=version,
+            digest=digest,
+            expected_revision=expected_revision,
+            expected_corpus_generation=expected_corpus_generation,
+        )
