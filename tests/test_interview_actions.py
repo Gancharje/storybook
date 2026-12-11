@@ -844,9 +844,7 @@ def test_a_third_level_is_too_deep(planned, targeted, default_caps):
     if default_caps:
         assert session.extra_steps_started == 6
         assert (
-            Job.objects.filter(
-                trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
-            ).count()
+            Job.objects.filter(trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION).count()
             == 2
         )
         return
@@ -1993,9 +1991,7 @@ def test_global_step_boundary_is_independent(planned, targeted, displayed):
     calls = Gateway(branch_answer(planned))
     targeted(calls)
     for index in range(displayed):
-        extraction = propose(
-            planned, mine.action("invite_story"), text=f"Another story {index}."
-        )
+        extraction = propose(planned, mine.action("invite_story"), text=f"Another story {index}.")
         shown = current(planned.trip)
         assert shown["kind"] == "invite"
         invite = Invite.objects.get(pk=shown["interaction_id"])
