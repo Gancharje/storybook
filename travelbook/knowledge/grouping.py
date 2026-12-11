@@ -134,6 +134,18 @@ class Snapshot:
         }
 
 
+def _effective_coverage(trip, versions, excluded):
+    # L1 continues to count every physical photo. Only L2's editorial
+    # input, coverage and reuse omit explicitly excluded photographs.
+    return analysis.Coverage(
+        tuple(
+            state
+            for state in analysis.coverage(trip, versions).states
+            if state.asset_ref not in excluded
+        )
+    )
+
+
 def snapshot(trip, l1_versions: l1.Versions) -> Snapshot:
     """Every active photo of the trip with the analysis of L1 that is in
     force for it and what that analysis saw: its description, its observations
@@ -144,8 +156,10 @@ def snapshot(trip, l1_versions: l1.Versions) -> Snapshot:
     18 or 199 of 200 do not go on. Three queries: the analyses, the
     observations, the objects.
     """
-    analysis.barrier(trip, l1_versions)
     excluded = trip_corpus.exclusions(trip)
+    coverage = _effective_coverage(trip, l1_versions, excluded)
+    if not coverage.complete:
+        raise analysis.AnalysisBlocked(coverage)
     accepted = {
         ref: row
         for ref, row in analysis.accepted_in_force(trip, l1_versions).items()
@@ -312,14 +326,15 @@ def add_member(
         photo = Reader(trip.id, revision.number, None, False, problems).ref(
             asset_ref, ("asset",), "$.asset_ref"
         )
-        if photo is not None and str(photo) not in taken_from:
+        excluded = trip_corpus.exclusions(trip)
+        if photo is not None and (str(photo) not in taken_from or str(photo) in excluded):
             problems.add("$.asset_ref", "ref", "is not a photo this grouping was made from")
         if object_ref is not None:
             obj = Reader(trip.id, revision.number, None, False, problems).ref(
                 object_ref, ("object",), "$.object_ref"
             )
             if photo is not None and obj is not None:
-                if not _lies_in(trip, taken_from, obj, str(photo)):
+                if str(obj) in excluded or not _lies_in(trip, taken_from, obj, str(photo)):
                     problems.add(
                         "$.object_ref",
                         "object",
@@ -598,10 +613,14 @@ def in_force(trip, grouping: Grouping, *, expected_revision: int | None = None) 
     The caller is responsible for the right to the trip."""
     with transaction.atomic():
         trips.revision_in_force(trip, expected_revision=expected_revision)
-        if not Grouping.objects.filter(pk=grouping.pk, trip_id=trip.id, status=ACCEPTED).exists():
+        kept = Grouping.objects.filter(pk=grouping.pk, trip_id=trip.id, status=ACCEPTED).first()
+        if kept is None:
             raise ValueError("only an accepted grouping of this trip is put in force")
+        effective = snapshot(trip, analysis.versions_in_force())
+        if kept.input_hash != effective.input_hash(trip.language):
+            raise GroupingBlocked("stale", len(effective.photos))
         with _one_writer(trip):
-            return _take_the_place(trip, grouping)
+            return _take_the_place(trip, kept)
 
 
 # --- What is in force, and what a person reads --------------------------------
@@ -717,10 +736,12 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
     with their members and where their analyses are uncertain, the relations,
     and the last failure if it is newer than the grouping. Reads only."""
     l1_versions = l1_versions or analysis.versions_in_force()
-    found = analysis.coverage(trip, l1_versions)
+    excluded = trip_corpus.exclusions(trip)
+    found = _effective_coverage(trip, l1_versions, excluded)
     active = {
         (analysis.asset_ref_of(asset), analysis.content_hash_of(asset))
         for asset in analysis.active_assets(trip)
+        if analysis.asset_ref_of(asset) not in excluded
     }
     active_refs = {asset_ref for asset_ref, _hash in active}
     # The grouping in force is the one whose topics are in force: a grouping
@@ -824,6 +845,9 @@ def overview(trip, versions: l2.Versions, *, l1_versions: l1.Versions | None = N
         (entry["asset_id"], entry["content_hash"]) for entry in grouping.snapshot["assets"]
     }
     current = found.complete and taken_from == active and union == active_refs
+    if current:
+        effective = snapshot(trip, l1_versions)
+        current = grouping.input_hash == effective.input_hash(trip.language)
     payload.update(
         {
             "state": "current" if current else "stale",
