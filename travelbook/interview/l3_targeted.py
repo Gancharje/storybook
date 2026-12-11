@@ -262,6 +262,27 @@ def _result_of(
 IN_FLIGHT_RETRY_AFTER_SECONDS = 15.0
 
 
+def _check_road(trip, job: Job) -> None:
+    """The earlier live interview jobs hold the road, including between
+    the initial payment and the gateway's one repair."""
+    if any(
+        jobs.running_before(trip, operation, job.id)
+        for operation in (TARGETED_OPERATION, "l3", "l4")
+    ):
+        raise ApiError(
+            "busy",
+            "Another interview call of this trip is running; this one must wait.",
+            errors.THROTTLED,
+            {
+                "kind": "branch",
+                "retry_after": IN_FLIGHT_RETRY_AFTER_SECONDS,
+                "retry_after_seconds": IN_FLIGHT_RETRY_AFTER_SECONDS,
+            },
+            retryable=True,
+            job_id=str(job.id),
+        )
+
+
 # What the call answered, as a job keeps it between the call and the write:
 # the answer and the id of the call that produced it, which the applied row
 # names.
@@ -318,19 +339,7 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
         try:
             with transaction.atomic():
                 revision = trips.revision_in_force(trip, expected_revision=job.revision)
-                if jobs.running_before(trip, TARGETED_OPERATION, job.id):
-                    raise ApiError(
-                        "busy",
-                        "Another targeted call of this trip is running; this one must wait.",
-                        errors.THROTTLED,
-                        {
-                            "kind": "branch",
-                            "retry_after": IN_FLIGHT_RETRY_AFTER_SECONDS,
-                            "retry_after_seconds": IN_FLIGHT_RETRY_AFTER_SECONDS,
-                        },
-                        retryable=True,
-                        job_id=str(job.id),
-                    )
+                _check_road(trip, job)
                 limits = trips.limits_of(trip)
                 if depth > limits.max_branch_depth or spent > limits.max_system_steps:
                     raise ApiError(
@@ -426,6 +435,7 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                             "The worker no longer holds the job.",
                             {"job_id": str(held_job.id)},
                         )
+                    _check_road(trip, held_job)
 
                 with response_format(JSON_OUTPUT):
                     answer = completer(
