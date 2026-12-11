@@ -209,8 +209,10 @@ told of a runner "not in this base" is history in sections 1–5).
   job paid for is paid again by the next boundary. Only a provider-side key
   for the same answers closes this.
 - Two boundaries of one trip delivered to two workers at once: the job
-  claimed later waits fifteen seconds and asks nothing (one road of the
-  extraction for a trip); a job that waits twenty times is paused with a
+  that started later waits -- one wait costs ten to eighty seconds, at the
+  reconciler's own period of sixty -- and asks nothing (one road of the
+  extraction for a trip); while it waits, the job shows `failed` with a
+  retry on the clock. A job that waits twenty times is paused with a
   reason the runner wrote for the gateway's waits -- "The gateway answered
   'busy' …" is true of the wait and not quite of its cause. The sentence is
   the jobs' to true from `main`: a small follow-up, named in ADR-0043.
@@ -490,3 +492,362 @@ bash lanes/t2.sh B13 tests/test_knowledge.py tests/test_contracts.py \
 ```
 
 (`tests/test_catalog.py` does not exist on this head and was not run.)
+
+## 10. The move onto `main` and the jobs sync (2026-12-10, 2026-12-11)
+
+What holds on the head this pull request is merged from. The base is `main`
+`27886ea4` (PR-00 … PR-12, the fix pull requests #44, #47, #48 and the
+changes of CI #49, #50), merged into the lane before the push. The database
+of this section is the lane's own (`lane_b13m`, `lane_b13t` for the fixes,
+`lane_b13u` for the tests of the fix round), through the lane wrapper; no
+live model call was made.
+
+**The move (`4db3c848`).** The lane's head `7a0e4ee4` stood on PR-12's old
+head `f72bbaa9`; a merge of `main` into it would have conflicted in 123
+paths. So the lane's own code and tests were applied on `main` instead:
+
+```
+git diff --binary f72bbaa9...7a0e4ee4 -- <the 26 own files that are not records> \
+    | git apply --3way
+25 files changed, 6046 insertions(+), 45 deletions(-)        # 4db3c848, on bdcb55a1
+```
+
+25 of the 26 applied cleanly; the one conflict was a comment of
+`travelbook/interview/apps.py`, resolved as `main`'s registration of the
+plan. The old history is kept whole: `tb/backup-pr-13-pre-main` at
+`7a0e4ee4` and `tb/backup-pr-13-pre-integration` at `bc6ff86e`, both pushed
+to `origin`. The proof on `4db3c848` (the three test files of L4, the files
+the move touches, the migrations and the architecture): 656 passed, 1
+skipped, 1 failed — `tests/test_l3_architecture.py::test_the_module_of_l3_reaches_the_model_only_through_the_interfaces`,
+the seam said on pairs forbidding what `main`'s `l3_job` legitimately takes
+of the runner; J2-3 gave the seam its exact allowance.
+
+**The jobs sync, in four parts on files that do not overlap, joined by
+merges.** J1, the handler, in `lanes/B13M`: `8f4a5840` (the checkpoint of a
+paid call), `58f1a851` (the boundary asks for the one job of `l4` through
+`jobs.services.enqueue`), `60ee660b` (a refused call that pauses or waits
+keeps no failure), `1d463b54` (the whole road through the real runner, a
+job delivered twice), `c9b2986c` (a section header), `6f6f9819` (the Lead's:
+one name of the runner's services, `enqueue`). J2, the state with the
+start-up and the seam, in `lanes/B13J`: `8cf1870f`, `38ed759a` (the state
+narrowed by the newest job of the boundary), `ada09df5` (the output reserve
+stays in the layer), `0459aa08` (the start registers the extraction beside
+the plan), `133a70a9` (ruff), `3d4d9e67`; merged as `00d3d8df`. On
+`00d3d8df` 13 tests were red, because the two parts were built apart: on
+the joined head a boundary enqueues AND the start registers the handler, so
+under the eager test profile every walk of the interview ran the app's
+handler, found no fixture, and left `failed` rows no test asked for. J3,
+one road of a trip, in `lanes/B13R`: `057ef871`, `53e5832f`, `6617dcdf`,
+`0992030a`, `8819c26a`; merged as `bbef1b64`. J4, the round of the tests
+the joined head needed, in `lanes/B13S`: `d6db0d18`, `82f817cd`, `553e4c02`,
+`b9732a93`, `0b83070a`; merged as `34d1681e`.
+
+**The proof of the joined head (`34d1681e`)** — the selection of the files
+PR-13 touches and of the modules that walk the interview, one process,
+through the lane wrapper (`bash lanes/t2.sh B13M … -q`), while another
+program held the processor of the machine:
+
+```
+9 failed, 786 passed, 1 skipped in 1930.61s (0:32:10)         exit 1
+```
+
+The nine, by cause. The module map of the base —
+`tests/test_architecture.py::test_no_violation_of_the_module_map`: `l4`
+and `l4_job` imported `travelbook.jobs.models`, and on `main` another
+module's models are reached only through its services. Four expectations of
+`tests/test_l3_job.py` that the registry holds `["l3"]` alone —
+`test_the_plan_is_registered_at_the_worker_start`,
+`test_in_live_mode_the_start_registers_the_plan_without_asking_for_the_completer`,
+`test_an_l3_job_runs_through_the_real_runner_on_the_registered_handler`,
+`test_the_checkpoint_of_a_plan_is_proved_on_the_road_the_runner_runs`. And
+four of the base in which a story is answered twice and the second answer
+read `job_state` as the eager profile had left it, `failed` —
+`tests/test_interview_contract.py::test_a_replay_is_marked_and_a_first_result_is_not`,
+`::test_a_second_story_under_the_same_key_is_one_story`,
+`tests/test_interview_stop.py::test_a_story_sent_again_under_its_key_is_one_story_and_another_body_under_it_is_409`,
+`::test_a_key_is_one_key_for_the_whole_trip_whatever_it_was_used_for`.
+
+**Trued (`13dbe5ba`, the Lead's hand).** Two public reads of the jobs
+(`travelbook/jobs/services.py`): `newest_of(trip, operation)` — the newest
+job of an operation, whatever its revision, with its payload; and
+`running_before(trip, operation, job_id)` — whether a job of the operation
+on the trip that started before the job named did is `running` under a
+lease that has not run out. `interview/l4.py` and `interview/l4_job.py`
+import `jobs.services` and never `jobs.models`. The four expectations of
+`tests/test_l3_job.py` read `["l3", "l4"]`. And one rule of the whole suite
+(`tests/conftest.py`, `HELD_BACK = {"l4"}`): the message of a job of `l4`
+that a test's command queues is handed to the fixture `handed_over` and not
+to a worker — in production the profile delivers it at the commit —; a test
+hands it on itself (`tests/l4.deliver(handed_over)`), or takes the fixture
+`road_at_the_commit` to have it delivered as production does. The two
+module-level recording brokers of J4 are gone. Smoke on `13dbe5ba` (six
+files: `tests/test_jobs_services.py`, `tests/test_l3_architecture.py`,
+`tests/test_architecture.py`, `tests/test_l4_start.py`,
+`tests/test_interview_contract.py`, `tests/test_interview_stop.py`): 251
+passed in 326.62 s, exit 0.
+
+**Two read-only reviews before the push, on `34d1681e` (2026-12-11 00:18
+and 00:23).** The code: FIX FIRST — H1 the paid call was made without the
+gateway's frame for a JSON output (the one handler on `main` without it; in
+live mode every job would pay two attempts and extract nothing); M2 no
+`still_held` handed to the completer; M4 the mutual wait was not parted by
+the runner's jitter and the times named were not the runner's; L5 the
+checkpoint was not bound to the versions; L6 the handler did not refuse to
+run inside a transaction; L7 a blank model id was not refused when the
+handler was made; L8 a sentence that promised more than the code does, and
+no cross-check of the budget of one call; L9 "stage" for "funnel"; L10 a
+stale docstring. The tests: FIX FIRST — H1 to H3 the proof's nine; M1 the
+checkpoint never proved on the road the runner runs (dropping the argument
+in `apps.py` passed every test); M2 the narrowing of the state and its
+`retry_after` untested; M3 the stopped-story test could not fail; M4 the
+replay test could not tell "now" from "first"; eleven lows.
+
+**Built (`43698766`, the Lead's hand; seven files, +207 −111).** The frame
+(`JSON_OUTPUT`, `response_format`) in `_ask`; `still_held(job)` =
+`trips.revision_in_force(trip, expected_revision=job.revision)`; the
+checkpoint bound to the versions (each kept entry carries the three; an
+entry under other versions is not used and its chunk is asked again); the
+transaction guard at the top of `extract`; the blank model refused when the
+handler is made; `l4.context_budget()` called from `apps.ready()` (there
+and not in `core.config`: the reserve is the layer's and `core` may import
+nothing above it); the road by the order of the starts
+(`jobs.services.running_before`: `started_at`, ties by `pk`) in the place of
+"any other running job", under which two jobs could wait on each other; the
+three sentences that named the wrong times trued; the seam table exact
+(`==`); the two reads of the jobs with a test each. Quick run on
+`43698766`: the two reads 2 passed; the seams, the start, the module map and
+the file of the L4 job 98 passed and 2 failed — the two tests of the road
+that state the rule that was replaced (they ran the handler on stand-in
+rows; the tests of the fix round true them).
+
+**Read a second time (2026-12-11 01:10).** The code of `43698766`: nothing
+left at HIGH or MEDIUM in the production files; FIX FIRST on the tests only
+— the two tests of the old rule, and the twins of the frame and of
+`still_held` not yet written. Three lows: the order of the starts rests on
+one clock and an unstalled claim; a sentence said the lease was asked
+before a call (the revision is; the lease is fenced at the checkpoint and
+at the finish), the two costs of a wait were named the wrong way round, and
+three stale sentences of the tests. Built in `164fc142`: the docstrings of
+the road say that the workers are taken to share one clock and that a job
+claimed again takes the last place; the comment of the wait names ten to
+twenty seconds when a pass of the reconciler follows the wait at once and up
+to eighty when the next pass is nearly a minute behind it;
+`tests/conftest.py`, `tests/l4.py` and `tests/test_jobs_support.py` trued;
+and `test_two_jobs_that_started_at_one_moment_are_ordered_by_their_id`
+(`tests/test_jobs_services.py`) — RED under the mutation that drops the tie
+by `pk` (1 failed, 1 passed), green restored (2 passed).
+
+**The tests of the fix round (`b3d21a93`, `cf0ae6cb`; `lanes/B13U`, the
+branch `tb/pr-13-fix-tests`).** One agent wrote them against the contract
+of the fixes (`zcode-env/reviews/pr-13-fix-round.md`), on the head before
+the fixes (`13dbe5ba`), in the files of the tests alone — nothing under
+`travelbook/` in either commit, read in the diffs. Seen RED there, each
+for the reason its ruling named (one run per test through the lane
+wrapper, `bash lanes/t2.sh B13U <file> -q -k "<test>"`; the lines as the
+files stood at `b3d21a93`):
+
+```
+tests/test_l4_job.py
+  test_the_output_format_is_asked_of_every_attempt_of_a_call     :1005  assert script.requests[0].response_format == asked
+  test_a_moved_revision_pays_for_no_repair                       :1060  assert 2 == 1
+  test_an_answer_kept_under_other_versions_is_asked_again        :1114  assert 0 == 1
+  test_the_handler_refuses_to_run_inside_a_transaction                 Failed: DID NOT RAISE RuntimeError
+  test_a_blank_model_is_refused_when_the_handler_is_made               Failed: DID NOT RAISE ValueError
+  test_only_another_live_extraction_of_the_same_trip_holds_the_road :1276 assert … is False
+tests/test_l4_start.py
+  test_a_budget_that_leaves_no_room_ends_the_start                 :61   Failed: DID NOT RAISE ValueError
+```
+
+Three that pin what the code already does were seen RED under a mutation
+of a production file, the file restored byte for byte and the test green
+again: `test_the_checkpoint_is_proved_on_the_road_the_runner_runs` (the
+start registering the handler without its checkpoint — `assert len(kept)
+== 1` read `0 == 1`), `test_a_two_funnel_walk_names_each_funnel_s_answers_and_the_state_reads_the_newest`
+(the state reading no job — `(4, 0) == (3, 0)`),
+`test_a_story_is_a_boundary_while_the_interview_stands_stopped` (the
+boundary enqueueing nothing — not one job to unpack). The rest were green
+on the head before the fixes and pin what the runner does:
+`test_an_extraction_of_the_trip_in_flight_makes_the_job_wait_and_nothing_is_asked`
+(trued), `test_a_job_that_waits_for_an_extraction_in_flight_costs_no_attempt_through_the_real_runner`,
+`test_a_job_that_waits_past_the_bound_is_paused_with_the_reason_of_the_runner`,
+`test_a_retryable_gateway_error_fails_the_job_and_the_state_names_the_retry`,
+`test_a_replay_answers_with_the_state_where_the_first_answer_made_a_job`
+(`tests/test_interview_contract.py`) and `test_a_retracted_claim_cannot_be_linked_again`
+(`tests/test_l4_records.py`). The fixes were merged into the lane
+(`58ce6a79`: no file of the tests and no file of the fixes meet), and the
+four files ran in ONE process:
+
+```
+bash lanes/t2.sh B13U tests/test_l4_job.py tests/test_l4_start.py \
+     tests/test_l4_records.py tests/test_interview_contract.py -q
+134 passed in 265.77s (0:04:25)                                exit 0
+```
+
+Then the docstrings were trued for the head that merges into the lane (`cf0ae6cb`, four
+files, +41 −51: the labels of the round and the notes "RED on this head"
+dropped; no assertion, fixture or flow changed), and the five static
+commands ran clean on that head. The branch was merged into the lane
+(`7c98dae7`).
+
+**The counts on the code head that merges (`dc88ebe7`; the records
+commit stands on it).** By the runner's collection: `tests/test_l4_job.py`
+39, `tests/test_l4_records.py` 37, `tests/test_l4_validate.py` 21,
+`tests/test_l4_start.py` 3 — the four files of L4 hold 100 (77 before the
+move, section 2); `tests/test_jobs_services.py` 88;
+`tests/test_interview_contract.py` 57; `tests/test_interview_stop.py` 36
+— 281 in the seven files (`--collect-only -q` through the lane wrapper,
+in `lanes/B13U` on the same files at `2556c809`).
+
+**The proof, in two runs, one process at a time.** The first over the ten
+files the tests of the round do not touch, on the head that holds the
+fixes and not yet those tests (`48765111`: `main` `27886ea4` with the
+fixes merged):
+
+```
+bash lanes/t2.sh B13M tests/test_jobs_services.py tests/test_jobs_worker.py \
+     tests/test_l3_architecture.py tests/test_l3_job.py tests/test_architecture.py \
+     tests/test_contracts.py tests/test_core_refs.py tests/test_settings.py \
+     tests/test_migrations.py tests/test_knowledge.py -q
+749 passed, 1 skipped in 252.41s (0:04:12)                    exit 0
+```
+
+The second over the six files of L4 and of the interview's contract and
+stop, on the head of that moment (`7c98dae7`):
+
+```
+bash lanes/t2.sh B13M tests/test_l4_job.py tests/test_l4_records.py \
+     tests/test_l4_validate.py tests/test_l4_start.py \
+     tests/test_interview_contract.py tests/test_interview_stop.py -q
+191 passed in 369.84s (0:06:09)                                exit 0
+```
+
+940 passed and 1 skipped over the sixteen files, in 622 s.
+
+**The third run found what a clean apply had hidden (`670f0b58`).** The other
+nine files that walk the interview (the list of the full proof below without
+the sixteen), on the same head:
+
+```
+bash lanes/t2.sh B13M <the nine other files that walk the interview> -q
+1 failed, 294 passed in 177.52s (0:02:57)                    exit 1
+```
+
+The red: `tests/test_web_interview_real.py::test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session`
+— `DID NOT RAISE ApiError`. The cause was in the move: the lane's own hunk
+of `_text_problems` (`travelbook/interview/services.py`), written on PR-11's
+base, replaced the rule PR-12 had put on `main` — the page strips every
+format character before it sends, and the session refused exactly those — by
+the softer shared rule of `core.text`; a story holding a soft hyphen and a
+zero-width space was accepted where the page expects a refusal. The apply had
+been clean (the hunk touched no line of PR-12), and the first three runs did
+not walk the page. Built: the set of the base again — every `Cs`, every `Cf`,
+every `Cc` but newline, tabulator and return — with the naming of the first
+character refused, which the lane adds; the test of the family emoji, whose
+joiners are format characters, expects the refusal; `named` is imported from
+`core.text`. On `670f0b58`, the four files that read the rule: 70 passed in
+133.94 s. The lesson is kept in the last passage of ADR-0043: a hunk that
+applies cleanly can still undo the base; the proof below is one process over
+every module that walks the interview, on the head that merges.
+
+**The proof, in one process, on the head that merges.** Twenty-five files
+— every file this pull request touches and every module that walks the
+interview, the nine of the third run among them:
+
+```
+bash lanes/t2.sh B13M tests/test_jobs_services.py tests/test_jobs_worker.py \
+     tests/test_l4_job.py tests/test_l4_records.py tests/test_l4_validate.py \
+     tests/test_l4_start.py tests/test_l3_architecture.py tests/test_l3_job.py \
+     tests/test_architecture.py tests/test_contracts.py tests/test_core_refs.py \
+     tests/test_settings.py tests/test_migrations.py tests/test_knowledge.py \
+     tests/test_interview_contract.py tests/test_interview_session.py \
+     tests/test_interview_stop.py tests/test_interview_effects.py \
+     tests/test_interview_transitions.py tests/test_interview_budget.py \
+     tests/test_api_interview.py tests/test_api_interview_real.py \
+     tests/test_web_interview.py tests/test_web_interview_real.py tests/test_surface.py -q
+1237 passed, 1 skipped in 621.08s (0:10:21)                  exit 0
+```
+
+The static commands, on `dc88ebe7` from the working copy:
+
+```
+python -m ruff check .                                  All checks passed!
+python -m ruff format --check .                         327 files already formatted
+python manage.py makemigrations --check --dry-run       No changes detected
+python -I tools/test_check_engineering_kit.py           OK
+python -I tools/check_engineering_kit.py .              engineering kit: PASS
+python tools/check_pins.py                              pins: OK
+python tools/check_licenses.py                          91 packages, 54 runtime, 37 dev, all licences allowed
+```
+
+The migration, on a clean database (`lane_b13x`, made for this):
+`manage.py migrate` — exit 0, `Applying interview.0012_extraction... OK`;
+`manage.py migrate interview 0011` — exit 0, `Unapplying
+interview.0012_extraction... OK`; `manage.py migrate` again — exit 0.
+
+**The readings after the fix, all before the push.** *The tests, read a
+second time on the fix (2026-12-11 01:10, the stronger model):* FIX FIRST
+— one medium, the trip filter of `running_before` pinned by no test (the
+handler-level test asked about an id that was no row, and hand-made rows
+had no `started_at`), and nine lows of the tests of the job and of the
+start. Built by one agent on the fast model in `lanes/B13U` (`05b04895`,
+`5bb0e998`; three files, +234 −105, nothing under `travelbook/`): rows
+claimed by the runner with explicit moments after one reading of the
+clock, a stranger's trip with a live job among them, and two tests —
+`test_a_job_whose_boundary_has_nothing_left_to_cover_reads_no_road`,
+`test_a_blank_runware_model_l4_ends_the_start_with_nothing_registered_for_l4`.
+The trip filter seen RED by the Lead under the mutation that deletes
+`trip_id=trip.pk,` (`1 failed, 87 deselected`: the stranger's live job
+held the road), the file restored, green.
+
+*The same round, read by ChatGPT in the in-app browser (the trial of the
+browser as the reviewer; model "6.2 High", 13:02, the diff attached
+whole):* FIX FIRST — "F1 is closed at both service and handler levels";
+one medium: both rewrites of the road had lost the job that starts AFTER
+the asked one (it was claimed last in both), so `Q(started_at__gt=started)`
+added to the production predicate would have survived; four lows — an
+existing row that was never claimed no longer covered, the leases read on
+the clock of the machine, the first job's state under its expired lease
+not asserted before the second runs, and a test of the start whose
+assertion also passes with an empty registry. Built by the Lead in
+`72d09a5c` and `2556c809` (tests only): the row that starts after the
+asked one and the unclaimed asked job in both tables of the road; the
+first seen `running` under its expired lease, before the second runs and
+after it ran; `sorted(job_registry.registered()) == ["l3"]`. Seen RED
+under the mutation that lets a job that started later hold the road too —
+both tests of the road (`2 failed, 125 deselected`), the file restored,
+green. The clock is not frozen: said below among the lows. Read again by
+ChatGPT on that delta (13:11): MERGE — "M1, L1, L3 and L4 are closed".
+
+*The rule of a storable text, read by ChatGPT (12:00, "6.2 High", the diff
+inline):* MERGE, three lows — the docstring promised the first refused
+character named always (he is named when a character is the reason:
+`751b810e`); the page keeps a lone surrogate that the session refuses
+(inherited from PR-12, a follow-up); the test of the family emoji alone
+cannot tell the first refused character from the last (`fec89027`: the
+soft hyphen, the zero-width space and the non-joiner named, and of two
+refused in one text the first, in both orders — RED under the mutation
+that reads a text from its end, `1 failed, 1 passed`).
+
+**CI.** The full suite runs on the head that merges — once, after this
+record is written; its run and its counts are in the body of the pull
+request and in the row of `PROGRESS.md` that the records of the next pull
+request add.
+
+**Known lows — stated, not hidden.** The reason the runner writes on a
+job paused after twenty waits names the gateway, and a job of this layer
+that waited for the road of its trip shares it. A job that waits shows
+`failed` with a retry on the clock until it is asked again. A job that
+ends `stale` loses its checkpoint with its result. `jobs.services` reads
+`lease_owner` through `getattr`. The order of the starts rests on the
+workers' clocks: the workers are taken to share one, and a job claimed
+again takes the last place. The tables of the road read the leases on the
+clock of the machine: sixty seconds, and the tests take seconds; a frozen
+clock is not built. Two rules of a storable text stand — the page strips
+format characters before it sends and says so, the session refuses them
+naming the first; a lone surrogate passes the page and is refused by the
+session, and the joiners that hold a family emoji together are format
+characters; one rule for the two is a follow-up. No live model call was
+made for this pull request: L4's prompt and contract have met no real
+model. (The live demonstration of `main` of 2026-12-11, outside this pull
+request, found the model of L1 refusing four photographs in ten and the
+answer of L2 cut off at its output bound — PR-32's calibration.)

@@ -3212,30 +3212,36 @@ boundary happens.
    members.
 9. Spending. One logical call per chunk, through the completer the handler
    is given; nothing here builds a transport or holds a key. The road of a
-   trip's extraction is held by one attempt at a time: a job that finds
-   another job of the same trip and the same operation `running` under a
-   lease that has not run out -- read in its first short transaction, before
-   anything is asked -- raises the gateway's own `busy` wait with
-   `retry_after_seconds` of fifteen and asks nothing. The runner gives that
-   attempt back, counts a wait, and asks the job again at the wait; after
-   twenty waits (`MAX_WAITS`, a bound of the runner) it pauses the job with
-   its own reason for a person. Why it holds: a job is `running` from its
-   claim to its end and a claim that came before the handler's read is seen
-   by it, so of two jobs delivered at once the later-claimed waits (when
-   both see each other, both wait once, and the runner's jitter of `busy`
-   parts them); a job whose worker died stops holding the road when its
-   lease runs out; and the job asked again reads its uncovered answers
-   anew, so what the first applied it does not pay for. The answer of a
-   chunk is kept with the job the moment it is paid
-   (`jobs.services.checkpoint`, under `result["l4_answers"]`, by the input
-   hash of the chunk), before the write that uses it: a worker that dies
-   between the call and the write is followed by a redelivery that reads the
-   checkpoint and pays nothing again. The lease is the runner's -- the
-   handler runs outside any transaction, the heartbeat holds the lease while
-   it runs, and the finish is fenced to its token -- and so are the attempts
-   ending and the redelivery of one job delivered twice
-   (`tests/test_jobs_worker.py`, `tests/test_jobs_services.py`). What is
-   still paid for twice, told plainly: a death while the call runs, or
+   trip's extraction is held by one attempt: a job that finds a job of the
+   same trip and the same operation that started before it `running` under
+   a lease that has not run out -- read in its first short transaction,
+   before anything is asked -- raises the gateway's own `busy` wait with
+   `retry_after_seconds` of fifteen and asks nothing. A job is `running`
+   from its claim to its end and its claim is its `started_at`, so the job
+   that started first never waits, two jobs can never wait on each other,
+   and of two jobs delivered at once the one claimed later waits; a job
+   whose worker died stops holding the road when its lease runs out; and
+   the job asked again reads its uncovered answers anew, so what the first
+   applied it does not pay for. The wait is not a timer of the layer's: the
+   reconciler asks the job again when the wait has passed, at its own
+   period of sixty seconds, so one wait costs ten to eighty seconds; after
+   twenty waits (`MAX_WAITS`, a bound of the runner) the runner pauses the
+   job with its own reason for a person. Every paid attempt is made under
+   the gateway's frame for a JSON output, with the lease and the revision
+   asked before it -- the repair included, so a trip edited while a refused
+   answer was on its way pays for no repair -- and the handler refuses to
+   run inside a transaction. The answer of a chunk is kept with the job the
+   moment it is paid (`jobs.services.checkpoint`, under
+   `result["l4_answers"]`, by the input hash of the chunk, with the three
+   versions it was accepted under), before the write that uses it: a worker
+   that dies between the call and the write is followed by a redelivery
+   that reads the checkpoint and pays nothing again; an answer kept under
+   other versions is not used, and its chunk is asked again. The lease is
+   the runner's -- the handler runs outside any transaction, the heartbeat
+   holds the lease while it runs, and the finish is fenced to its token --
+   and so are the attempts ending and the redelivery of one job delivered
+   twice (`tests/test_jobs_worker.py`, `tests/test_jobs_services.py`). What
+   is still paid for twice, told plainly: a death while the call runs, or
    between its return and the checkpoint, pays the chunk again on the
    redelivery; and the checkpoint belongs to the job that paid for it, so a
    chunk a cancelled or terminal job paid for is paid again by the next
@@ -3251,32 +3257,37 @@ boundary happens.
    `interview/apps.py` registers the handler at the start, beside the
    plan's: offline the completer of the mode, live `_LazyCompleter` resolved
    at the first job; the model is the one `RUNWARE_MODEL_L4` names, and a
-   blank one ends the start as a blank `RUNWARE_MODEL_L3` does; and the
-   registration hands the handler the runner's own checkpoint.
-**Consequences.** The answers of a stage are extracted once, whatever asked
+   blank one ends the start as a blank `RUNWARE_MODEL_L3` does; the
+   registration hands the handler the runner's own checkpoint; and a budget
+   of one call that leaves no room for the answers (`L4_INPUT_TOKENS`) ends
+   the start as well, named.
+**Consequences.** The answers of a funnel are extracted once, whatever asked
 for them; nothing said is lost to a failed call or a stopped interview, and
 the only chunks paid for twice are the ones the spending item tells: a death
 while the call runs or between its return and the checkpoint, and a chunk a
 cancelled or terminal job paid for. Two boundaries of one trip delivered to
-two workers at once cost the later job one wait, and nothing twice. The
-plan in force is read (`planning.in_force`) and the answers are read through
-the reference registry, so this module imports no record of the interview;
-the pending count counts what the newest boundary named, and an answer
-given after it is not counted until the boundary that ends its stage. Which
-claims contradict which is decided by code only where code can see it -- the
-same subject, scope and predicate -- and nowhere else. What is PR-14's: the
-dispatch of the stored actions, the branches, and the counters the budget
-holds for them. What the layer takes of the runner is said on imported
-pairs, in the table `TAKES_OF_THE_RUNNER` of `tests/test_l3_architecture.py`:
-for the job of L4 the two code sets, the runner's `enqueue`, and the job row
-with its status -- to know whether another extraction of the trip is in
-flight; for the state the job row alone; everything else of the runner and
-of the gateway is forbidden there, as it is for the plan. One low, told:
-the reason the runner writes on a job paused after twenty waits names the
-gateway ("The gateway answered 'busy' …"), and a job of this layer that
-waited for the road of its trip shares it -- true of the wait, not quite of
-its cause; the sentence is the jobs' to true from `main`, a small
-follow-up.
+two workers at once cost the later job one wait of ten to eighty seconds,
+and nothing twice. The plan in force is read (`planning.in_force`) and the
+answers are read through the reference registry, so this module imports no
+record of the interview; the pending count counts what the newest boundary
+named, and an answer given after it is not counted until a later boundary
+names it. Which claims contradict which is decided by code only where code
+can see it -- the same subject, scope and predicate -- and nowhere else.
+What is PR-14's: the dispatch of the stored actions, the branches, and the
+counters the budget holds for them. What the layer takes of the runner is
+said on imported pairs, exactly, in the table `TAKES_OF_THE_RUNNER` of
+`tests/test_l3_architecture.py`: for the job of L4 the two code sets and
+two services of the jobs, `enqueue` and `running_before`; for the state one
+service of the jobs, `newest_of`; the job rows themselves are never
+imported, as the module map says of every module (`tests/test_architecture.py`);
+everything else of the runner and of the gateway is forbidden there, as it
+is for the plan. One low, told: the reason the runner writes on a job paused
+after twenty waits names the gateway ("The gateway answered 'busy' …"), and
+a job of this layer that waited for the road of its trip shares it -- true
+of the wait, not quite of its cause; the sentence is the jobs' to true from
+`main`, a small follow-up. Another: a job that waits shows `failed` with a
+retry on the clock until it is asked again -- the runner's road for every
+wait, the gateway's own included.
 **Recorded for later (trued to `main`, 2026-12-10).** What earlier rounds
 of this lane recorded as owed to the jobs sync, as it stands on `main`. The
 interface's `Job` carries `lease_owner`; one read of the jobs services still
@@ -3352,3 +3363,149 @@ write-once of the row and the twin's catch, the reads of the memories in
 force in one query, the correction that follows `supersedes`, and the
 one-text rule that names the character it refuses (A20), now shared by the
 cue and the story.
+**The move onto `main` and the jobs sync (2026-12-10).** This passage says
+what stands on the head this pull request is merged from; where an earlier
+passage of this record and this one differ, this one is the truth. A merge
+of `main` into the lane would have conflicted in 123 paths -- the lane was
+written on PR-12's old head --, so the lane's own code and tests were
+applied on `main` instead: its 65 own commits (`7a0e4ee4`, kept whole on
+`tb/backup-pr-13-pre-main`) as one commit, `4db3c848`, on PR-12's head
+`bdcb55a1`; 25 files, 25 of the 26 applied cleanly, the one conflict a
+comment of `interview/apps.py`, resolved as `main`'s registration of the
+plan. On `main` the runner (PR-05), the gateway (PR-06) and the budget
+(PR-07) are real commits, and the lease, the attempts, the redelivery and
+the waits are the runner's: there is no `job_deferred` on `main` and no
+road of a trip, and nothing was added to the runner for this layer -- two
+public reads of the jobs were (`jobs.services`, `newest_of` and
+`running_before`), because the module map of the base lets no module
+import another module's models. The deferral list of the passage above is
+closed, by subject. The job asking at boundaries: `l4_job.boundary` asks
+the runner for the one job of the operation through
+`jobs.services.enqueue`, inside the transaction that stored the answer; the
+message leaves at the commit, and a boundary that names the same answers
+twice is one job (`58f1a851`). The checkpoint of a paid call (`8f4a5840`):
+the answer of a chunk is kept with the job the moment it is paid, under
+`result["l4_answers"]` by the input hash of the chunk and with the three
+versions it was accepted under (`43698766`), before the write that uses
+it; a worker that dies between the call and the write is followed by a
+redelivery that reads it and pays nothing again. The lease before every
+call and write is three things now, each tested where it lives: the lease
+itself is the runner's -- the claim, the heartbeat and a finish fenced to
+the token (`tests/test_jobs_worker.py`); before every paid attempt the
+gateway asks whether the revision is still in force (`still_held`,
+`43698766`, the repair included, as L1, L2 and L3 hand their own), and a
+revision that moved makes the runner end the job `stale` with nothing
+kept; and the write compares the revision under the trip's lock
+(`l4.apply`): a 409 that keeps nothing. The stale and the newest-job reads
+of the state (`38ed759a`): `extraction_state` reads the newest job of the
+operation through `jobs.services.newest_of` -- one row, read once -- and
+narrows what waits to the answers that job's boundary named; a retry the
+runner put on the clock keeps the answers merely waiting. The maker's lazy
+build is gone: the start hands the handler `_LazyCompleter` as it does the
+plan's, and `register` takes the registry, the completer, the model id and
+the runner's own checkpoint (`0459aa08`). The runner-section tests stand
+in `tests/test_l4_job.py`, on the road the runner runs: the budget
+refusing the call, the whole road, a job delivered twice, a worker that
+dies between the call and the write, and three of the road of a trip (the
+evidence README, section 10, counts them).
+The jobs sync was built in four parts on disjoint files and joined by
+merges (`00d3d8df`, `bbef1b64`, `34d1681e`): the handler, the state with
+the start-up and the seam, one road of a trip, and the round of the tests
+the joined head needed. One ruling of the Lead's was wrong on the way --
+that a job held behind an older live one was the runner's to defer:
+`main`'s runner has no such road. So the layer holds its own (`057ef871`):
+a job that finds a job of its trip and of the operation that started
+before it `running` under a lease that has not run out raises the
+gateway's own `busy`, naming fifteen seconds, and asks nothing; the runner
+gives the attempt back, counts the wait, and asks the job again when the
+wait has passed, at the reconciler's period -- one wait costs ten to
+eighty seconds, and twenty waits end in a pause. The first cut of that
+road compared any other running job of the trip, and two jobs could wait
+on each other; the second reads the order of the starts
+(`jobs.services.running_before`, `43698766`): a job is `running` from its
+claim and its claim is its `started_at`, so the job that started first
+never waits and two jobs can never wait on each other.
+The proof of the joined head (`34d1681e`) found what parts built apart
+hide: nine tests red and 786 green -- one of the module map of the base
+(`tests/test_architecture.py`), four of the plan's file that expected the
+registry to hold `l3` alone (`tests/test_l3_job.py`), and four of the base
+in which a story is answered twice and the second answer reads the state
+as the eager profile had left it (`tests/test_interview_contract.py`,
+`tests/test_interview_stop.py`). Trued in `13dbe5ba`: the two public reads
+of the jobs named above, the four expectations, and one rule of the whole
+suite (`tests/conftest.py`, `HELD_BACK`): a job of `l4` that a test's
+command queues is handed to the test and not to a worker -- in production
+the profile delivers it at the commit --; a test hands it on itself, or
+takes the fixture `road_at_the_commit` to have it delivered as production
+does.
+Two read-only reviews of `34d1681e` before the push, of the code and of
+the tests, said FIX FIRST; the findings are built (`43698766`). The paid
+call is made under the gateway's frame for a JSON output, as L1, L2 and L3
+make theirs -- without it the live model answers in a fence, and every job
+would pay two attempts and extract nothing. `still_held` is handed to the
+completer. The checkpoint is bound to the versions: an answer kept under
+other versions is not used, and its chunk is asked again. The handler
+refuses to run inside a transaction, and refuses a blank model id when it
+is made. A budget of one call that leaves no room for the answers ends
+the start, named (`l4.context_budget()`, called from `apps.ready` -- there
+and not in `core.config`, because the reserve is the layer's and `core`
+may import nothing above it). The seam table says exactly what each module
+takes (`==`). And the sentences that promised more than the code does are
+trued: the boundary without a model keeps the answers and says why -- the
+next boundary extracts them once a model is configured; a replay is
+answered with its first result, and `job_state` in it is a reading as it
+stands now, not a stored result. A second reading of the code found
+nothing left at HIGH or MEDIUM in the production files; its lows are built
+in `164fc142`: the docstrings of the road say that the order of the starts
+is the one the workers' clocks wrote into the claims -- the workers are
+taken to share one clock, and a job claimed again takes the last place --,
+the costs of a wait are named the right way round, three stale sentences of
+the tests are trued, and two claims on one reading of the clock are proved
+ordered by the id. The missing tests the reviews named are in `b3d21a93`:
+the output format asked of the call and of its repair; a revision that
+moves while a refused answer is on its way pays for no repair; an answer
+kept under other versions is asked again; the handler refuses a
+transaction and a blank model; a budget with no room ends the start; the
+checkpoint kept by the handler the start registers, on the road the runner
+runs; the state narrowed by the newest job and a retry keeping the answers
+waiting; the road by the order of the starts, through the real runner, and
+the pause after twenty waits with the runner's reason; and a replay that
+answers the state as it stands. The tests of the fixes were red on the
+head before the fixes, each for the reason its ruling named; three that pin
+what the code already does were red under a mutation -- the start passing
+no checkpoint, the state reading no job, the boundary enqueueing nothing
+--; the rest pin what the runner does.
+The proof then found what a clean apply had hidden: the third run, over
+the nine other files that walk the interview, was red on one --
+`tests/test_web_interview_real.py::test_invisible_characters_are_stripped_on_the_page_and_refused_by_the_session`
+-- because the lane's own hunk of `_text_problems`, written on PR-11's
+base, had replaced the rule PR-12 put on `main` (the page strips every
+format character before it sends, and the session refused exactly those)
+by the softer shared rule of `core.text`. The set of the base is restored
+in `670f0b58` with the naming of the first character refused. The lesson
+stands: a hunk that applies cleanly can still undo the base, and the proof
+of a move is one process over every module that walks the interview.
+The tests were read a second time on the fix: one medium -- the trip
+filter of `running_before` pinned by no test -- and nine lows; built by
+one agent on the fast model (`05b04895`, `5bb0e998`) with rows claimed by
+the runner after one reading of the clock, and seen red under the mutation
+that deletes the filter. The round was read once more by ChatGPT in the
+in-app browser (the owner's trial of the browser as the reviewer, model
+"6.2 High"): FIX FIRST -- both tables of the road had lost the job that
+starts after the asked one -- and, on the fix (`72d09a5c`, `2556c809`,
+seen red under the mutation that lets a later job hold the road), MERGE.
+The rule of a storable text was read by ChatGPT too: MERGE, three lows,
+built (`751b810e`, `fec89027`). The proof of the head that merges
+(`dc88ebe7`) is one process over twenty-five files; its counts are in
+section 10 of the evidence.
+Lows, told and not fixed here, each the jobs' to true from `main` in a
+small follow-up: the reason the runner writes on a job paused after twenty
+waits names the gateway, and a job of this layer that waited for the road
+of its trip shares it; a job that waits shows `failed` with a retry on the
+clock until it is asked again; a job that ends `stale` loses its
+checkpoint with its result; and `jobs.services` reads `lease_owner`
+through `getattr`.
+ Two more, told in the same spirit: the tables of the road read the leases
+on the clock of the machine (sixty seconds, and the tests take seconds),
+and a frozen clock is not built; and two rules of a storable text stand,
+the page's and the session's -- one rule for the two is owed from `main`.
