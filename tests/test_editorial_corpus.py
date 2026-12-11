@@ -20,15 +20,17 @@ from tests.test_interview_kit import spicy as spicy
 from travelbook.catalog import registry
 from travelbook.catalog.models import ComponentRequest
 from travelbook.interview import services
-from travelbook.interview.models import Answer
+from travelbook.interview.models import Answer, Interaction
 from travelbook.knowledge import analysis
 from travelbook.knowledge import services as knowledge
 from travelbook.knowledge.models import (
     Claim,
+    Evidence,
     Memory,
     ObjectCandidate,
     Observation,
     PhotoAnalysis,
+    Relation,
     Topic,
 )
 from travelbook.trips import services as trips
@@ -166,7 +168,9 @@ def test_complete_corpus_and_source_index_keep_original_material(spicy):
         raw = material(found, f"answer:{receipt['answer_id']}")
         assert raw["option_ids"] == [option]
         assert raw["option_labels"] == [original]
-        assert raw["original_text"] == original
+        # A selected label is exact displayed material, not typed original text.
+        assert Answer.objects.get(pk=receipt["answer_id"]).text == ""
+        assert raw["original_text"] is None
     assert material(found, answer_ref)["original_text"] == words
     assert material(found, f"answer:{chosen['answer_id']}")["hero_ref"] == hero
     assert hero in doc["protected_refs"]
@@ -285,4 +289,137 @@ def test_trip_context_contains_only_actual_sourced_material(book):
     assert not any(
         item["ref"] == "funnel:trip_context" and item["code"] == "optional_missing"
         for item in found["diagnostics"]
+    )
+
+
+@pytest.mark.parametrize("kind", ("memory", "answer"))
+def test_independent_manifest_refuses_projection_omissions(book, monkeypatch, kind):
+    from travelbook.interview import corpus as interview_corpus
+    from travelbook.knowledge import corpus as knowledge_corpus
+
+    memory = book.remember("A record that must not disappear.")
+    if kind == "memory":
+        read = knowledge_corpus.read
+
+        def omit(trip):
+            found = read(trip)
+            found["rows"] = [
+                row for row in found["rows"] if row["ref"] != f"memory:{memory.pk}"
+            ]
+            return found
+
+        monkeypatch.setattr(knowledge_corpus, "read", omit)
+    else:
+        read_answers = interview_corpus.answers
+
+        def omit_answer(trip):
+            return [
+                row for row in read_answers(trip) if row["ref"] not in memory.original_answer_refs
+            ]
+
+        monkeypatch.setattr(interview_corpus, "answers", omit_answer)
+
+    with pytest.raises(RuntimeError, match="complete corpus"):
+        project(book.trip)
+
+
+def test_dropped_evidence_has_diagnostics_and_is_not_selectable(book):
+    trip = book.trip
+    memory = book.remember("The local original.")
+    retired = book.remember("Retired evidence.")
+    Memory.objects.filter(pk=retired.pk).update(active=False)
+    other = trips.create_trip(trip.owner, language="ru", consent=True)
+    words = "Foreign original never to be read here."
+    receipt = services.story(other, text=words, idempotency_key=new_key())
+    target = f"memory:{memory.pk}"
+    foreign = f"answer:{receipt['answer_id']}"
+    inactive = f"memory:{retired.pk}"
+    for source in (foreign, inactive):
+        Evidence.objects.create(
+            trip=trip,
+            revision=memory.revision,
+            source_ref=source,
+            target_ref=target,
+            original_text="Invalid historical link.",
+            provenance=PROVENANCE,
+        )
+
+    found = project(trip)
+    diagnostic(found, target, "unresolved_evidence", blocker=True)
+    diagnostic(found, target, "retired_evidence", blocker=False)
+    evidence = material(found, target)["evidence"]
+    assert {item["source_ref"] for item in evidence} == set(memory.original_answer_refs)
+    assert foreign not in found["source_index"]
+    assert words not in json.dumps(found, ensure_ascii=False)
+
+
+def test_missing_selected_hero_is_reported_and_not_selectable(spicy):
+    say(spicy, option_ids=["s1_taste"])
+    say(spicy, option_ids=["s2_spicy"])
+    shown = current(spicy)
+    interaction = Interaction.objects.get(pk=shown["interaction_id"])
+    missing = f"asset:{uuid.uuid4()}"
+    answer = Answer.objects.create(
+        trip=spicy.trip,
+        revision=interaction.revision,
+        session=interaction.session,
+        interaction=interaction,
+        kind="question",
+        status="answered",
+        option_ids=[],
+        hero_ref=missing,
+        idempotency_key=new_key(),
+        request_hash="a" * 64,
+    )
+    found = project(spicy.trip)
+    diagnostic(found, missing, "protected_unavailable", blocker=True)
+    assert missing in found["document"]["protected_refs"]
+    assert found["source_index"][f"answer:{answer.pk}"]["status"] == "diagnostic"
+
+
+def test_retired_optional_request_and_answer_scope_are_historical(book):
+    trip = book.trip
+    topic = book.topics[0]
+    scope = f"topic:{topic.pk}"
+    words = "The words survive the old topic."
+    receipt = services.story(trip, text=words, topic_ref=scope, idempotency_key=new_key())
+    answer_ref = f"answer:{receipt['answer_id']}"
+    request = ComponentRequest.objects.filter(trip=trip, role="collection").first()
+    assert request is not None
+    ComponentRequest.objects.filter(pk=request.pk).update(scope_ref=scope)
+    book.extend("blocks.png")
+    book.group(book.topics_by_default())
+    topic.refresh_from_db()
+    assert topic.retracted
+
+    found = project(trip)
+    request_ref = f"request:{request.pk}"
+    diagnostic(found, request_ref, "retired_dependency", blocker=False)
+    assert found["source_index"][request_ref]["status"] == "diagnostic"
+    assert request_ref not in {
+        row["ref"] for row in found["document"]["available_component_requests"]
+    }
+    diagnostic(found, answer_ref, "retired_dependency", blocker=False)
+    assert found["source_index"][answer_ref]["status"] == "diagnostic"
+    raw = next(row for row in found["document"]["raw_answers"] if row["ref"] == answer_ref)
+    assert raw["original_text"] == words
+    assert raw["selectable"] is False
+
+
+def test_unresolved_topic_link_has_diagnostic(book):
+    left, right = book.topics
+    relation = Relation.objects.create(
+        trip=book.trip,
+        revision=left.revision,
+        grouping=left.grouping,
+        kind="context",
+        left_ref=f"topic:{left.pk}",
+        right_ref=f"topic:{right.pk}",
+        source_refs=[f"asset:{uuid.uuid4()}"],
+        description="A link without its required source.",
+    )
+    found = project(book.trip)
+    diagnostic(found, f"relation:{relation.pk}", "unresolved_topic_link", blocker=True)
+    assert all(
+        row["description"] != relation.description for row in found["document"]["topic_links"]
     )
