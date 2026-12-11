@@ -886,7 +886,7 @@ def _display(trip, revision, limits, session: Session, plan, holder: Dispatch) -
     if clarify and holder.target_ref:
         document["about"] = {"memory_ref": holder.target_ref}
     digest = hashlib.sha256(_canonical(document).encode("utf-8")).hexdigest()
-    version = int(digest[:16], 16) >> 1 or 1
+    version = int(digest[:14], 16) >> 3 or 1
     document["question_version"] = version
     Invite.objects.create(
         id=ident,
