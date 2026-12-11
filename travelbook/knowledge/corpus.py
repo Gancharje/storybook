@@ -216,3 +216,20 @@ def read(trip) -> dict:
         "evidence": dict(evidence),
         "links": links,
     }
+
+
+def expected_refs(trip) -> set[str]:
+    """The database manifest, independent of the projection's row readers."""
+    models = (
+        ("analysis", PhotoAnalysis),
+        ("observation", Observation),
+        ("object", ObjectCandidate),
+        ("topic", Topic),
+        ("memory", Memory),
+        ("claim", Claim),
+    )
+    return {
+        f"{kind}:{pk}"
+        for kind, model in models
+        for pk in model.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
+    }

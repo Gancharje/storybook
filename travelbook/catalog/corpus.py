@@ -61,3 +61,11 @@ def requests(trip) -> list[dict]:
             }
         )
     return found
+
+
+def expected_refs(trip) -> set[str]:
+    """All request IDs, including excluded requests and unactivated drafts."""
+    return {
+        f"request:{pk}"
+        for pk in ComponentRequest.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
+    }

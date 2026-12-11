@@ -177,9 +177,15 @@ def project(trip) -> dict:
     kept = knowledge.read(trip)
     answers = interview.answers(trip)
     requests = catalog.requests(trip)
-    expected = {
-        row["ref"] for row in [*photos, *kept["rows"], *answers, *requests]
-    }
+    expected = (
+        trips.expected_refs(trip)
+        | knowledge.expected_refs(trip)
+        | interview.expected_refs(trip)
+        | catalog.expected_refs(trip)
+    )
+    projected_refs = [row["ref"] for row in [*photos, *kept["rows"], *answers, *requests]]
+    if set(projected_refs) != expected or len(projected_refs) != len(expected):
+        raise RuntimeError("The projection does not enumerate the complete corpus.")
     accepted = kept["accepted"]
     for row in photos:
         ref = row["ref"]

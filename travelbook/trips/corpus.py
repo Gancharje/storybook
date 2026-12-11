@@ -42,3 +42,8 @@ def photos(trip) -> list[dict]:
         }
         for row in trip.assets.select_related("revision").order_by("ordinal", "pk")
     ]
+
+
+def expected_refs(trip) -> set[str]:
+    """All asset IDs, including the removed assets."""
+    return {f"asset:{pk}" for pk in trip.assets.values_list("pk", flat=True)}

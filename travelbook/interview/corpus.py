@@ -55,3 +55,11 @@ def answers(trip) -> list[dict]:
             }
         )
     return found
+
+
+def expected_refs(trip) -> set[str]:
+    """All answer IDs, even when the answer reader cannot project a row."""
+    return {
+        f"answer:{pk}"
+        for pk in Answer.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
+    }
