@@ -358,6 +358,15 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                         errors.CONFLICT,
                     )
                 try:
+                    # Resolve each worker-supplied reference independently of
+                    # the snapshot, which supplies the context of the call.
+                    for name, reference in (
+                        ("scope", scope.ref),
+                        ("parent", parent),
+                        *(("hero", hero) for hero in heroes),
+                    ):
+                        if not resolve(trip.id, Ref.parse(reference), revision=job.revision).ok:
+                            raise ValueError(f"The branch's {name} is not in force for this trip.")
                     found = planning.snapshot(
                         trip,
                         grouping.versions_in_force(),
@@ -365,9 +374,6 @@ def make_targeted_handler(completer: Completer, *, model_id: str | None = None) 
                         spent_steps=spent,
                         selected_heroes=heroes,
                     )
-                    # The snapshot supplies context, not the ownership or revision fence.
-                    if not resolve(trip.id, Ref.parse(parent), revision=job.revision).ok:
-                        raise ValueError("The branch's parent must be a memory of this trip.")
                 except ValueError as error:
                     # The trip moved under the branch while the call was on
                     # its way: a hero whose photo is gone, a scope no longer
