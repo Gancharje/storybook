@@ -17,6 +17,7 @@ model is called.
 """
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 from django.db import connection, transaction
@@ -79,12 +80,16 @@ def topic_ref(book, name: str) -> str:
     return book.aliases[f"topic:{name}"]
 
 
-def propose(book, act, *, fallbacks=(), text: str = STORY) -> None:
+def propose(book, act, *, fallbacks=(), text: str = STORY) -> Extraction:
     """An extraction that proposes ``act``: a story is told -- the person's
     own words, kept as they are typed -- and its boundary is extracted against
     a stand-in of the gateway."""
     services.story(book.trip, text=text, idempotency_key=new_key())
-    mine.run(book.trip, mine.payload_of(book), Gateway(mine.response(act=act, fallbacks=fallbacks)))
+    result = mine.run(
+        book.trip, mine.payload_of(book), Gateway(mine.response(act=act, fallbacks=fallbacks))
+    )
+    (entry,) = result["extractions"]
+    return Extraction.objects.get(pk=entry["extraction_id"])
 
 
 def cap_revision(book, **caps) -> None:
@@ -794,12 +799,14 @@ def test_a_replacement_still_counts_against_the_branches(planned, targeted):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_a_third_level_is_too_deep(planned, targeted):
+@pytest.mark.parametrize("default_caps", (False, True), ids=("depth-isolated", "default-acceptance"))
+def test_a_third_level_is_too_deep(planned, targeted, default_caps):
     """A REAL depth-2 branch is made -- the depth follows the execution parent:
     the extraction of the words given at the end of a branch covers that
     branch's answers, and stands one below it -- and the third level is
     refused ``too_deep``. No row is made by hand (R6)."""
-    cap_revision(planned, max_extra_branches=4, max_extra_steps=20)
+    if not default_caps:
+        cap_revision(planned, max_extra_branches=4, max_extra_steps=20)
     targeted(
         Gateway(
             branch_answer(planned),
@@ -832,16 +839,22 @@ def test_a_third_level_is_too_deep(planned, targeted):
     answer_branch(planned)
     session = session_of(planned)
     assert (session.branch_depth, session.branches_started) == (2, 2)
+    if default_caps:
+        assert session.extra_steps_started == 6
+        assert Job.objects.filter(
+            trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
+        ).count() == 2
+        return
 
     # The third level is refused whole: nothing is reserved, no call is made,
     # and the walk goes on.
-    propose(
+    extraction = propose(
         planned,
         branch_action(planned, scope=topic_ref(planned, "street")),
         text="Мы вернулись домой поздней ночью.",
     )
     shown = current(planned.trip)
-    last = Dispatch.objects.filter(trip=planned.trip).order_by("created_at", "pk").last()
+    last = Dispatch.objects.get(extraction=extraction)
     assert last.position is None
     assert last.refusals == [{"index": 0, "type": "create_funnel", "code": "too_deep"}]
     session = session_of(planned)
@@ -1223,24 +1236,20 @@ def test_the_caps_hold_at_their_defaults(long_walk, targeted):
     assert (session.clarifications_started, session.extra_steps_started) == (2, 10)
 
     # The third clarification is refused: the extra steps have no room left.
-    propose(
+    extraction = propose(
         long_walk,
         mine.action("clarify_memory", target_ref=memory_ref(long_walk), question="Ещё вопрос?"),
         text="Пятая история, короткая.",
     )
     current(long_walk.trip)  # the walk goes on
-    refused_clarify = (
-        Dispatch.objects.filter(kind="clarify_memory").order_by("created_at", "pk").last()
-    )
+    refused_clarify = Dispatch.objects.get(extraction=extraction)
     assert refused_clarify.position is None
     assert refused_clarify.refusals == [{"index": 0, "type": "clarify_memory", "code": "cap"}]
 
     # The third branch is refused: the branch slots are used up.
-    propose(long_walk, branch_action(long_walk), text="Шестая история, последняя.")
+    extraction = propose(long_walk, branch_action(long_walk), text="Шестая история, последняя.")
     current(long_walk.trip)
-    refused_branch = (
-        Dispatch.objects.filter(kind="create_funnel").order_by("created_at", "pk").last()
-    )
+    refused_branch = Dispatch.objects.get(extraction=extraction)
     assert refused_branch.position is None
     assert refused_branch.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
     session = session_of(long_walk)
@@ -1765,43 +1774,92 @@ def test_what_waited_through_a_stop_is_never_shown_after_the_resume(planned):
 
 
 @pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
-def test_invitation_version_is_a_safe_integer(planned, kind):
+@pytest.mark.parametrize(("digest", "expected"), [("0" * 64, 1), ("f" * 64, (1 << 53) - 1)])
+def test_invitation_version_is_a_safe_integer(planned, kind, digest, expected, monkeypatch):
     act = mine.action(kind, target_ref=memory_ref(planned), question="Who was there?")
     propose(planned, act)
+    # Replace only the hash object used by actions, not the shared hashlib module.
+    monkeypatch.setattr(
+        actions, "hashlib", SimpleNamespace(sha256=lambda _: SimpleNamespace(hexdigest=lambda: digest))
+    )
 
     shown = current(planned.trip)
     invite = Invite.objects.get(pk=shown["interaction_id"])
-    version = int(invite.digest[:14], 16) >> 3 or 1
-    assert invite.question_version == shown["question_version"] == version
-    assert 0 < version <= (1 << 53) - 1
+    assert invite.digest == digest
+    assert type(shown["question_version"]) is int
+    assert type(invite.question_version) is int
+    assert invite.question_version == shown["question_version"] == expected
+    assert 0 < shown["question_version"] <= (1 << 53) - 1
 
 
 @pytest.mark.parametrize(
-    ("kind", "field", "value"),
+    ("kind", "field", "value", "code", "character"),
     [
-        ("create_funnel", "target_ref", False),
-        ("create_funnel", "replace_unstarted_funnel_ref", 0),
-        ("create_funnel", "new_goal", "x" * 501),
-        ("create_funnel", "new_goal", "A goal\u200b"),
-        ("invite_story", "target_ref", 1),
-        ("invite_story", "question", 1),
-        ("invite_story", "question", "A question\u200b"),
-        ("clarify_memory", "question", "A question\x07"),
-        ("clarify_memory", "question", "x" * 601),
+        ("create_funnel", "target_ref", False, "unknown_target", None),
+        ("create_funnel", "target_ref", "memory:" + "x" * 101, "unknown_target", None),
+        ("create_funnel", "replace_unstarted_funnel_ref", 0, "unknown_target", None),
+        ("create_funnel", "new_goal", "x" * 501, "invalid_text", None),
+        ("create_funnel", "new_goal", "A goal\u200b", "invalid_text", "U+200B"),
+        ("create_funnel", "new_goal", "\x0b", "invalid_text", "U+000B"),
+        ("create_funnel", "new_goal", " ", "no_parent", None),
+        ("create_funnel", "parent_memory_ref", None, "no_parent", None),
+        ("create_funnel", "parent_memory_ref", 1, "no_parent", None),
+        ("create_funnel", "parent_memory_ref", "memory:missing", "unknown_target", None),
+        ("create_funnel", "question", "Forbidden question", "invalid_action", None),
+        ("invite_story", "target_ref", 1, "unknown_target", None),
+        ("invite_story", "question", 1, "invalid_text", None),
+        ("invite_story", "question", "A question\u200b", "invalid_text", "U+200B"),
+        ("invite_story", "new_goal", "Forbidden goal", "invalid_action", None),
+        ("clarify_memory", "question", "A question\x07", "invalid_text", "U+0007"),
+        ("clarify_memory", "question", "\x0b", "invalid_text", "U+000B"),
+        ("clarify_memory", "question", "x" * 601, "invalid_text", None),
+        ("finish_interview", "target_ref", "memory:missing", "unknown_target", None),
+        ("finish_interview", "question", "Forbidden question", "invalid_action", None),
+        ("finish_interview", "unexpected", True, "invalid_action", None),
     ],
 )
-def test_malformed_action_is_refused_before_any_effect(planned, targeted, kind, field, value):
+def test_malformed_action_is_refused_before_any_effect(
+    planned, targeted, monkeypatch, kind, field, value, code, character
+):
     """Drive the dispatch over a drifted contract, as the unknown-kind test does."""
     targeted(Gateway(branch_answer(planned)))
-    propose(planned, mine.action("finish_interview"))
-    extraction = Extraction.objects.get(trip=planned.trip, status="applied")
+    extraction = propose(planned, mine.action("finish_interview"))
     if kind == "create_funnel":
         act = branch_action(planned)
+    elif kind == "finish_interview":
+        act = mine.action(kind)
     else:
         act = mine.action(kind, target_ref=memory_ref(planned), question="Who was there?")
     extraction.action = {**act, field: value}
     extraction.fallback_actions = [mine.action("finish_interview")]
+    take = actions._take
+    seen = []
 
+    def counters(session):
+        return (
+            session.steps_displayed,
+            session.steps_reserved,
+            session.branches_started,
+            session.branch_depth,
+            session.extra_steps_started,
+            session.clarifications_started,
+            session.status,
+        )
+
+    def observe(trip, revision, limits, session, plan, item, kind, **kwargs):
+        before = counters(session)
+        outcome = take(trip, revision, limits, session, plan, item, kind, **kwargs)
+        if item == extraction.action:
+            assert isinstance(outcome, ApiError)
+            assert outcome.code == code
+            if character is not None:
+                assert character in outcome.message
+            assert counters(session) == before
+            assert counters(session_of(planned)) == before
+            seen.append(outcome.code)
+        return outcome
+
+    monkeypatch.setattr(actions, "_take", observe)
     with transaction.atomic():
         revision, session = services._locked(planned.trip, None)
         dispatch = actions._dispatch(
@@ -1814,15 +1872,39 @@ def test_malformed_action_is_refused_before_any_effect(planned, targeted, kind, 
             pending=None,
         )
 
+    assert seen == [code]
     assert (dispatch.position, dispatch.kind) == (1, "finish_interview")
-    assert len(dispatch.refusals) == 1
-    assert dispatch.refusals[0]["index"] == 0
+    assert dispatch.refusals == [{"index": 0, "type": kind, "code": code}]
     assert not Job.objects.filter(
         trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION
     ).exists()
     session = session_of(planned)
     assert (session.branches_started, session.extra_steps_started) == (0, 0)
     assert not Invite.objects.filter(trip=planned.trip).exists()
+
+
+@pytest.mark.parametrize("kind", ("invite_story", "clarify_memory"))
+def test_action_accepts_question_at_length_boundary(planned, kind):
+    question = "q" * 600
+    extraction = propose(
+        planned, mine.action(kind, target_ref=memory_ref(planned), question=question)
+    )
+    shown = current(planned.trip)
+    dispatch = Dispatch.objects.get(extraction=extraction)
+    assert (dispatch.position, dispatch.refusals) == (0, [])
+    assert shown["question"] == question
+
+
+@pytest.mark.django_db(transaction=True)
+def test_action_accepts_goal_at_length_boundary(planned, targeted):
+    calls = Gateway(branch_answer(planned))
+    targeted(calls)
+    extraction = propose(planned, branch_action(planned, goal="g" * 500))
+    refused(services.interaction, "branch_pending", 409, planned.trip)
+    dispatch = Dispatch.objects.get(extraction=extraction)
+    assert (dispatch.position, dispatch.refusals) == (0, [])
+    assert dispatch.job.payload["new_goal"] == "g" * 500
+    assert len(calls.answers) == 1
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1833,12 +1915,11 @@ def test_branch_count_boundary_is_independent(planned, targeted):
     # These are reservations, not three completed branches: the count limits
     # started AND reserved branches, independently of their extra steps.
     for index in range(3):
-        propose(
+        extraction = propose(
             planned,
             branch_action(planned, goal=f"Independent goal {index}"),
             text=f"Another story {index}.",
         )
-        extraction = l4_module.applied_extractions(planned.trip).last()
         with transaction.atomic():
             revision, session = services._locked(planned.trip, None)
             dispatch = actions._dispatch(
@@ -1874,7 +1955,7 @@ def test_clarification_and_extra_step_boundaries_are_independent(planned, bounda
         maximum = 10
 
     for index in range(maximum + 1):
-        propose(
+        extraction = propose(
             planned,
             mine.action(
                 "clarify_memory",
@@ -1886,8 +1967,52 @@ def test_clarification_and_extra_step_boundaries_are_independent(planned, bounda
         )
         shown = current(planned.trip)
         assert shown["kind"] == ("clarify" if index < maximum else "invite")
-    dispatch = Dispatch.objects.filter(trip=planned.trip).order_by("created_at", "pk").last()
+    dispatch = Dispatch.objects.get(extraction=extraction)
     assert dispatch.position == 1
     assert dispatch.refusals == [{"index": 0, "type": "clarify_memory", "code": "cap"}]
     session = session_of(planned)
     assert (session.clarifications_started, session.extra_steps_started) == (maximum, maximum)
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("displayed", (6, 7))
+def test_global_step_boundary_is_independent(planned, targeted, displayed):
+    cap_revision(planned, max_system_steps=10, max_extra_steps=20, max_extra_branches=4)
+    paused = ApiError("budget_exhausted", "The budget has no room.", 429)
+    targeted(Gateway(paused))
+    for index in range(displayed):
+        extraction = propose(
+            planned, mine.action("invite_story"), text=f"Another story {index}."
+        )
+        shown = current(planned.trip)
+        assert shown["kind"] == "invite"
+        assert Invite.objects.get(pk=shown["interaction_id"]).dispatch.extraction_id == extraction.pk
+    extraction = propose(planned, branch_action(planned), text="A new branch.")
+    with transaction.atomic():
+        revision, session = services._locked(planned.trip, None)
+        dispatch = actions._dispatch(
+            planned.trip,
+            revision,
+            trips.limits_of(planned.trip),
+            session,
+            planning.in_force(planned.trip),
+            extraction,
+            pending=None,
+        )
+
+    dispatch.refresh_from_db()
+    session = session_of(planned)
+    assert (session.steps_displayed, session.steps_reserved) == (displayed, 0)
+    jobs_for_branch = Job.objects.filter(trip=planned.trip, operation=l3_targeted.TARGETED_OPERATION)
+    if displayed == 6:
+        assert (dispatch.position, dispatch.state, dispatch.extra, dispatch.refusals) == (
+            0, "waiting", 4, []
+        )
+        assert (session.branches_started, session.extra_steps_started) == (1, 4)
+        assert session.steps_displayed + session.steps_reserved + dispatch.extra == 10
+        assert jobs_for_branch.get().pk == dispatch.job_id
+    else:
+        assert dispatch.position is None
+        assert dispatch.refusals == [{"index": 0, "type": "create_funnel", "code": "cap"}]
+        assert (session.branches_started, session.extra_steps_started) == (0, 0)
+        assert not jobs_for_branch.exists()
