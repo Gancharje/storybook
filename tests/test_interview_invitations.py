@@ -295,8 +295,12 @@ def test_explicit_invitation_answer_is_outside_voluntary_quota(planned, kind, en
     cap_revision(planned, max_story_submissions=count + 1)
     services.story(planned.trip, text="An ordinary story.", idempotency_key=new_key())
     refused(
-        services.story, "invalid_input", 422, planned.trip,
-        text="Over quota.", idempotency_key=new_key(),
+        services.story,
+        "invalid_input",
+        422,
+        planned.trip,
+        text="Over quota.",
+        idempotency_key=new_key(),
     )
     assert current(planned) == shown
     displayed = session_of(planned).steps_displayed
@@ -311,8 +315,12 @@ def test_explicit_invitation_answer_is_outside_voluntary_quota(planned, kind, en
     services.story(planned.trip, text="One more ordinary story.", idempotency_key=new_key())
     assert stories.count() == count + 3
     refused(
-        services.story, "invalid_input", 422, planned.trip,
-        text="Over quota again.", idempotency_key=new_key(),
+        services.story,
+        "invalid_input",
+        422,
+        planned.trip,
+        text="Over quota again.",
+        idempotency_key=new_key(),
     )
 
 
@@ -331,9 +339,7 @@ def test_story_rejects_explicit_null_invitation_identity(planned, identity):
     client = api(planned.trip.owner)
     path = STORY.format(trip=planned.trip.pk)
     before = Answer.objects.filter(trip=planned.trip).count()
-    response = post(
-        client, path, {"text": "My words.", **identity}, key=new_key()
-    )
+    response = post(client, path, {"text": "My words.", **identity}, key=new_key())
     assert (response.status_code, response.json()["code"]) == (422, "invalid_input")
     assert Answer.objects.filter(trip=planned.trip).count() == before
     assert Invite.objects.get(pk=shown["interaction_id"]).answer_id is None
