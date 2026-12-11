@@ -1,28 +1,31 @@
 """The targeted worker owns its input and its particular lease (PR-14)."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
+from threading import Event
 
 import pytest
-from django.db import DatabaseError, connection, transaction
+from django.db import OperationalError, connection, transaction
 from django.utils import timezone
 
 from tests.l1 import Gateway
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
 from tests.l3 import MODEL, move_on
-from tests.test_interview_actions import branch_action, propose
+from tests.test_interview_actions import branch_action, dispatch_under_lock, propose
 from tests.test_interview_actions import targeted as targeted
 from tests.test_interview_kit import Book, refused, session_of
 from tests.test_interview_kit import models_in_settings as models_in_settings
-from tests.test_jobs_support import at_once
+from tests.test_jobs_support import at_once, in_background
 from tests.test_l3_branch import branch_answer, branch_payload, row_of
+from tests.test_l3_branch import gateway_planned as gateway_planned
 from tests.test_l3_branch import planned as planned
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import Ref, Verdict, resolve
 from travelbook.interview import l3, l3_targeted, planning, services
 from travelbook.interview.models import Dispatch, Plan, Session
-from travelbook.jobs import reconcile, runner, tasks
+from travelbook.jobs import clock, reconcile, runner, tasks
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import grouping
@@ -229,50 +232,184 @@ def test_stop_after_checkpoint_prevents_apply(planned, targeted, monkeypatch):
     assert session_of(planned).extra_steps_started == 0
 
 
+def row_is_locked(model, **lookup):
+    """Probe one row from a separate connection, not the owner's transaction."""
+    try:
+        with transaction.atomic():
+            model.objects.select_for_update(nowait=True).get(**lookup)
+    except OperationalError as error:
+        cause = error.__cause__
+        assert getattr(cause, "sqlstate", getattr(cause, "pgcode", None)) == "55P03"
+        return True
+    return False
+
+
+def application_locks(book, job):
+    return at_once(
+        lambda: row_is_locked(type(book.trip), pk=book.trip.pk),
+        lambda: row_is_locked(Job, pk=job.pk),
+        timeout=10,
+    )
+
+
+def assert_payment_unlocked(book, job):
+    assert not connection.in_atomic_block
+    assert at_once(
+        lambda: row_is_locked(type(book.trip), pk=book.trip.pk),
+        lambda: row_is_locked(Session, trip_id=book.trip.pk),
+        lambda: row_is_locked(Job, pk=job.pk),
+        timeout=10,
+    ) == [False, False, False]
+
+
 def test_payment_unlocked_and_application_holds_trip_then_job(planned, monkeypatch):
     job = held_job(planned)
     original_apply = planning.apply_branch
+    checkpoint = jobs.checkpoint
     seen = []
-    order = []
+    phase = "preparation"
+    paired = set()
 
-    def lock_rows():
-        with transaction.atomic():
-            type(planned.trip).objects.select_for_update(nowait=True).get(pk=planned.trip.pk)
-            Session.objects.select_for_update(nowait=True).get(trip=planned.trip)
-            Job.objects.select_for_update(nowait=True).get(pk=job.pk)
-        return "unlocked"
-
-    def record_sql(execute, sql, params, many, context):
-        if "FOR UPDATE" in sql.upper():
-            order.append(sql)
-        return execute(sql, params, many, context)
+    def observe_locks(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if connection.in_atomic_block and phase not in paired:
+            held = application_locks(planned, job)
+            assert all(isinstance(value, bool) for value in held), held
+            trip_locked, job_locked = held
+            assert not job_locked or trip_locked, "job locked before trip"
+            if trip_locked and job_locked:
+                paired.add(phase)
+        return result
 
     def pay(prompt, **kwargs):
-        assert not connection.in_atomic_block
-        assert at_once(lock_rows) == ["unlocked"]
+        nonlocal phase
+        assert_payment_unlocked(planned, job)
+        phase = "checkpoint"
         return Gateway(branch_answer(planned))(prompt, **kwargs)
+
+    def keep(record, data):
+        nonlocal phase
+        checkpoint(record, data)
+        assert not connection.in_atomic_block
+        phase = "application"
 
     def apply(*args, **kwargs):
         assert connection.in_atomic_block
-
-        def lock_job():
-            with transaction.atomic():
-                Job.objects.select_for_update(nowait=True).get(pk=job.pk)
-
-        (outcome,) = at_once(lock_job)
-        assert isinstance(outcome, DatabaseError)
+        assert application_locks(planned, job) == [True, True]
         seen.append(True)
         return original_apply(*args, **kwargs)
 
+    monkeypatch.setattr(jobs, "checkpoint", keep)
     monkeypatch.setattr(planning, "apply_branch", apply)
-    with connection.execute_wrapper(record_sql):
-        handler(pay)(job)
+    with connection.execute_wrapper(observe_locks):
+        result = handler(pay)(job)
     assert seen == [True]
-    trip_locks = [i for i, sql in enumerate(order) if '"trips_trip"' in sql]
-    job_locks = [
-        i
-        for i, sql in enumerate(order)
-        if '"jobs_job"' in sql and 'FOR UPDATE OF "trips_trip"' not in sql
-    ]
-    assert trip_locks and job_locks
-    assert min(trip_locks) < min(job_locks)
+    assert {"checkpoint", "application"} <= paired
+    assert branches(planned).get().pk == Plan.objects.get(pk=result["plan_id"]).pk
+
+
+def test_competing_stop_after_checkpoint_fences_application(planned, monkeypatch):
+    extraction = propose(planned, branch_action(planned))
+    # Keep delivery under the test's control; use a real dispatch and claim.
+    monkeypatch.setattr(tasks, "deliver", lambda *args, **kwargs: True)
+    moment = timezone.now()
+    monkeypatch.setattr(clock, "now", lambda: moment)
+    holder = dispatch_under_lock(planned, extraction)
+    holder.refresh_from_db()
+    assert holder.state == "waiting" and not holder.invalidated
+    assert holder.job.status == Status.QUEUED
+    record = runner.claim(holder.job_id, "old-worker")
+    assert record is not None
+    checkpoint = jobs.checkpoint
+    checkpoint_ready = Event()
+    stopped_rows = []
+
+    def competing_stop():
+        assert checkpoint_ready.wait(10), "the worker never reached its checkpoint"
+        # This runs on another connection while the old handler is in flight.
+        row = Job.objects.get(pk=record.pk)
+        assert row.status == Status.RUNNING
+        assert row.result["branch"]["answer"] == branch_answer(planned)
+        services.stop(planned.trip)
+        stopped_rows.append(Job.objects.values().get(pk=record.pk))
+        return "stopped"
+
+    stopper = in_background(competing_stop)
+
+    def keep(job, data):
+        checkpoint(job, data)
+        assert not connection.in_atomic_block
+        checkpoint_ready.set()
+        stopper.join(10)
+        assert not stopper.is_alive(), "stop could not complete before application"
+        assert stopper.outcome == "stopped", stopper.outcome
+
+    gateway = Gateway(branch_answer(planned))
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs, "checkpoint", keep)
+            with pytest.raises(ApiError) as caught:
+                handler(gateway)(record)
+        assert caught.value.status == 409
+    finally:
+        checkpoint_ready.set()
+        stopper.join(10)
+        assert not stopper.is_alive(), "stop transaction did not end"
+
+    assert gateway.calls == 1
+    (stopped,) = stopped_rows
+    assert stopped["status"] == Status.CANCELED
+    assert (stopped["lease_owner"], stopped["lease_expires_at"]) == ("", None)
+    assert (stopped["error"], stopped["error_code"], stopped["attempts"]) == ("", "", 1)
+    assert stopped["result"]["branch"]["answer"] == branch_answer(planned)
+    assert Job.objects.values().get(pk=record.pk) == stopped
+    holder.refresh_from_db()
+    assert (holder.state, holder.invalidated, holder.funnel_id) == ("done", True, None)
+    assert holder.refusals == [{"index": 0, "type": "create_funnel", "code": "after_stop"}]
+    session = session_of(planned)
+    assert session.status == "stopped"
+    assert (session.branches_started, session.extra_steps_started, session.steps_reserved) == (
+        0,
+        0,
+        0,
+    )
+    assert not branches(planned).exists()
+
+    # Neither a checkpoint replay nor the runner's late finish may undo stop.
+    record.result = stopped["result"]
+    with pytest.raises(ApiError) as replay:
+        handler(Gateway())(record)
+    assert replay.value.status == 409
+    assert runner.finish(record, caught.value) == runner.FENCED
+    assert Job.objects.values().get(pk=record.pk) == stopped
+    assert not branches(planned).exists()
+    assert Dispatch.objects.filter(extraction=extraction).count() == 1
+    holder.refresh_from_db()
+    assert (holder.state, holder.invalidated, holder.funnel_id) == ("done", True, None)
+    assert holder.refusals == [{"index": 0, "type": "create_funnel", "code": "after_stop"}]
+
+
+def test_initial_and_repair_payments_hold_no_interview_locks(gateway_planned):
+    from tests.test_gateway_completer import NOT_JSON
+    from tests.test_gateway_transport import Scripted, answer
+    from travelbook.gateway.completer import make_completer
+    from travelbook.gateway.models import ModelCall
+
+    book = gateway_planned
+    job = held_job(book)
+    paid = []
+
+    class ProbedTransport(Scripted):
+        def complete(self, request):
+            assert_payment_unlocked(book, job)
+            paid.append(len(self.requests) + 1)
+            return super().complete(request)
+
+    transport = ProbedTransport(answer(NOT_JSON), answer(json.dumps(branch_answer(book))))
+    result = l3_targeted.make_targeted_handler(make_completer(transport=transport))(job)
+    assert paid == [1, 2]
+    assert len(transport.requests) == 2
+    calls = list(ModelCall.objects.filter(job=job).order_by("attempt"))
+    assert [(call.attempt, call.status) for call in calls] == [(1, "failed"), (2, "succeeded")]
+    assert calls[0].error_category == "invalid_output"
+    assert branches(book).get().pk == Plan.objects.get(pk=result["plan_id"]).pk
