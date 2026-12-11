@@ -36,7 +36,7 @@ def answers(trip) -> list[dict]:
                 "memory_ref": row.memory_ref,
                 "option_ids": row.option_ids,
                 "option_labels": labels,
-                "original_text": row.text or "\n".join(labels) or None,
+                "original_text": row.text or None,
                 "hero_ref": row.hero_ref,
                 "context_ref": row.context_ref,
                 "question": shown.get("question"),
