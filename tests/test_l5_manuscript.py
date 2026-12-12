@@ -299,6 +299,60 @@ def test_database_identity_and_position_constraints(writing_job):
     assert_database_refusal(caught, "23505", "editorial_block_position")
 
 
+@pytest.mark.parametrize(
+    ("position_collision", "constraint"),
+    [
+        (True, "editorial_block_position"),
+        (False, "editorial_block_spec"),
+    ],
+)
+def test_block_uniqueness_constraints_independently(writing_job, position_collision, constraint):
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    block = ManuscriptBlock.objects.values().get(manuscript=manuscript)
+    original_id = block["id"]
+
+    # Use a real, distinct component so neither the one-to-one index nor
+    # a foreign key can explain the refusal. Only one block key collides.
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        component = Component.objects.values().get(pk=block["component_id"])
+        request = ComponentRequest.objects.values().get(pk=component["request_id"])
+        request["id"] = uuid4()
+        ComponentRequest.objects.create(**request)
+        component.update(id=uuid4(), request_id=request["id"])
+        Component.objects.create(**component)
+        block.update(id=uuid4(), component_id=component["id"])
+        if position_collision:
+            block["spec_local_id"] = "other_spec"
+        else:
+            block["position"] += 1
+        # The production trigger can report the same name as the index.
+        # Roll back this test-only DDL even if the expected refusal is absent.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE editorial_manuscriptblock "
+                "DISABLE TRIGGER editorial_manuscript_block_once"
+            )
+        ManuscriptBlock.objects.create(**block)
+        pytest.fail("The underlying uniqueness constraint admitted a duplicate.")
+    assert_database_refusal(caught, "23505", constraint)
+
+    assert list(manuscript.blocks.values_list("pk", flat=True)) == [original_id]
+    assert not Component.objects.filter(pk=component["id"]).exists()
+    assert not ComponentRequest.objects.filter(pk=request["id"]).exists()
+    # The rollback restored the production trigger, not just the data.
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT tgenabled FROM pg_trigger "
+            "WHERE tgrelid = 'editorial_manuscriptblock'::regclass "
+            "AND tgname = 'editorial_manuscript_block_once'"
+        )
+        assert cursor.fetchone() == ("O",)
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        ManuscriptBlock.objects.filter(pk=original_id).update(position=2)
+    assert_database_refusal(caught, "23001", "editorial_manuscript_block_once")
+
+
 def test_database_raw_response_mismatch(writing_job):
     job, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(job, identity)
