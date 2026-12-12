@@ -113,9 +113,12 @@ def _require_existing_flow(flow):
     """Refuse an obsolete execution rather than silently allocate another lineage."""
     if flow.stage == "stale":
         raise conflict("The generation execution identity changed.")
-    if flow.review_id is not None and flow.stage in ("ready", "blocked"):
-        if _current_review(flow) is None:
-            raise conflict("The generation execution identity changed; review the current draft.")
+    if (
+        flow.review_id is not None
+        and flow.stage in ("ready", "blocked")
+        and _current_review(flow) is None
+    ):
+        raise conflict("The generation execution identity changed; review the current draft.")
     if flow.stage in STAGES and not _boundary_failed(flow):
         row = _stage_job(flow, locked=True)
         if row.status == "stale":
