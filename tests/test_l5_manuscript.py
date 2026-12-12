@@ -811,8 +811,7 @@ def test_reachability_read_preserves_l5_review_and_publication_fences(client, wr
     assert_report_only(pending)
     assert ref not in text_route(pending)["evidence_request_refs"]
     assert any(
-        item["request_ref"] == ref
-        for item in by_type(pending)[request.type]["missing_evidence"]
+        item["request_ref"] == ref for item in by_type(pending)[request.type]["missing_evidence"]
     )
     reviewed(manuscript)
     reviewed_report = read_without_writes(client, trip)

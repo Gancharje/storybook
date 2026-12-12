@@ -22,7 +22,8 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.transport import TransportError
-from travelbook.jobs import services as jobs, tasks
+from travelbook.jobs import services as jobs
+from travelbook.jobs import tasks
 from travelbook.knowledge import l1_job
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -41,9 +42,18 @@ def read_without_writes(client, trip, *, slash=""):
     assert response.status_code == 200, response.content
     assert response.headers["Cache-Control"] == "private, no-store"
     assert not [
-        query["sql"] for query in queries
-        if query["sql"].lstrip().split()[0].upper() in {
-            "INSERT", "UPDATE", "DELETE", "TRUNCATE", "ALTER", "CREATE", "DROP", "MERGE",
+        query["sql"]
+        for query in queries
+        if query["sql"].lstrip().split()[0].upper()
+        in {
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "TRUNCATE",
+            "ALTER",
+            "CREATE",
+            "DROP",
+            "MERGE",
         }
     ]
     assert {model._meta.label: model._base_manager.count() for model in models} == before
@@ -60,9 +70,16 @@ def assert_report_only(report):
     def inspect(value):
         if isinstance(value, dict):
             for key, child in value.items():
-                assert not any(word in key.lower() for word in (
-                    "ready", "readiness", "template_match", "layout_fit", "template_fit",
-                ))
+                assert not any(
+                    word in key.lower()
+                    for word in (
+                        "ready",
+                        "readiness",
+                        "template_match",
+                        "layout_fit",
+                        "template_fit",
+                    )
+                )
                 inspect(child)
         elif isinstance(value, list):
             for child in value:
@@ -91,17 +108,13 @@ def test_all_39_types_report_metadata_without_evaluation_or_writes(client, trip)
         assert entry["conditions"]["optional_fields"] == list(meta.optional_fields)
         assert entry["conditions"]["template_owned"] is meta.template_owned
         assert entry["conditions"]["required_evidence"] == registry.get(kind).required_evidence
-        assert [
-            (route["origin"], route["mode"]) for route in entry["routes"]
-        ] == list(meta.routes)
+        assert [(route["origin"], route["mode"]) for route in entry["routes"]] == list(meta.routes)
         assert [route["configured"] for route in entry["routes"]] == [
             mode in capabilities.DEFAULT_MODES for _, mode in meta.routes
         ]
         assert all(not route["evidence_present"] for route in entry["routes"])
         assert entry["missing_evidence"]
-        assert entry["status"] == (
-            "conditional" if kind.startswith("T") else "unavailable"
-        )
+        assert entry["status"] == ("conditional" if kind.startswith("T") else "unavailable")
     assert report["photos"] == []
 
 
@@ -125,10 +138,13 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.RUNWARE_MODEL_L1 = "google:gemma@4-31b"
     monkeypatch.setattr(tasks, "deliver", lambda ident: True)
-    added = add_photos(trip, *[
-        Upload(f"synthetic-{index}.png", png(color=(10 * index, 20, 30)))
-        for index in range(1, 5)
-    ])
+    added = add_photos(
+        trip,
+        *[
+            Upload(f"synthetic-{index}.png", png(color=(10 * index, 20, 30)))
+            for index in range(1, 5)
+        ],
+    )
     trip.refresh_from_db()
     accepted, refused, unknown, underway = [row["ref"] for row in added]
 
@@ -146,10 +162,15 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
     assert handler(Scripted(good(accepted)))(allocate(accepted))["asset_ref"] == accepted
     with pytest.raises(ApiError, match="refused"):
         handler(Scripted(TransportError("refused")))(allocate(refused))
-    guard = budget.BudgetGuard(caps=budget.Caps(
-        project_usd=Decimal("1"), development_usd=None,
-        max_calls=None, max_tokens=None, stage_usd=None,
-    ))
+    guard = budget.BudgetGuard(
+        caps=budget.Caps(
+            project_usd=Decimal("1"),
+            development_usd=None,
+            max_calls=None,
+            max_tokens=None,
+            stage_usd=None,
+        )
+    )
     with pytest.raises(ApiError) as caught:
         handler(Scripted(TransportError("timeout")), guard)(allocate(unknown))
     assert caught.value.code == "outcome_unknown"
@@ -176,7 +197,9 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
         assert photos[refused]["admission_blocks"] == ["provider_refused"]
         assert photos[unknown]["admission_blocks"] == ["outcome_unknown"]
         assert photos[underway]["admission_blocks"] == ["attempt_underway"]
-        assert all(photos[ref]["analysis_status"] != "accepted" for ref in (refused, unknown, underway))
+        assert all(
+            photos[ref]["analysis_status"] != "accepted" for ref in (refused, unknown, underway)
+        )
         v01 = by_type(report)["V01"]
         assert v01["status"] == "unavailable"  # Photo production mode is not installed.
         original = next(route for route in v01["routes"] if route["origin"] == "document")

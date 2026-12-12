@@ -226,9 +226,11 @@ def photo_admission_blocks(trip_id, assets: Mapping[str, str]) -> dict[str, list
             blocks.append("provider_refused")
         if unresolved_photo_calls(trip_id, ref, digest).exists():
             blocks.append("outcome_unknown")
-        if _photo_calls(trip_id, ref, digest).filter(
-            Q(status="prepared") | Q(repair_until__gt=now)
-        ).exists():
+        if (
+            _photo_calls(trip_id, ref, digest)
+            .filter(Q(status="prepared") | Q(repair_until__gt=now))
+            .exists()
+        ):
             blocks.append("attempt_underway")
         found[ref] = blocks
     return found

@@ -35,15 +35,14 @@ def _content_census(trip, revision):
     """Count recorded rows only; a historical production record is not a verdict."""
     counts = defaultdict(Counter)
     rows = (
-        Component.objects.filter(
-            request__trip=trip, request__revision=revision
-        )
+        Component.objects.filter(request__trip=trip, request__revision=revision)
         .exclude(request__status=RequestStatus.EXCLUDED)
         .annotate(has_history=Exists(ProductionRecord.objects.filter(component_id=OuterRef("pk"))))
         .values_list("type", "origin", "has_history")
     )
     for kind, origin, history in rows:
-        counts[(kind, origin)]["with_production_history" if history else "without_production_history"] += 1
+        slot = "with_production_history" if history else "without_production_history"
+        counts[(kind, origin)][slot] += 1
     return counts
 
 
@@ -70,7 +69,9 @@ def report(trip):
         else:
             historical[row.type] += 1
     candidates = [
-        row for group in current.values() for row in group
+        row
+        for group in current.values()
+        for row in group
         if not capabilities.entries()[row.type].template_owned
     ]
     diagnostics = {} if _evidence_reader is None else _evidence_reader(trip, candidates)
@@ -83,62 +84,85 @@ def report(trip):
         for origin, mode in meta.routes:
             evidence_refs = []
             if meta.template_owned:
-                missing.append({
-                    "origin": origin, "request_ref": None, "code": "template_owned",
-                    "message": "Decorative evidence is owned by a template, not this report.",
-                })
+                missing.append(
+                    {
+                        "origin": origin,
+                        "request_ref": None,
+                        "code": "template_owned",
+                        "message": "Decorative evidence is owned by a template, not this report.",
+                    }
+                )
             elif not current[kind]:
-                missing.append({
-                    "origin": origin, "request_ref": None, "code": "no_current_request",
-                    "message": "No non-excluded request of the current revision supplies this evidence.",
-                })
+                missing.append(
+                    {
+                        "origin": origin,
+                        "request_ref": None,
+                        "code": "no_current_request",
+                        "message": "No non-excluded request of the current revision "
+                        "supplies this evidence.",
+                    }
+                )
             else:
                 for request in current[kind]:
                     ref = f"request:{request.pk}"
-                    problem = diagnostics.get((request.pk, origin), "The evidence reader is unavailable.")
+                    default = "The evidence reader is unavailable."
+                    problem = diagnostics.get((request.pk, origin), default)
                     if problem is None:
                         evidence_refs.append(ref)
                     else:
-                        missing.append({
-                            "origin": origin, "request_ref": ref,
-                            "code": "evidence_unavailable", "message": problem,
-                        })
+                        missing.append(
+                            {
+                                "origin": origin,
+                                "request_ref": ref,
+                                "code": "evidence_unavailable",
+                                "message": problem,
+                            }
+                        )
             available = capabilities.availability(
                 kind, origin, sufficient_evidence=bool(evidence_refs)
             )
             census = counts[(kind, origin)]
-            routes.append({
-                "origin": origin, "mode": mode, "configured": available.configured,
-                "evidence_present": available.sufficient_evidence,
-                "evidence_request_refs": evidence_refs,
-                "recorded_content": {
-                    "with_production_history": census["with_production_history"],
-                    "without_production_history": census["without_production_history"],
-                },
-            })
+            routes.append(
+                {
+                    "origin": origin,
+                    "mode": mode,
+                    "configured": available.configured,
+                    "evidence_present": available.sufficient_evidence,
+                    "evidence_request_refs": evidence_refs,
+                    "recorded_content": {
+                        "with_production_history": census["with_production_history"],
+                        "without_production_history": census["without_production_history"],
+                    },
+                }
+            )
         status = "unavailable"
         if not meta.template_owned:
             if any(route["configured"] and route["evidence_present"] for route in routes):
                 status = "supported"
             elif any(route["configured"] for route in routes):
                 status = "conditional"
-        types.append({
-            "type": kind, "name": entry.name, "status": status,
-            "conditions": {
-                "activation": entry.activation,
-                "required_evidence": entry.required_evidence,
-                "required_fields": list(meta.required_fields),
-                "optional_fields": list(meta.optional_fields),
-                "template_owned": meta.template_owned,
-                "slot_roles": list(entry.slot_roles),
-            },
-            "current_request_count": len(current[kind]),
-            "historical_request_count": historical[kind],
-            "routes": routes,
-            "missing_evidence": missing,
-        })
+        types.append(
+            {
+                "type": kind,
+                "name": entry.name,
+                "status": status,
+                "conditions": {
+                    "activation": entry.activation,
+                    "required_evidence": entry.required_evidence,
+                    "required_fields": list(meta.required_fields),
+                    "optional_fields": list(meta.optional_fields),
+                    "template_owned": meta.template_owned,
+                    "slot_roles": list(entry.slot_roles),
+                },
+                "current_request_count": len(current[kind]),
+                "historical_request_count": historical[kind],
+                "routes": routes,
+                "missing_evidence": missing,
+            }
+        )
     return {
-        "trip_id": str(trip.pk), "revision": revision.number,
+        "trip_id": str(trip.pk),
+        "revision": revision.number,
         "evaluated": False,
         "registry_digest": registry.digest(),
         "capability_version": capabilities.CAPABILITY_VERSION,
