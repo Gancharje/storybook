@@ -52,6 +52,7 @@ PHASE_MOVES = {
     # A photo is removed while the trip is in any phase: what was made from the
     # photos is stale from then on, and the trip is a draft again.
     "remove_asset": _from_everywhere(Phase.DRAFT),
+    "editorial_correction": _from_everywhere(Phase.DRAFT, Phase.EDITING),
     # The plan of the interview is persisted and validated: the interview
     # begins. The authority of the move is
     # ``interview.services.planning.complete``.
@@ -90,6 +91,10 @@ class Trip(models.Model):
         max_length=8, choices=StageStatus.choices, default=StageStatus.OK
     )
     current_revision = models.PositiveSmallIntegerField(default=1)
+    # Fence same-revision changes that can restore an older corpus digest.
+    corpus_generation = models.PositiveBigIntegerField(default=0, editable=False)
+    # Effective explicit exclusions, kept with the revision for upstream readers.
+    editorial_exclusions = models.JSONField(default=list, editable=False)
     active = models.BooleanField(default=True)
     # When the owner agreed that photos and stories go to the configured AI provider.
     consent_at = models.DateTimeField()
@@ -132,6 +137,9 @@ class Revision(models.Model):
         CREATED = "created", "Trip created"
         ASSETS_ADDED = "assets_added", "Photos added"
         ASSET_REMOVED = "asset_removed", "Photo removed"
+        CORRECTION = "correction", "Editorial correction"
+        EXCLUSION = "exclusion", "Editorial exclusion"
+        PROTECTION = "protection", "Editorial protection"
 
     trip = models.ForeignKey(Trip, on_delete=models.CASCADE, related_name="revisions")
     number = models.PositiveSmallIntegerField()

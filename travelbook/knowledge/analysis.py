@@ -46,6 +46,7 @@ from travelbook.core.refs import LocalIds, Ref
 from travelbook.core.storage import LocalStorage
 from travelbook.knowledge import l1, refs, services
 from travelbook.knowledge.models import ObjectCandidate, Observation, PhotoAnalysis
+from travelbook.trips import corpus as trip_corpus
 from travelbook.trips import services as trips
 
 PRODUCER = "L1"
@@ -243,17 +244,19 @@ def generation_in_force(
     re-activates an earlier generation). None when the photo has no accepted
     analysis under these versions. The one-writer lock is taken for the photo,
     so a job delivered twice answers the same and changes nothing else."""
-    with transaction.atomic(), _one_writer(trip, asset_ref):
-        kept = find_accepted(
-            trip,
-            asset_ref,
-            content_hash=content_hash,
-            prompt_version=prompt_version,
-            config_version=config_version,
-        )
-        if kept is not None:
-            _chosen(trip, asset_ref, kept)
-        return kept
+    with transaction.atomic():
+        trips.revision_in_force(trip)
+        with _one_writer(trip, asset_ref):
+            kept = find_accepted(
+                trip,
+                asset_ref,
+                content_hash=content_hash,
+                prompt_version=prompt_version,
+                config_version=config_version,
+            )
+            if kept is not None:
+                _chosen(trip, asset_ref, kept)
+            return kept
 
 
 def _chosen(trip, asset_ref: str, chosen: PhotoAnalysis) -> None:
@@ -265,9 +268,12 @@ def _chosen(trip, asset_ref: str, chosen: PhotoAnalysis) -> None:
     others = PhotoAnalysis.objects.filter(trip=trip, asset_ref=asset_ref, status=ACCEPTED).exclude(
         pk=chosen.pk
     )
+    changed = 0
     for model in (Observation, ObjectCandidate):
-        model.objects.filter(analysis__in=others, active=True).update(active=False)
-        model.objects.filter(analysis=chosen, active=False).update(active=True)
+        changed += model.objects.filter(analysis__in=others, active=True).update(active=False)
+        changed += model.objects.filter(analysis=chosen, active=False).update(active=True)
+    if changed:
+        trip_corpus.changed(trip)
 
 
 @contextmanager
