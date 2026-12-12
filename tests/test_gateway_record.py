@@ -350,19 +350,28 @@ def test_photo_identity_binds_trip_upload_and_original_not_versions():
 @pytest.mark.django_db
 def test_pending_photo_repair_retains_database_admission_slot(trip):
     first = Job.objects.create(
-        trip=trip, revision=trip.current_revision, operation="l1",
-        input_hash="1" * 64, max_attempts=1,
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="1" * 64,
+        max_attempts=1,
     )
     second = Job.objects.create(
-        trip=trip, revision=trip.current_revision, operation="l1",
-        input_hash="2" * 64, max_attempts=1,
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="2" * 64,
+        max_attempts=1,
     )
     values = fields() | {"operation": "l1", "photo_identity": "a" * 64}
     row = ModelCall.objects.create(**values, job=first)
     now = timezone.now()
     ModelCall.objects.filter(pk=row.pk).update(
-        status="failed", error_category="invalid_output", started_at=now,
-        finished_at=now, repair_until=now,
+        status="failed",
+        error_category="invalid_output",
+        started_at=now,
+        finished_at=now,
+        repair_until=now,
     )
     with pytest.raises(IntegrityError) as caught, transaction.atomic():
         ModelCall.objects.create(**values, job=second)

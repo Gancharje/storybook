@@ -242,10 +242,15 @@ def test_unpaid_checkpoint_recovery_is_not_a_refusal(trip, photo, monkeypatch, r
     competitor = enqueue(trip, photo, "competing")
     output = for_photo(handoff.example("l1"), photo)
     script = Scripted(answer(json.dumps(output), usage=Usage(100, 50)))
-    guard = budget.BudgetGuard(caps=budget.Caps(
-        project_usd=Decimal("1"), development_usd=None,
-        max_calls=None, max_tokens=None, stage_usd=None,
-    ))
+    guard = budget.BudgetGuard(
+        caps=budget.Caps(
+            project_usd=Decimal("1"),
+            development_usd=None,
+            max_calls=None,
+            max_tokens=None,
+            stage_usd=None,
+        )
+    )
     handler = l1_job.make_handler(make_completer(transport=script, guard=guard))
     real_accept = analysis.accept
 
@@ -359,8 +364,11 @@ def test_unresolved_ambiguous_photo_requires_budget_resolution(trip, photo):
     first = enqueue(trip, photo, "first")
     second = enqueue(trip, photo, "second")
     caps = budget.Caps(
-        project_usd=Decimal("1"), development_usd=None,
-        max_calls=None, max_tokens=None, stage_usd=None,
+        project_usd=Decimal("1"),
+        development_usd=None,
+        max_calls=None,
+        max_tokens=None,
+        stage_usd=None,
     )
     guard = budget.BudgetGuard(caps=caps)
     script = Scripted(TransportError("timeout"))
@@ -371,9 +379,9 @@ def test_unresolved_ambiguous_photo_requires_budget_resolution(trip, photo):
     unknown = ModelCall.objects.get(job=first)
     assert unknown.status == "unknown" and unknown.reserved_at is not None
     assert budget.current().unknown_usd > 0
-    other_script = Scripted(answer(
-        json.dumps(for_photo(handoff.example("l1"), photo)), usage=Usage(100, 50)
-    ))
+    other_script = Scripted(
+        answer(json.dumps(for_photo(handoff.example("l1"), photo)), usage=Usage(100, 50))
+    )
     other = l1_job.make_handler(make_completer(transport=other_script, guard=guard))
     with pytest.raises(ApiError) as caught:
         other(second)

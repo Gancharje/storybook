@@ -736,7 +736,12 @@ class _Completer:
                     if repair_allowed:
                         repair_owner = call.pk
                     answer, problems = self._attempt(
-                        request, call, price, schema, validate, job_id,
+                        request,
+                        call,
+                        price,
+                        schema,
+                        validate,
+                        job_id,
                         repair_allowed=repair_allowed,
                     )
                     # 6. The answer of the accepted attempt.
@@ -774,8 +779,18 @@ class _Completer:
             )
 
     def _admit(
-        self, *, job, job_id, operation, digest, images, offset, selector, repair_of,
-        still_held, fields
+        self,
+        *,
+        job,
+        job_id,
+        operation,
+        digest,
+        images,
+        offset,
+        selector,
+        repair_of,
+        still_held,
+        fields,
     ):
         """One short transaction, after the limiter's place and before transport.
 
@@ -863,14 +878,20 @@ class _Completer:
         # resolution explicitly ends it. The operator's resolution changes
         # UNKNOWN to FAILED atomically with the decision and the ledger.
         # An offline, unreserved fixture cannot hold a paid ambiguity.
-        unknown = runtime._photo_calls(job.trip_id, *scope).filter(
-            status=Status.UNKNOWN, reserved_at__isnull=False
-        ).order_by("created_at", "pk").first()
+        unknown = (
+            runtime._photo_calls(job.trip_id, *scope)
+            .filter(status=Status.UNKNOWN, reserved_at__isnull=False)
+            .order_by("created_at", "pk")
+            .first()
+        )
         if unknown is not None:
             raise ApiError(
-                "outcome_unknown", UNKNOWN_MESSAGE, GATEWAY_TIMEOUT,
+                "outcome_unknown",
+                UNKNOWN_MESSAGE,
+                GATEWAY_TIMEOUT,
                 {"model_call_id": str(unknown.pk), "category": unknown.error_category},
-                retryable=False, job_id=job_id,
+                retryable=False,
+                job_id=job_id,
             )
 
     def _transfer_repair_slot(self, job, scope, repair_of, digest, job_id):
@@ -886,20 +907,27 @@ class _Completer:
         holder = rows.first()
         if repair_of is not None:
             if (
-                holder is None or holder.pk != repair_of or holder.job_id != job.pk
-                or holder.request_fingerprint != digest or holder.repair_until <= now
+                holder is None
+                or holder.pk != repair_of
+                or holder.job_id != job.pk
+                or holder.request_fingerprint != digest
+                or holder.repair_until <= now
             ):
                 raise conflict("The photo repair admission expired or was superseded.")
             rows.filter(pk=repair_of).update(repair_until=None)
         elif holder is not None:
             if holder.repair_until > now:
                 raise ApiError(
-                    ATTEMPT_UNDERWAY, ATTEMPT_UNDERWAY_MESSAGE, THROTTLED,
+                    ATTEMPT_UNDERWAY,
+                    ATTEMPT_UNDERWAY_MESSAGE,
+                    THROTTLED,
                     {
-                        "attempt": holder.attempt, "model_call_id": str(holder.pk),
+                        "attempt": holder.attempt,
+                        "model_call_id": str(holder.pk),
                         "retry_after_seconds": (holder.repair_until - now).total_seconds(),
                     },
-                    retryable=True, job_id=job_id,
+                    retryable=True,
+                    job_id=job_id,
                 )
             rows.filter(pk=holder.pk, repair_until__lte=now).update(repair_until=None)
 
@@ -1393,7 +1421,8 @@ class _Completer:
             "finished_at": finished,
             "repair_until": (
                 finished + timedelta(seconds=self._attempt_timeout(True))
-                if repair_allowed else None
+                if repair_allowed
+                else None
             ),
         }
         holds = {"status": Status.PREPARED}

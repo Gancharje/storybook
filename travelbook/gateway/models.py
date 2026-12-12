@@ -260,8 +260,10 @@ class ModelCall(models.Model):
                 | (
                     ~models.Q(photo_identity="")
                     & models.Q(
-                        status=Status.FAILED, error_category=ErrorCategory.INVALID_OUTPUT,
-                        started_at__isnull=False, finished_at__isnull=False,
+                        status=Status.FAILED,
+                        error_category=ErrorCategory.INVALID_OUTPUT,
+                        started_at__isnull=False,
+                        finished_at__isnull=False,
                         repair_until__gte=models.F("finished_at"),
                     )
                 ),
@@ -269,9 +271,8 @@ class ModelCall(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["photo_identity"],
-                condition=(
-                    models.Q(status=Status.PREPARED) | models.Q(repair_until__isnull=False)
-                ) & ~models.Q(photo_identity=""),
+                condition=(models.Q(status=Status.PREPARED) | models.Q(repair_until__isnull=False))
+                & ~models.Q(photo_identity=""),
                 name="gateway_photo_one_prepared",
             ),
             models.CheckConstraint(

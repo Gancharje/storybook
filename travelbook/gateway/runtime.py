@@ -212,13 +212,24 @@ def matches_l1_checkpoint(
     from travelbook.gateway.completer import logical_key
 
     fingerprint = logical_key(
-        prompt, schema=schema, model=model, bound=config.output_bound("l1"),
+        prompt,
+        schema=schema,
+        model=model,
+        bound=config.output_bound("l1"),
         response_format=format_,
     )
-    row = _photo_calls(trip_id, asset_ref, content_hash).filter(
-        pk=call_id, job_id=job_id, status="succeeded", model=model,
-        prompt_version=prompt.prompt_version, request_fingerprint=fingerprint,
-    ).first()
+    row = (
+        _photo_calls(trip_id, asset_ref, content_hash)
+        .filter(
+            pk=call_id,
+            job_id=job_id,
+            status="succeeded",
+            model=model,
+            prompt_version=prompt.prompt_version,
+            request_fingerprint=fingerprint,
+        )
+        .first()
+    )
     return row is not None and (
         not row.response_digest or row.response_digest == response_digest(data)
     )

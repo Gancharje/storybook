@@ -316,12 +316,19 @@ def recoverable_checkpoint(job, asset) -> bool:
         if kept is None:
             return False
         data, call = kept
-        return (
-            not make_validator(trip, job.revision, asset_ref)(data)
-            and runtime.matches_l1_checkpoint(
-                job.pk, trip.pk, asset_ref, analysis.content_hash_of(asset),
-                prompt, versions.model_id, l1.SCHEMA, JSON_OUTPUT, UUID(call), data,
-            )
+        return not make_validator(trip, job.revision, asset_ref)(
+            data
+        ) and runtime.matches_l1_checkpoint(
+            job.pk,
+            trip.pk,
+            asset_ref,
+            analysis.content_hash_of(asset),
+            prompt,
+            versions.model_id,
+            l1.SCHEMA,
+            JSON_OUTPUT,
+            UUID(call),
+            data,
         )
     except (OSError, InvalidKey, ValueError, TypeError):
         return False
@@ -424,8 +431,16 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                         )
                     except ApiError as error:
                         if error.code != "provider_refused" or not runtime.matches_l1_checkpoint(
-                            job.id, trip.pk, asset_ref, content_hash, prompt,
-                            versions.model_id, l1.SCHEMA, JSON_OUTPUT, UUID(call), data,
+                            job.id,
+                            trip.pk,
+                            asset_ref,
+                            content_hash,
+                            prompt,
+                            versions.model_id,
+                            l1.SCHEMA,
+                            JSON_OUTPUT,
+                            UUID(call),
+                            data,
                         ):
                             raise
                     applied = analysis.accept(

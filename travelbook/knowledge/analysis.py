@@ -148,7 +148,8 @@ def admission_scope(job, *, recover=False):
                 from travelbook.knowledge import l1_job
 
                 if not (
-                    recover and error.code == "provider_refused"
+                    recover
+                    and error.code == "provider_refused"
                     and l1_job.recoverable_checkpoint(job, asset)
                 ):
                     raise

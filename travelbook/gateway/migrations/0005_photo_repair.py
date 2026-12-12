@@ -8,7 +8,8 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.AddField(
-            model_name="modelcall", name="repair_until",
+            model_name="modelcall",
+            name="repair_until",
             field=models.DateTimeField(blank=True, null=True),
         ),
         migrations.AddConstraint(
@@ -18,8 +19,10 @@ class Migration(migrations.Migration):
                 | (
                     ~models.Q(photo_identity="")
                     & models.Q(
-                        status="failed", error_category="invalid_output",
-                        started_at__isnull=False, finished_at__isnull=False,
+                        status="failed",
+                        error_category="invalid_output",
+                        started_at__isnull=False,
+                        finished_at__isnull=False,
                         repair_until__gte=models.F("finished_at"),
                     )
                 ),
@@ -27,15 +30,15 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RemoveConstraint(
-            model_name="modelcall", name="gateway_photo_one_prepared",
+            model_name="modelcall",
+            name="gateway_photo_one_prepared",
         ),
         migrations.AddConstraint(
             model_name="modelcall",
             constraint=models.UniqueConstraint(
                 fields=["photo_identity"],
-                condition=(
-                    models.Q(status="prepared") | models.Q(repair_until__isnull=False)
-                ) & ~models.Q(photo_identity=""),
+                condition=(models.Q(status="prepared") | models.Q(repair_until__isnull=False))
+                & ~models.Q(photo_identity=""),
                 name="gateway_photo_one_prepared",
             ),
         ),
