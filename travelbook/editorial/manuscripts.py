@@ -251,10 +251,9 @@ def current(trip):
         return None
     try:
         effective = identity_of(plan, band_pin=_pin(latest.identity))
-        if (
-            accepted_identity(effective) != accepted_identity(latest.identity)
-            or latest.input_hash != accepted_input_hash(effective)
-        ):
+        if accepted_identity(effective) != accepted_identity(
+            latest.identity
+        ) or latest.input_hash != accepted_input_hash(effective):
             return None
     except ApiError:
         return None
