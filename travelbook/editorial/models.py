@@ -246,6 +246,7 @@ class Manuscript(models.Model):
     plan = models.ForeignKey(EditorialPlan, on_delete=models.CASCADE)
     version = models.PositiveBigIntegerField()
     job_id = models.UUIDField(unique=True)
+    input_hash = models.CharField(max_length=64)
     identity = models.JSONField()
     checkpoints = models.JSONField()
     acceptance = models.JSONField()
@@ -256,6 +257,22 @@ class Manuscript(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["trip", "version"], name="editorial_manuscript_version"
+            ),
+            models.UniqueConstraint(
+                fields=["trip", "input_hash"], name="editorial_manuscript_input"
+            ),
+            models.UniqueConstraint(
+                models.F("trip"),
+                models.Func(
+                    "identity",
+                    template="(%(expressions)s - ARRAY['context_tokens','repair_bytes'])",
+                    output_field=models.JSONField(),
+                ),
+                name="editorial_manuscript_identity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_manuscript_hash",
             ),
             models.CheckConstraint(
                 condition=models.Q(version__gte=1), name="editorial_manuscript_positive"

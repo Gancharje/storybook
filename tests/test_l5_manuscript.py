@@ -1,6 +1,7 @@
 """Publication and isolation of structurally accepted writing, entirely offline."""
 
 import json
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -45,11 +46,7 @@ def writing_job(prepared):
     return trip, kept, plan
 
 
-def checkpointed(writing_job, *, ranges=None):
-    trip, _, plan = writing_job
-    identity = manuscripts.identity_of(
-        plan, band_ranges={"short": (1, 2)} if ranges is None else ranges
-    )
+def acquisition(trip, plan, identity):
     job = Job.objects.create(
         trip=trip,
         revision=plan.revision,
@@ -61,6 +58,16 @@ def checkpointed(writing_job, *, ranges=None):
         max_attempts=3,
     )
     job = runner.claim(job.pk, "writer")
+    assert job is not None
+    return job
+
+
+def checkpointed(writing_job, *, ranges=None):
+    trip, _, plan = writing_job
+    identity = manuscripts.identity_of(
+        plan, band_ranges={"short": (1, 2)} if ranges is None else ranges
+    )
+    job = acquisition(trip, plan, identity)
     pin = l5_write_validation.BandPin.from_json(identity["band_pin"])
     prepared = l5_write.preflight(plan, band_pin=pin)
     spec = plan.document["units"][0]["texts"][0]
@@ -209,22 +216,176 @@ def test_partial_publication_rolls_back_but_checkpoint_survives(writing_job, mon
     assert manuscripts.publish(job, identity).blocks.count() == 1
 
 
+def assert_database_refusal(caught, state, constraint):
+    cause = caught.value.__cause__
+    assert cause.sqlstate == state
+    assert cause.diag.constraint_name == constraint
+
+
 def test_database_refuses_mutation_and_partial_manuscript(writing_job):
     job, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(job, identity)
-    for model in (Manuscript, ManuscriptBlock):
-        with pytest.raises(DatabaseError), transaction.atomic():
-            model.objects.update(id=uuid4())
-    component = Component.objects.get(pk=manuscript.blocks.get().component_id)
-    with pytest.raises(DatabaseError), transaction.atomic():
+    block = manuscript.blocks.get()
+    component = Component.objects.get(pk=block.component_id)
+    for model, ident, constraint in (
+        (Manuscript, manuscript.pk, "editorial_manuscript_once"),
+        (ManuscriptBlock, block.pk, "editorial_manuscript_block_once"),
+        (Component, component.pk, "editorial_manuscript_component_once"),
+        (ComponentRequest, component.request_id, "editorial_manuscript_request_once"),
+    ):
+        with pytest.raises(DatabaseError) as caught, transaction.atomic():
+            model.objects.filter(pk=ident).update(id=uuid4())
+        assert_database_refusal(caught, "23001", constraint)
+        # Raw DELETE tests the named trigger, not an ORM cascade or FK.
+        with pytest.raises(DatabaseError) as caught, transaction.atomic(), connection.cursor() as c:
+            c.execute(f"DELETE FROM {model._meta.db_table} WHERE id = %s", [ident])
+        assert_database_refusal(caught, "23001", constraint)
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
         Component.objects.filter(pk=component.pk).update(text="Altered")
-    with pytest.raises(DatabaseError), transaction.atomic():
+    assert_database_refusal(caught, "23001", "editorial_manuscript_component_once")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
         ComponentRequest.objects.filter(pk=component.request_id).update(role="title")
-    row = Manuscript.objects.values().get(pk=manuscript.pk)
-    row.update(id=uuid4(), version=2, job_id=uuid4())
-    with pytest.raises(IntegrityError), transaction.atomic():
-        Manuscript.objects.create(**row)
+    assert_database_refusal(caught, "23001", "editorial_manuscript_request_once")
+
+    # New input identity, valid parent, but deliberately no block rows.
+    row = new_manuscript_row(manuscript)
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        incomplete = Manuscript.objects.create(**row)
+        assert not incomplete.blocks.exists()
+        with connection.cursor() as cursor:
+            cursor.execute("SET CONSTRAINTS editorial_manuscript_complete IMMEDIATE")
+    assert_database_refusal(caught, "23514", "editorial_manuscript_complete")
     assert Manuscript.objects.count() == 1
+
+
+def new_manuscript_row(manuscript):
+    row = Manuscript.objects.values().get(pk=manuscript.pk)
+    identity = manuscripts.identity_of(manuscript.plan, band_ranges={"short": (1, 20)})
+    pin = l5_write_validation.BandPin.from_json(identity["band_pin"])
+    acceptance = l5_write_validation.validate_manuscript(
+        manuscript.plan, [cp["output"] for cp in row["checkpoints"]], band_pin=pin
+    ).acceptance_record()
+    row.update(
+        id=uuid4(),
+        version=manuscript.version + 1,
+        job_id=uuid4(),
+        identity=identity,
+        input_hash=manuscripts.accepted_input_hash(identity),
+        acceptance=acceptance,
+    )
+    return row
+
+
+def test_database_identity_and_position_constraints(writing_job):
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    # Different valid identity with a duplicate hash isolates the hash constraint.
+    row = new_manuscript_row(manuscript)
+    row["input_hash"] = manuscript.input_hash
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        Manuscript.objects.create(**row)
+    assert_database_refusal(caught, "23505", "editorial_manuscript_input")
+    # Even lying about the hash cannot evade the independently pinned identity.
+    row = Manuscript.objects.values().get(pk=manuscript.pk)
+    row.update(id=uuid4(), version=2, job_id=uuid4(), input_hash="f" * 64)
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        Manuscript.objects.create(**row)
+    assert_database_refusal(caught, "23505", "editorial_manuscript_identity")
+
+    block = ManuscriptBlock.objects.values().get(manuscript=manuscript)
+    block.update(id=uuid4(), spec_local_id="other_spec", component_id=uuid4())
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        ManuscriptBlock.objects.create(**block)
+    assert_database_refusal(caught, "23505", "editorial_block_position")
+
+
+def test_database_raw_response_mismatch(writing_job):
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    row = new_manuscript_row(manuscript)
+    row["checkpoints"][0]["output"]["blocks"][0]["text"] = "Different raw text."
+    row["checkpoints"][0]["response_digest"] = runtime.response_digest(
+        row["checkpoints"][0]["output"]
+    )
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        Manuscript.objects.create(**row)
+    assert_database_refusal(caught, "23514", "editorial_manuscript_raw_response")
+
+
+def test_duplicate_job_reuses_accepted_input_without_payment(writing_job, monkeypatch):
+    trip, _, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    first = manuscripts.publish(job, identity)
+    # A distinct delivery can have a different admission ceiling, but the
+    # actual logical writing input and payment identity remain unchanged.
+    original = runtime.text_budget
+
+    def smaller(operation):
+        budget = original(operation)
+        if operation == "l5_write":
+            return replace(budget, context_tokens=budget.context_tokens - 1)
+        return budget
+
+    monkeypatch.setattr(runtime, "text_budget", smaller)
+    duplicate_identity = manuscripts.identity_of(
+        plan, band_pin=l5_write_validation.BandPin.from_json(identity["band_pin"])
+    )
+    assert duplicate_identity != identity
+    duplicate = acquisition(trip, plan, duplicate_identity)
+    assert duplicate.pk != job.pk
+    assert manuscripts.CHECKPOINT not in duplicate.result
+    count = ModelCall.objects.count()
+    models = (Manuscript, ManuscriptBlock, Component, ComponentRequest)
+    counts = [model.objects.count() for model in models]
+    assert manuscripts.reuse(duplicate, duplicate_identity).pk == first.pk
+    assert manuscripts.publish(duplicate, duplicate_identity).pk == first.pk
+    assert ModelCall.objects.count() == count
+    assert counts == [model.objects.count() for model in models]
+
+
+def test_catalog_lifecycle_is_mutable_but_content_is_not(writing_job):
+    trip, _, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    component = Component.objects.get(pk=manuscript.blocks.get().component_id)
+    request = component.request
+    Component.objects.filter(pk=component.pk).update(review_status="accepted")
+    ComponentRequest.objects.filter(pk=request.pk).update(status="approved")
+    component.refresh_from_db()
+    request.refresh_from_db()
+    assert component.review_status == "accepted" and request.status == "approved"
+    assert component.text == WORDS
+    ref = refs.Ref("component", str(component.pk))
+    assert refs.resolve(trip.pk, ref, revision=plan.revision).ok
+    Component.objects.filter(pk=component.pk).update(review_status="rejected", active=False)
+    assert not refs.resolve(trip.pk, ref, revision=plan.revision).ok
+    assert manuscripts.preview(trip.owner, trip.pk)["units"][0]["blocks"] == []
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        Component.objects.filter(pk=component.pk).update(provenance={})
+    assert_database_refusal(caught, "23001", "editorial_manuscript_component_once")
+
+
+def test_write_configuration_staleness_without_corpus_change(writing_job, monkeypatch):
+    trip, kept, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    first = manuscripts.publish(job, identity)
+    original = runtime.text_budget
+
+    def changed(operation):
+        budget = original(operation)
+        if operation == "l5_write":
+            return replace(budget, output_tokens=budget.output_tokens + 1)
+        return budget
+
+    monkeypatch.setattr(runtime, "text_budget", changed)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    assert manuscripts.current(trip) is None
+    component = refs.Ref("component", str(first.blocks.get().component_id))
+    assert not refs.resolve(trip.pk, component, revision=plan.revision).ok
+    assert manuscripts.preview(trip.owner, trip.pk, first.pk)["current"] is False
+    with pytest.raises(ApiError, match="manuscript input"):
+        manuscripts.reuse(job, identity)
 
 
 def test_new_version_only_current_and_upstream_host_text_survives(writing_job):

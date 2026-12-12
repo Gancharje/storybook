@@ -26,8 +26,11 @@ def register_manuscript_eligibility(check):
 
 def _current(row):
     if row.producer == "L5" and row.type.startswith("T"):
-        return _manuscript_eligibility is not None and _manuscript_eligibility(
-            row.trip, request_id=row.pk
+        return (
+            row.status != RequestStatus.EXCLUDED
+            and row.activation is None
+            and _manuscript_eligibility is not None
+            and _manuscript_eligibility(row.trip, request_id=row.pk)
         )
     return True
 

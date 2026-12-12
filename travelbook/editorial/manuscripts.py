@@ -6,6 +6,8 @@ The writing runner owns creation and incremental authentication of checkpoints.
 """
 
 import hashlib
+from contextlib import contextmanager
+from copy import deepcopy
 from uuid import UUID
 
 from django.db import transaction
@@ -46,6 +48,21 @@ def identity_of(plan, *, band_ranges=None, band_pin=None):
         "execution_mode": runtime.mode(),
         "band_pin": pin.as_json(),
     }
+
+
+# Admission ceilings affect whether a call fits, not the logical work paid for.
+# Keep the complete pinned road for audit, but never allocate a new accepted
+# identity merely because those two limits changed.
+def accepted_identity(identity):
+    return {
+        key: value
+        for key, value in identity.items()
+        if key not in ("context_tokens", "repair_bytes")
+    }
+
+
+def accepted_input_hash(identity):
+    return jobs.input_hash(accepted_identity(identity))
 
 
 def _pin(identity):
@@ -152,6 +169,48 @@ def _write_blocks(manuscript, plan, identity):
             )
 
 
+@contextmanager
+def _fences(job, identity):
+    with (
+        plans.consumption_guard(job.trip, identity["plan_id"]) as plan,
+        jobs.lease_fence(job) as row,
+    ):
+        current_identity = identity_of(plan, band_pin=_pin(identity))
+        if (
+            row.operation != l5_write.OPERATION
+            or row.payload != identity
+            or row.input_hash != jobs.input_hash(identity)
+            or row.prompt_version != identity["prompt_version"]
+            or row.config_version != identity["config_version"]
+            or row.revision != identity["revision"]
+            or identity.keys() != current_identity.keys()
+            or accepted_identity(current_identity) != accepted_identity(identity)
+        ):
+            raise conflict("The job does not name this manuscript input.")
+        yield plan, row
+
+
+def _find(plan, row, identity):
+    input_hash = accepted_input_hash(identity)
+    existing = Manuscript.objects.filter(job_id=row.pk).first()
+    if existing is None:
+        existing = Manuscript.objects.filter(trip=plan.trip, input_hash=input_hash).first()
+    if existing is not None and (
+        existing.trip_id != plan.trip_id
+        or existing.plan_id != plan.pk
+        or existing.input_hash != input_hash
+        or accepted_identity(existing.identity) != accepted_identity(identity)
+    ):
+        raise conflict("The accepted manuscript does not match this input.")
+    return existing
+
+
+def reuse(job, identity):
+    """Read under the input and acquisition fences before any paid attempt."""
+    with _fences(job, identity) as (plan, row):
+        return _find(plan, row, identity)
+
+
 @transaction.atomic(durable=True)
 def publish(job, identity):
     """Publish once under the input and acquisition fences, or roll back all.
@@ -159,23 +218,9 @@ def publish(job, identity):
     A failed publication never erases checkpoints already committed by the
     worker. A deferred database constraint checks every expected block.
     """
-    with (
-        plans.consumption_guard(job.trip, identity["plan_id"]) as plan,
-        jobs.lease_fence(job) as row,
-    ):
-        if (
-            row.operation != l5_write.OPERATION
-            or row.payload != identity
-            or row.input_hash != jobs.input_hash(identity)
-            or row.prompt_version != identity["prompt_version"]
-            or row.config_version != identity["config_version"]
-            or identity_of(plan, band_pin=_pin(identity)) != identity
-        ):
-            raise conflict("The job does not name this manuscript input.")
-        existing = Manuscript.objects.filter(job_id=row.pk).first()
+    with _fences(job, identity) as (plan, row):
+        existing = _find(plan, row, identity)
         if existing is not None:
-            if existing.identity != identity or existing.plan_id != plan.pk:
-                raise conflict("The job already published a different manuscript.")
             return existing
         checkpoints, acceptance = _validated(plan, row, identity)
         latest = Manuscript.objects.filter(trip=job.trip).aggregate(maximum=Max("version"))
@@ -184,6 +229,7 @@ def publish(job, identity):
             plan=plan,
             version=(latest["maximum"] or 0) + 1,
             job_id=row.pk,
+            input_hash=accepted_input_hash(identity),
             identity=identity,
             checkpoints=checkpoints,
             acceptance=acceptance,
@@ -204,7 +250,11 @@ def current(trip):
     if latest is None or latest.plan_id != plan.pk:
         return None
     try:
-        if identity_of(plan, band_pin=_pin(latest.identity)) != latest.identity:
+        effective = identity_of(plan, band_pin=_pin(latest.identity))
+        if (
+            accepted_identity(effective) != accepted_identity(latest.identity)
+            or latest.input_hash != accepted_input_hash(effective)
+        ):
             return None
     except ApiError:
         return None
@@ -234,11 +284,25 @@ def preview(user, trip_id, manuscript_id=None):
         written = Manuscript.objects.filter(trip=trip, pk=manuscript_id).first()
     if written is None:
         raise not_found()
+    is_current = active is not None and active.pk == written.pk
+    units = deepcopy(written.acceptance["units"])
+    if is_current:
+        eligible = set(
+            written.blocks.filter(component__active=True)
+            .exclude(component__review_status="rejected")
+            .exclude(component__request__status="excluded")
+            .filter(component__request__activation__isnull=True)
+            .values_list("spec_local_id", flat=True)
+        )
+        for unit in units:
+            unit["blocks"] = [
+                block for block in unit["blocks"] if block["spec_local_id"] in eligible
+            ]
     return {
         "trip": trip,
         "manuscript": written,
         "title": written.plan.document["title"],
-        "current": active is not None and active.pk == written.pk,
-        "units": written.acceptance["units"],
+        "current": is_current,
+        "units": units,
         "acceptance_limit": written.acceptance["acceptance_limit"],
     }

@@ -21,12 +21,13 @@ DECLARE
     expected_calls integer;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        RAISE EXCEPTION 'manuscript is written once' USING ERRCODE = 'restrict_violation';
+        RAISE EXCEPTION 'manuscript is written once'
+            USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
     END IF;
     IF TG_OP = 'DELETE' THEN
         IF EXISTS (SELECT 1 FROM public.trips_trip WHERE id = OLD.trip_id AND active) THEN
             RAISE EXCEPTION 'manuscript leaves only with a deleted trip'
-                USING ERRCODE = 'restrict_violation';
+                USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
         END IF;
         RETURN OLD;
     END IF;
@@ -92,7 +93,8 @@ BEGIN
                 )
             THEN
                 RAISE EXCEPTION 'manuscript block does not match spec and raw response'
-                    USING ERRCODE = 'check_violation';
+                    USING ERRCODE = 'check_violation',
+                          CONSTRAINT = 'editorial_manuscript_raw_response';
             END IF;
         END LOOP;
     END LOOP;
@@ -108,7 +110,8 @@ SET search_path = pg_catalog, public
 LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        RAISE EXCEPTION 'manuscript block is written once' USING ERRCODE = 'restrict_violation';
+        RAISE EXCEPTION 'manuscript block is written once'
+            USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
     END IF;
     IF TG_OP = 'DELETE' THEN
         IF EXISTS (
@@ -116,9 +119,18 @@ BEGIN
             JOIN public.trips_trip t ON t.id = m.trip_id WHERE m.id = OLD.manuscript_id AND t.active
         ) THEN
             RAISE EXCEPTION 'manuscript block leaves only with a deleted trip'
-                USING ERRCODE = 'restrict_violation';
+                USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
         END IF;
         RETURN OLD;
+    END IF;
+    -- Report the positional conflict independently of other block checks.
+    IF EXISTS (
+        SELECT 1 FROM public.editorial_manuscriptblock b
+        WHERE b.manuscript_id = NEW.manuscript_id AND b.unit_id = NEW.unit_id
+          AND b.position = NEW.position
+    ) THEN
+        RAISE EXCEPTION 'manuscript block position already occupied'
+            USING ERRCODE = 'unique_violation', CONSTRAINT = 'editorial_block_position';
     END IF;
     IF NOT EXISTS (
         SELECT 1 FROM public.editorial_manuscript m
@@ -173,7 +185,7 @@ BEGIN
             FROM jsonb_array_elements(NEW.acceptance->'units') u)
     THEN
         RAISE EXCEPTION 'manuscript must have every expected block'
-            USING ERRCODE = 'check_violation';
+            USING ERRCODE = 'check_violation', CONSTRAINT = TG_NAME;
     END IF;
     RETURN NULL;
 END
@@ -205,8 +217,29 @@ BEGIN
         ) INTO linked;
     END IF;
     IF linked THEN
-        RAISE EXCEPTION 'published manuscript catalog content is written once'
-            USING ERRCODE = 'restrict_violation';
+        IF TG_OP = 'DELETE' THEN
+            RAISE EXCEPTION 'published manuscript catalog content cannot be deleted'
+                USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
+        END IF;
+        -- Allow only lifecycle metadata to change. New columns are immutable
+        -- by default; provenance, content, identity and evidence stay frozen.
+        IF TG_TABLE_NAME = 'catalog_component' THEN
+            IF (to_jsonb(NEW) - ARRAY['review_status','active','updated_at'])
+                IS DISTINCT FROM
+                (to_jsonb(OLD) - ARRAY['review_status','active','updated_at'])
+            THEN
+                RAISE EXCEPTION 'published manuscript component content is written once'
+                    USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
+            END IF;
+        ELSE
+            IF (to_jsonb(NEW) - ARRAY['status','priority','activation','updated_at'])
+                IS DISTINCT FROM
+                (to_jsonb(OLD) - ARRAY['status','priority','activation','updated_at'])
+            THEN
+                RAISE EXCEPTION 'published manuscript request content is written once'
+                    USING ERRCODE = 'restrict_violation', CONSTRAINT = TG_NAME;
+            END IF;
+        END IF;
     END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
@@ -259,6 +292,7 @@ class Migration(migrations.Migration):
                 ),
                 ("version", models.PositiveBigIntegerField()),
                 ("job_id", models.UUIDField(unique=True)),
+                ("input_hash", models.CharField(max_length=64)),
                 ("identity", models.JSONField()),
                 ("checkpoints", models.JSONField()),
                 ("acceptance", models.JSONField()),
@@ -279,6 +313,22 @@ class Migration(migrations.Migration):
                 "constraints": [
                     models.UniqueConstraint(
                         fields=["trip", "version"], name="editorial_manuscript_version"
+                    ),
+                    models.UniqueConstraint(
+                        fields=["trip", "input_hash"], name="editorial_manuscript_input"
+                    ),
+                    models.UniqueConstraint(
+                        models.F("trip"),
+                        models.Func(
+                            "identity",
+                            template="(%(expressions)s - ARRAY['context_tokens','repair_bytes'])",
+                            output_field=models.JSONField(),
+                        ),
+                        name="editorial_manuscript_identity",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                        name="editorial_manuscript_hash",
                     ),
                     models.CheckConstraint(
                         condition=models.Q(version__gte=1), name="editorial_manuscript_positive"
