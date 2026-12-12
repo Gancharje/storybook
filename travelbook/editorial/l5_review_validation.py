@@ -237,9 +237,12 @@ def _protected_target(check, issue):
             pending.extend(row.get("claim_refs", ()))
         elif ref.startswith("claim:"):
             pending.extend(row.get("source_refs", ()))
-        elif ref.startswith("answer:") and row.get("status") == "answered":
-            if hero := row.get("hero_ref"):
-                pending.append(hero)
+        elif (
+            ref.startswith("answer:")
+            and row.get("status") == "answered"
+            and (hero := row.get("hero_ref"))
+        ):
+            pending.append(hero)
     # Match entire typed IDs, never a substring of a different reference.
     named = set(re.findall(r"[A-Za-z0-9_-]+:[A-Za-z0-9_-]+", issue["explanation"]))
     return bool(named & check.protected)
