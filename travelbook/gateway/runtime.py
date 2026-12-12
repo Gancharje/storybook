@@ -18,6 +18,8 @@ provider on its own.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -25,8 +27,9 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 
+from travelbook.core.errors import conflict, unprocessable
 from travelbook.gateway import budget, config, limiter
-from travelbook.gateway.interface import Completer, Guard
+from travelbook.gateway.interface import Completer, Guard, Prompt, TextBudget
 
 if TYPE_CHECKING:
     from travelbook.gateway.transport import Fixture
@@ -135,6 +138,77 @@ def call_ids_of(job_id: Any) -> list[str]:
     ]
 
 
+def response_digest(output: Mapping[str, Any]) -> str:
+    """Canonical JSON digest, without storing response text in the ledger."""
+    return hashlib.sha256(
+        json.dumps(
+            output, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+
+def require_successful_calls(
+    job_id: Any,
+    prompt: Prompt,
+    *,
+    schema: str,
+    model_call_ids: list[str],
+    response_hash: str,
+) -> None:
+    """Check authoritative provenance, using the same key as the completer.
+
+    The caller holds its job and input fences. This is a read of the gateway
+    ledger, never a transport or a reservation. Only successful attempts of
+    this exact logical request qualify; unsuccessful repair predecessors
+    remain in the ledger, not in the accepted result's provenance.
+    """
+    from travelbook.gateway.completer import logical_key
+    from travelbook.gateway.interface import asked_response_format
+    from travelbook.gateway.models import ModelCall, Status
+
+    limits = prompt.text_budget
+    if limits is None:
+        raise unprocessable("invalid_call_provenance", "The gateway request identity is missing.")
+    if not model_call_ids or len(model_call_ids) != len(set(model_call_ids)):
+        raise unprocessable("invalid_call_provenance", "Supply distinct successful call IDs.")
+    format_ = asked_response_format()
+    verify_text_request(prompt, response_format=format_)
+    fingerprint = logical_key(
+        prompt,
+        schema=schema,
+        model=limits.model,
+        bound=limits.output_tokens,
+        response_format=format_,
+    )
+    matching = {
+        str(ident): digest
+        for ident, digest in ModelCall.objects.filter(
+            pk__in=model_call_ids,
+            job_id=job_id,
+            operation=prompt.operation,
+            model=limits.model,
+            prompt_version=prompt.prompt_version,
+            config_version=limits.config_version,
+            request_fingerprint=fingerprint,
+            status=Status.SUCCEEDED,
+        ).values_list("pk", "response_digest")
+    }
+    for position, ident in enumerate(model_call_ids):
+        if ident not in matching:
+            raise unprocessable(
+                "invalid_call_provenance",
+                "The call is not a successful attempt of this job's pinned gateway request.",
+                {"model_call_ids": [position]},
+            )
+    for position, ident in enumerate(model_call_ids):
+        if not matching[ident] or matching[ident] != response_hash:
+            raise unprocessable(
+                "invalid_response_digest",
+                "The checkpoint document is not the gateway's accepted answer.",
+                {"model_call_ids": [position]},
+            )
+
+
 def stage(label: str) -> Any:
     """The development stage the calls of the block are made under (the
     budget's own frame): the stage cap of the guard, and the label on the
@@ -155,6 +229,97 @@ def documented_context(operation: str) -> int | None:
         return None
 
 
+# A conservative envelope for the two messages and the possible repair
+# (the gateway's estimate uses 16 tokens of framing for each message).
+TEXT_FRAMING_TOKENS = 48
+DEFAULT_REPAIR_BYTES = 8192
+
+
+def text_budget(operation: str, *, repair_bytes: int = DEFAULT_REPAIR_BYTES) -> TextBudget:
+    """Pin the actual configured text model, price/config and output bound."""
+    model = config.model_for(operation)
+    context = config.capability(model).context_tokens_candidate
+    if context is None:
+        raise unprocessable("no_fit", "No documented context limit for this model.")
+    return TextBudget(
+        model=model,
+        config_version=config.version(),
+        context_tokens=context,
+        output_tokens=config.output_bound(operation),
+        repair_bytes=repair_bytes,
+    )
+
+
+def check_text_request(
+    prompt: Prompt,
+    *,
+    response_format: Mapping[str, Any] | None = None,
+    repair: str | None = None,
+) -> int:
+    """Refuse before payment unless the complete text request fits.
+
+    Count the ASCII-escaped JSON of the actual request body, plus the
+    conservative framing and configured output token bound. ASCII escaping
+    bounds the UTF-8 bytes even for Cyrillic, emoji and embedded JSON.
+    Before the initial call reserve the repair's escaped bytes and two
+    escaped newlines; before a repair also check its actual size. This is
+    an upper bound, not a provider tokenizer measurement.
+    """
+    from travelbook.gateway.transport import Request, messages
+
+    limits = prompt.text_budget
+    if limits is None or prompt.images:
+        raise ValueError("A bounded text request needs text limits and no images.")
+    note = repair or ""
+    if repair is not None:
+        size = len(json.dumps(note, ensure_ascii=True).encode("ascii")) - 2
+        if size > limits.repair_bytes:
+            raise unprocessable(
+                "no_fit",
+                "The repair does not fit its reserved input allowance.",
+                {"required": size, "budget": limits.repair_bytes},
+            )
+    body = Request(
+        model=limits.model,
+        messages=tuple(messages(prompt.system, prompt.user, repair=note)),
+        max_output_tokens=limits.output_tokens,
+        response_format=response_format,
+    ).body()
+    required = (
+        len(json.dumps(body, ensure_ascii=True, allow_nan=False).encode("ascii"))
+        + TEXT_FRAMING_TOKENS
+        + limits.output_tokens
+    )
+    if repair is None:
+        required += limits.repair_bytes + 4
+    if required > limits.context_tokens:
+        raise unprocessable(
+            "no_fit",
+            "The complete editorial request does not fit the configured context.",
+            {"required": required, "budget": limits.context_tokens},
+        )
+    return required
+
+
+def verify_text_request(prompt: Prompt, *, response_format: Mapping[str, Any] | None) -> None:
+    """Recheck the planned limits against the actual gateway configuration."""
+    planned = prompt.text_budget
+    if planned is None:
+        if prompt.operation == "l5_plan":
+            raise unprocessable("no_fit", "The literary plan requires a bounded text request.")
+        return
+    current = text_budget(prompt.operation)
+    if (
+        planned.model != current.model
+        or planned.config_version != current.config_version
+        or planned.output_tokens != current.output_tokens
+        or planned.context_tokens > current.context_tokens
+        or planned.repair_bytes > current.repair_bytes
+    ):
+        raise conflict("The model configuration changed since the text request was planned.")
+    check_text_request(prompt, response_format=response_format)
+
+
 def stage_caps() -> Mapping[str, Decimal] | None:
     """The stage caps the process carries, as the budget reads them: ``None``
     when the process carries none. A gate checks the label the operator gave
@@ -172,10 +337,15 @@ __all__ = [
     "MODES",
     "call_ids_of",
     "call_rows_of",
+    "check_text_request",
     "default_completer",
     "documented_context",
     "fixture_completer",
     "mode",
+    "require_successful_calls",
+    "response_digest",
     "stage",
     "stage_caps",
+    "text_budget",
+    "verify_text_request",
 ]

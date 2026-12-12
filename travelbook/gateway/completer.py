@@ -94,7 +94,7 @@ from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
 
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from travelbook.contracts import loader
@@ -102,7 +102,7 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
-from travelbook.gateway import budget, config
+from travelbook.gateway import budget, config, runtime
 from travelbook.gateway.interface import (
     Answer,
     Completer,
@@ -141,6 +141,7 @@ from travelbook.gateway.transport import (
     messages,
 )
 from travelbook.jobs import clock
+from travelbook.jobs import services as jobs
 
 logger = logging.getLogger(__name__)
 
@@ -319,19 +320,26 @@ def logical_key(
     """The fingerprint that names one logical call: the same value on the row
     of every attempt of it, whatever re-run of the job made the attempt. The
     format the answer is asked for is part of what the call is."""
+    extra = {
+        "schema": schema,
+        "max_output_tokens": bound,
+        "prompt_version": prompt.prompt_version,
+        "selector": prompt.selector,
+        "response_format": response_format,
+    }
+    if prompt.text_budget is not None:
+        # Admission ceilings are not request parameters. A stricter local
+        # context or repair allowance cannot buy a new attempt of this call.
+        # The effective configuration and schema still identify the input.
+        extra["config_version"] = prompt.text_budget.config_version
+        extra["schema_digest"] = loader.digest(schema)
     return fingerprint(
         prompt.operation,
         model,
         prompt.system,
         prompt.user,
         prompt.images,
-        extra={
-            "schema": schema,
-            "max_output_tokens": bound,
-            "prompt_version": prompt.prompt_version,
-            "selector": prompt.selector,
-            "response_format": response_format,
-        },
+        extra=extra,
     )
 
 
@@ -637,6 +645,7 @@ class _Completer:
         # part of what the logical call is, so it feeds both the fingerprint
         # and the request (PR-07).
         asked_format = asked_response_format()
+        runtime.verify_text_request(prompt, response_format=asked_format)
         digest = logical_key(
             prompt, schema=schema, model=model, bound=bound, response_format=asked_format
         )
@@ -664,124 +673,47 @@ class _Completer:
         # configuration, even on the same date (ruling H). The date itself
         # stays in ``price_snapshot``.
         config_version = config.version()
-        # (c) A key whose earlier call of the same job was accepted already is
-        # not paid twice: the second payment is refused before anything is
-        # written, with a typed non-retryable refusal the job runner pauses
-        # on -- a person decides, and the accept (``budget_accept``) sets the
-        # key free.
-        if job is not None:
-            accepted_call = budget.accepted(operation, digest, job_id=str(job_pk))
-            if accepted_call is not None:
-                raise ApiError(
-                    RESULT_ACCEPTED,
-                    RESULT_ACCEPTED_MESSAGE,
-                    THROTTLED,
-                    {"model_call_id": str(accepted_call.id)},
-                    retryable=False,
-                    job_id=job_id,
-                )
-        # The attempts this call may still be paid, counted across the
-        # re-runs of the job (rulings B and C of ADR-0035).
-        first, room = self._counted(operation, digest, job, job_id, bool(prompt.images))
         problems: list[Problem] = []
         note = ""
         call: ModelCall | None = None
-        for offset in range(min(attempts_allowed(), room)):
-            attempt = first + offset
-            if still_held is not None:
-                # The caller's check before every paid attempt, the repair
-                # included: a job that is no longer held, or of a revision no
-                # longer in force, pays nothing more. The fault is the
-                # caller's own (the runner's conflict), and it propagates:
-                # nothing was written for this attempt yet.
-                still_held(job)
-            # A place among the calls in flight, before anything is written or
-            # reserved (PR-07): a refusal here leaves no row and holds no
-            # money. The place is held until the attempt is settled.
+        for offset in range(attempts_allowed()):
+            # Take the limiter's place first. Its short row lock may wait;
+            # only afterwards is the acquisition checked for payment.
             with self._held(prompt, job_id):
                 if offset > 0:
                     # 4. The one repair: the same request with the problems added.
                     note = repair_note(problems)
+                    if prompt.text_budget is not None:
+                        runtime.verify_text_request(prompt, response_format=asked_format)
+                        runtime.check_text_request(
+                            prompt, response_format=asked_format, repair=note
+                        )
                     built = messages(prompt.system, prompt.user, prompt.images, repair=note)
                 input_tokens, output_tokens = estimate(prompt, repair=note)
-                # 2. The row, prepared, with the estimate -- bounded like every
-                # figure of the gateway. The bounds themselves are on the row:
-                # PR-07's cap on tokens counts them (ruling G). The partial
-                # unique index of the prepared rows holds here: a prepared row
-                # of the key that appeared since the count is another worker's
-                # attempt -- the write is refused, and what the caller sees is
-                # the retryable ``attempt_underway`` (PR-06).
-                try:
-                    call = ModelCall.objects.create(
-                        job_id=job_pk,
-                        operation=operation,
-                        attempt=attempt,
-                        model=model,
-                        request_fingerprint=digest,
-                        prompt_version=version,
-                        config_version=config_version,
-                        input_bound=input_tokens,
-                        output_bound=output_tokens,
-                        price_snapshot=snapshots,
-                        estimated_cost_usd=_figure(
+                call, room = self._admit(
+                    job=job,
+                    job_id=job_id,
+                    operation=operation,
+                    digest=digest,
+                    images=bool(prompt.images),
+                    offset=offset,
+                    still_held=still_held,
+                    fields={
+                        "job_id": job_pk,
+                        "operation": operation,
+                        "model": model,
+                        "request_fingerprint": digest,
+                        "prompt_version": version,
+                        "config_version": config_version,
+                        "input_bound": input_tokens,
+                        "output_bound": output_tokens,
+                        "price_snapshot": snapshots,
+                        "estimated_cost_usd": _figure(
                             price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
                             "estimated cost",
                         ),
-                    )
-                except IntegrityError:
-                    raise ApiError(
-                        ATTEMPT_UNDERWAY,
-                        ATTEMPT_UNDERWAY_MESSAGE,
-                        THROTTLED,
-                        {
-                            "attempt": attempt,
-                            "retry_after_seconds": self._attempt_timeout(bool(prompt.images)),
-                        },
-                        retryable=True,
-                        job_id=job_id,
-                    ) from None
-                # 3. The guard reserves, in its own transaction.
-                if self.guard is not None:
-                    try:
-                        self.guard.reserve(call)
-                    except ApiError as error:
-                        if error.code in (budget.EXHAUSTED, budget.FROZEN):
-                            # Over before anything was asked: the record says so. The
-                            # guard refused it and needs no settlement.
-                            self._end(
-                                call,
-                                None,
-                                Status.FAILED,
-                                ErrorCategory.BUDGET,
-                                Usage(),
-                                Decimal(0),
-                                "",
-                                tell=False,
-                                source="",
-                            )
-                            raise
-                        # (b) Any other refusal of the guard -- the row was
-                        # reserved already, or is no longer prepared: a person
-                        # or another worker has it. The row is not ours to
-                        # end; the refusal is retryable and the job runner
-                        # asks again after the wait it names.
-                        raise
-                    except Exception as error:
-                        # A fault of the guard: nothing was asked. The record says
-                        # so, and the fault is not hidden.
-                        self._end(
-                            call,
-                            None,
-                            Status.FAILED,
-                            ErrorCategory.INTERNAL,
-                            Usage(),
-                            Decimal(0),
-                            "",
-                            tell=False,
-                            source="",
-                        )
-                        self._fault(call, error)
-                        raise
+                    },
+                )
                 request = Request(
                     model=model,
                     messages=tuple(built),
@@ -798,12 +730,141 @@ class _Completer:
                 # 6. The answer of the accepted attempt.
                 if answer is not None:
                     return answer
+                if room == 1:
+                    break
         # The output stayed invalid: what the caller sees is the contract.
         assert call is not None  # the loop ran at least once
         error = refusal(problems)
         error.details["model_call_id"] = str(call.id)
         error.job_id = job_id
         raise error
+
+    def _refuse_accepted(self, operation, digest, job, job_id):
+        if job is None:
+            return
+        accepted_call = budget.accepted(operation, digest, job_id=job_id)
+        if accepted_call is not None:
+            raise ApiError(
+                RESULT_ACCEPTED,
+                RESULT_ACCEPTED_MESSAGE,
+                THROTTLED,
+                {"model_call_id": str(accepted_call.id)},
+                retryable=False,
+                job_id=job_id,
+            )
+
+    def _admit(self, *, job, job_id, operation, digest, images, offset, still_held, fields):
+        """One short transaction, after the limiter's place and before transport.
+
+        All admissions of a job serialize on its trip and job rows. A previous
+        transport may still settle while we hold these locks: check acceptance
+        again after counting, including on a counting refusal. If the count saw
+        a prepared row it cannot admit; if it saw a completed row, the second
+        accepted read sees its success. An operator's budget_accept decision
+        remains the only way to free a successful reserved result.
+        """
+        failure = None
+        with transaction.atomic():
+            if job is not None:
+                jobs.lock_admission(job)
+            if still_held is not None:
+                # The L5 callback takes the snapshot and acquisition fences.
+                # Its nested atomic blocks retain those locks until this
+                # transaction ends, rather than dropping them before reserve.
+                still_held(job)
+            try:
+                self._refuse_accepted(operation, digest, job, job_id)
+                if isinstance(self.guard, budget.BudgetGuard):
+                    # Counting can settle an expired prepared row. Take the
+                    # ledger before touching such rows, in the same order as
+                    # reserve/settle and the operator's budget commands.
+                    budget._locked()
+                try:
+                    first, room = self._counted(operation, digest, job, job_id, images)
+                except ApiError:
+                    self._refuse_accepted(operation, digest, job, job_id)
+                    raise
+                self._refuse_accepted(operation, digest, job, job_id)
+                if job is None:
+                    first += offset
+                    room -= offset
+                call = self._reserve_row(fields, first, job_id, images)
+            except Exception as error:
+                # Commit the existing audit/expired-attempt settlements on a
+                # refusal. No transport is possible on this exit.
+                failure = error
+            else:
+                if operation == "l5_plan" and still_held is not None:
+                    # Reservation may itself wait for the ledger lock. A
+                    # lease can expire even while its row is locked. Abort
+                    # outside the refusal handler to roll back the new row
+                    # AND the reservation if the final fence no longer holds.
+                    still_held(job)
+        if failure is not None:
+            raise failure
+        return call, room
+
+    def _reserve_row(self, fields, attempt, job_id, images):
+        """Create the prepared row and reserve inside the admission transaction."""
+        try:
+            # Isolate a uniqueness refusal from the admission transaction.
+            with transaction.atomic():
+                call = ModelCall.objects.create(attempt=attempt, **fields)
+        except IntegrityError:
+            raise ApiError(
+                ATTEMPT_UNDERWAY,
+                ATTEMPT_UNDERWAY_MESSAGE,
+                THROTTLED,
+                {
+                    "attempt": attempt,
+                    "retry_after_seconds": self._attempt_timeout(images),
+                },
+                retryable=True,
+                job_id=job_id,
+            ) from None
+        # 3. The guard reserves inside the admission transaction.
+        if self.guard is not None:
+            try:
+                self.guard.reserve(call)
+            except ApiError as error:
+                if error.code in (budget.EXHAUSTED, budget.FROZEN):
+                    # Over before anything was asked: the record says so. The
+                    # guard refused it and needs no settlement.
+                    self._end(
+                        call,
+                        None,
+                        Status.FAILED,
+                        ErrorCategory.BUDGET,
+                        Usage(),
+                        Decimal(0),
+                        "",
+                        tell=False,
+                        source="",
+                    )
+                    raise
+                # (b) Any other refusal of the guard -- the row was
+                # reserved already, or is no longer prepared: a person
+                # or another worker has it. The row is not ours to
+                # end; the refusal is retryable and the job runner
+                # asks again after the wait it names.
+                raise
+            except Exception as error:
+                # A fault of the guard: nothing was asked. The record says
+                # so, and the fault is not hidden.
+                self._end(
+                    call,
+                    None,
+                    Status.FAILED,
+                    ErrorCategory.INTERNAL,
+                    Usage(),
+                    Decimal(0),
+                    "",
+                    tell=False,
+                    source="",
+                )
+                self._fault(call, error)
+                raise
+        return call
 
     def _attempt_timeout(self, images: bool) -> float:
         """How long the transport may take for one attempt of this call: its
@@ -1135,6 +1196,7 @@ class _Completer:
             duration=response.duration_ms,
             provider=provider,
             source=source,
+            response_hash=runtime.response_digest(data) if call.operation == "l5_plan" else "",
         )
         return (
             Answer(
@@ -1168,6 +1230,7 @@ class _Completer:
         provider: Decimal | None = None,
         source: str = "unknown",
         never_started: bool = False,
+        response_hash: str = "",
     ) -> bool:
         """5. The settlement: one statement, then the guard -- written once.
         The statement holds to the row it saw (``status=prepared``, and with
@@ -1190,6 +1253,7 @@ class _Completer:
         fields: dict[str, Any] = {
             "status": status,
             "error_category": category,
+            "response_digest": response_hash,
             "input_tokens": usage.input_tokens,
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.reasoning_tokens,

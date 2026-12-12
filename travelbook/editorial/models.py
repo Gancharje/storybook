@@ -101,3 +101,138 @@ class Correction(models.Model):
         if not self._state.adding:
             raise RuntimeError("An editorial correction is written once.")
         super().save(*args, **kwargs)
+
+
+# These fields, together with the snapshot FK, are the complete job/result
+# identity. The hash of their canonical representation is unique in the DB.
+PLAN_IDENTITY_FIELDS = (
+    "snapshot_version",
+    "snapshot_digest",
+    "corpus_generation",
+    "snapshot_schema_version",
+    "revision",
+    "model_id",
+    "prompt_version",
+    "schema_digest",
+    "config_version",
+    "assembly_version",
+    "output_tokens",
+    "response_format",
+    "execution_mode",
+    "request_digest",
+)
+
+
+class EditorialPlan(models.Model):
+    """Accepted structure only; not a finding of factual or literary quality."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    snapshot = models.ForeignKey(KnowledgeSnapshot, on_delete=models.CASCADE)
+    snapshot_version = models.PositiveBigIntegerField()
+    snapshot_digest = models.CharField(max_length=64)
+    corpus_generation = models.PositiveBigIntegerField()
+    snapshot_schema_version = models.PositiveIntegerField()
+    revision = models.PositiveIntegerField()
+    model_id = models.CharField(max_length=128)
+    prompt_version = models.CharField(max_length=64)
+    schema_digest = models.CharField(max_length=64)
+    config_version = models.CharField(max_length=64)
+    assembly_version = models.CharField(max_length=64)
+    output_tokens = models.PositiveIntegerField()
+    response_format = models.JSONField(null=True)
+    execution_mode = models.CharField(max_length=7)
+    request_digest = models.CharField(max_length=64)
+    input_hash = models.CharField(max_length=64, unique=True)
+    model_call_ids = models.JSONField()
+    structural_status = models.CharField(max_length=8, default="accepted")
+    acceptance_limit = models.TextField()
+    # The complete accepted output is immutable. Unit rows mirror its ordered
+    # entries; the database checks their positions and content on INSERT.
+    document = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(structural_status="accepted"),
+                name="editorial_plan_structural",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    snapshot_version__gte=1,
+                    snapshot_schema_version__gte=1,
+                    revision__gte=1,
+                    output_tokens__gte=1,
+                ),
+                name="editorial_plan_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(execution_mode__in=("offline", "live")),
+                name="editorial_plan_execution_mode",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    snapshot_digest__regex=r"^[0-9a-f]{64}$",
+                    prompt_version__regex=r"^[0-9a-f]{64}$",
+                    schema_digest__regex=r"^[0-9a-f]{64}$",
+                    config_version__regex=r"^[0-9a-f]{64}$",
+                    request_digest__regex=r"^[0-9a-f]{64}$",
+                    input_hash__regex=r"^[0-9a-f]{64}$",
+                ),
+                name="editorial_plan_hashes",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("document", "object")
+                & db.json_is("model_call_ids", "array")
+                & db.json_has_at_least("model_call_ids", 1),
+                name="editorial_plan_json",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Editorial plan {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial plan is written once.")
+        super().save(*args, **kwargs)
+
+    @property
+    def identity(self):
+        return {
+            "snapshot_id": str(self.snapshot_id),
+            **{name: getattr(self, name) for name in PLAN_IDENTITY_FIELDS},
+        }
+
+
+class EditorialUnit(models.Model):
+    """A unit's immutable position, local ID and complete text specifications."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    plan = models.ForeignKey(EditorialPlan, on_delete=models.CASCADE, related_name="units")
+    position = models.PositiveIntegerField()
+    local_id = models.CharField(max_length=100)
+    document = models.JSONField()
+
+    class Meta:
+        ordering = ["position"]
+        constraints = [
+            models.UniqueConstraint(fields=["plan", "position"], name="editorial_unit_position"),
+            models.UniqueConstraint(fields=["plan", "local_id"], name="editorial_unit_local_id"),
+            models.CheckConstraint(
+                condition=models.Q(local_id__regex=r"^[A-Za-z0-9_-]{1,100}$"),
+                name="editorial_unit_id",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("document", "object"), name="editorial_unit_json"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Editorial unit {self.local_id} of {self.plan_id}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("An editorial unit is written once.")
+        super().save(*args, **kwargs)

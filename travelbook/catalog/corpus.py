@@ -4,13 +4,14 @@ from travelbook.catalog.models import ComponentRequest
 from travelbook.catalog.services import PAYLOAD_REFS
 
 
-def _payload_refs(value, key=None):
+def payload_refs(value, key=None):
+    """The typed references of a component payload, not arbitrary strings."""
     if isinstance(value, dict):
         for name, item in value.items():
-            yield from _payload_refs(item, name)
+            yield from payload_refs(item, name)
     elif isinstance(value, list):
         for item in value:
-            yield from _payload_refs(item, key)
+            yield from payload_refs(item, key)
     elif key in PAYLOAD_REFS and isinstance(value, str):
         yield value
 
@@ -55,7 +56,7 @@ def requests(trip) -> list[dict]:
                     row.scope_ref,
                     *row.source_refs,
                     *row.dependencies,
-                    *_payload_refs(row.payload),
+                    *payload_refs(row.payload),
                 ],
                 "_issue": issue,
             }

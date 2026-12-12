@@ -11,7 +11,7 @@ from travelbook.gateway.models import ErrorCategory, ModelCall, Status
 from travelbook.gateway.transport import CATEGORIES
 from travelbook.jobs.models import Job
 
-# The columns the contract of PR-06 names, and no other.
+# The columns the contract of PR-06 names, with later explicit additions.
 THE_COLUMNS = {
     "id",
     "job",
@@ -42,6 +42,8 @@ THE_COLUMNS = {
     "stage",
     "reserved_at",
     "settled_at",
+    # PR-16: a hash of the accepted JSON response, never the response itself.
+    "response_digest",
 }
 
 # What may hold text: fixed vocabularies, ids, digests, versions -- and one
@@ -59,6 +61,7 @@ TEXT_COLUMNS = {
     "error_category",
     "cost_source",
     "price_snapshot",
+    "response_digest",
 }
 
 
@@ -127,6 +130,15 @@ def test_the_states_a_row_may_have():
         actual_cost_usd=Decimal("0.00000002"),
     )
     assert succeeded.error_category == ""
+    assert succeeded.response_digest == ""
+
+    # PR-16: only a canonical digest of a successful response may be stored.
+    bound = ModelCall.objects.create(
+        **{**fields(), "operation": "l5_plan"},
+        status=Status.SUCCEEDED,
+        response_digest="d" * 64,
+    )
+    assert bound.response_digest == "d" * 64
 
     failed = ModelCall.objects.create(
         **fields(), status=Status.FAILED, error_category=ErrorCategory.REFUSED, actual_cost_usd=0
@@ -183,6 +195,23 @@ def test_the_states_a_row_may_have():
         ),
         ("gateway_call_actual_cost", {"actual_cost_usd": Decimal("0")}),
         ("gateway_call_fingerprint", {"request_fingerprint": "not-a-digest"}),
+        ("gateway_response_digest", {"response_digest": "d" * 64}),
+        (
+            "gateway_response_digest",
+            {"status": "succeeded", "response_digest": "not-a-digest"},
+        ),
+        (
+            "gateway_response_digest",
+            {"status": "succeeded", "response_digest": "D" * 64},
+        ),
+        (
+            "gateway_response_digest",
+            {
+                "status": "failed",
+                "error_category": "invalid_output",
+                "response_digest": "d" * 64,
+            },
+        ),
         ("gateway_call_prices", {"price_snapshot": []}),
         ("gateway_call_named", {"model": ""}),
         ("gateway_call_named", {"operation": ""}),

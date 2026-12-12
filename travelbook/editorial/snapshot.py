@@ -20,7 +20,8 @@ from travelbook.trips import corpus as trips
 from travelbook.trips import services as trip_services
 
 CONTEXT = str(TRIP_CONTEXT)
-SCHEMA_VERSION = 1
+# Version 2 includes the independently enumerated evidence targets.
+SCHEMA_VERSION = 2
 
 DIAGNOSTICS = {
     "missing_analysis": (
@@ -359,6 +360,12 @@ def project(trip) -> dict:
     # selectability. A diagnostic alone cannot represent its full contents.
     doc["evidence_content_hashes"] = {
         ident: _digest(edge) for ident, edge in sorted(kept["evidence_manifest"].items())
+    }
+    # Keep the owning reader's edge targets independently of the material
+    # lists. A hidden target can justify omission without exposing its words;
+    # a lost edge of a selectable target must not masquerade as an omission.
+    doc["evidence_targets"] = {
+        ident: edge["target_ref"] for ident, edge in sorted(kept["evidence_manifest"].items())
     }
     doc["knowledge_versions"] = kept["versions"]
     doc["topic_link_hashes"] = {link["ref"]: _digest(link) for link in kept["links"]}

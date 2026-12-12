@@ -6,3 +6,8 @@ class EditorialConfig(AppConfig):
 
     name = "travelbook.editorial"
     label = "editorial"
+
+    def ready(self):
+        from travelbook.editorial import l5_job
+
+        l5_job.register()
