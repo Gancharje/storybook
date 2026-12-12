@@ -93,7 +93,8 @@ def test_review_reclaim_authenticates_checkpoint_or_publication(
     reclaim(job, monkeypatch)
     original = runtime.text_budget
     monkeypatch.setattr(
-        runtime, "text_budget",
+        runtime,
+        "text_budget",
         lambda op: replace(original(op), context_tokens=1) if op == "l5_review" else original(op),
     )
     same, made = reviews.enqueue(draft_manuscript.trip, manuscript_id=draft_manuscript.pk)
@@ -131,12 +132,15 @@ def test_review_checkpoint_refuses_substitution(draft_manuscript, monkeypatch, d
     reclaim(job, monkeypatch)
     assert runner.execute(job.pk) == "failed"
     job.refresh_from_db()
-    assert job.error_code == {
-        "output": "invalid_response_digest",
-        "digest": "invalid_response_digest",
-        "call": "invalid_call_provenance",
-        "pending": "invalid_review_checkpoint",
-    }[damage]
+    assert (
+        job.error_code
+        == {
+            "output": "invalid_response_digest",
+            "digest": "invalid_response_digest",
+            "call": "invalid_call_provenance",
+            "pending": "invalid_review_checkpoint",
+        }[damage]
+    )
     assert len(script.requests) == calls(job).count() == 1
     assert not ManuscriptReview.objects.exists()
 
@@ -169,9 +173,14 @@ def test_review_no_fit_and_competing_unfinished_job_are_unpaid(draft_manuscript,
     first = queued(draft)
     identity = {**first.payload, "context_tokens": 999999}
     duplicate = Job.objects.create(
-        trip=draft.trip, revision=first.revision, operation=first.operation,
-        input_hash=jobs.input_hash(identity), prompt_version=first.prompt_version,
-        config_version=first.config_version, payload=identity, max_attempts=3,
+        trip=draft.trip,
+        revision=first.revision,
+        operation=first.operation,
+        input_hash=jobs.input_hash(identity),
+        prompt_version=first.prompt_version,
+        config_version=first.config_version,
+        payload=identity,
+        max_attempts=3,
     )
     script = Scripted()
     scripted_handler(monkeypatch, script)
@@ -180,7 +189,8 @@ def test_review_no_fit_and_competing_unfinished_job_are_unpaid(draft_manuscript,
     assert duplicate.error_code == "busy"
     original = runtime.text_budget
     monkeypatch.setattr(
-        runtime, "text_budget",
+        runtime,
+        "text_budget",
         lambda op: replace(original(op), context_tokens=1) if op == "l5_review" else original(op),
     )
     assert runner.execute(first.pk) == "failed"
@@ -291,9 +301,11 @@ def test_rewrite_preflights_prospective_review_before_purchase(draft_manuscript,
     prompt = l5_review.build_prompt(draft)
     size = runtime.check_text_request(prompt, response_format=l5_review.REQUEST_FORMAT)
     monkeypatch.setattr(
-        runtime, "text_budget",
-        lambda op: replace(original(op), context_tokens=size + 1024)
-        if op == "l5_review" else original(op),
+        runtime,
+        "text_budget",
+        lambda op: (
+            replace(original(op), context_tokens=size + 1024) if op == "l5_review" else original(op)
+        ),
     )
     assert runner.execute(job.pk) == "succeeded"
     job.refresh_from_db()
@@ -421,7 +433,8 @@ def test_rewrite_rechecks_future_review_capacity_after_enqueue(draft_manuscript,
     allowance = RewriteAllowance.objects.get()
     original = runtime.text_budget
     monkeypatch.setattr(
-        runtime, "text_budget",
+        runtime,
+        "text_budget",
         lambda op: replace(original(op), context_tokens=1) if op == "l5_review" else original(op),
     )
     assert runner.execute(rewrite.pk) == "failed"
