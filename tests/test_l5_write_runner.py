@@ -19,8 +19,8 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
-from tests.test_l5_plan_runner import WorkerDied, no_broker as no_broker
-from tests.test_l5_plan_runner import reclaim, reply, scripted_handler
+from tests.test_l5_plan_runner import WorkerDied, reclaim, reply, scripted_handler
+from tests.test_l5_plan_runner import no_broker as no_broker
 from travelbook.catalog.models import Component, ComponentRequest
 from travelbook.editorial import l5_write, l5_write_job, l5_write_validation, manuscripts, plans
 from travelbook.editorial.models import Manuscript, ManuscriptBlock
@@ -173,7 +173,9 @@ def test_tampered_prefix_refused_before_any_new_payment(writing, monkeypatch, da
     assert runner.execute(job.pk, token="reclaimer") == "failed"
     job.refresh_from_db()
     assert job.error_code in {
-        "invalid_write_checkpoint", "invalid_call_provenance", "invalid_response_digest"
+        "invalid_write_checkpoint",
+        "invalid_call_provenance",
+        "invalid_response_digest",
     }
     assert len(script.requests) == calls(job).count() == paid() == 1
     no_publication()
@@ -267,9 +269,11 @@ def test_same_revision_corpus_mutation_refuses_late_work(writing, monkeypatch, w
 
         monkeypatch.setattr(manuscripts, "publish", stale)
     assert runner.execute(job.pk) == "stale"
-    assert len(script.requests) == paid() == {
-        "limiter": 0, "payment": 1, "before_publication": 2
-    }[when]
+    assert (
+        len(script.requests)
+        == paid()
+        == {"limiter": 0, "payment": 1, "before_publication": 2}[when]
+    )
     if when == "limiter":
         assert not calls(job).exists()
     no_publication()
@@ -320,9 +324,13 @@ def test_competing_jobs_wait_and_duplicate_delivery_reuses(writing, monkeypatch)
     # A legacy/full audit payload produces another job for the same accepted input.
     identity = manuscripts.identity_of(plan)
     duplicate = Job.objects.create(
-        trip=trip, revision=plan.revision, operation="l5_write",
-        input_hash=jobs.input_hash(identity), payload=identity,
-        prompt_version=identity["prompt_version"], config_version=identity["config_version"],
+        trip=trip,
+        revision=plan.revision,
+        operation="l5_write",
+        input_hash=jobs.input_hash(identity),
+        payload=identity,
+        prompt_version=identity["prompt_version"],
+        config_version=identity["config_version"],
         max_attempts=3,
     )
     entered, release = Event(), Event()
@@ -403,7 +411,10 @@ def test_settlement_between_count_reads_cannot_buy_same_unit_again(writing, monk
     def pay():
         with l5_write.request_frame():
             return predecessor(
-                prepared_unit.prompt, trip=trip, job=old, schema="l5_write",
+                prepared_unit.prompt,
+                trip=trip,
+                job=old,
+                schema="l5_write",
                 still_held=lambda acquisition: manuscripts.before_attempt(
                     acquisition, job.payload, prepared_unit
                 ),

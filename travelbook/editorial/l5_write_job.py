@@ -36,8 +36,8 @@ def handler(job: Job):
         if not unit.payment_ready:
             raise RuntimeError("The writing handler received a unit not ready for payment.")
 
-        def still_held(acquisition):
-            manuscripts.before_attempt(acquisition, identity, unit)
+        def still_held(acquisition, _unit=unit):
+            manuscripts.before_attempt(acquisition, identity, _unit)
 
         with l5_write.request_frame():
             answer = runtime.default_completer()(
@@ -45,8 +45,8 @@ def handler(job: Job):
                 trip=job.trip,
                 job=job,
                 schema=l5_write.SCHEMA,
-                validate=lambda output: l5_write_validation.problems(
-                    plan, unit.unit_ref, output, band_pin=unit.band_pin
+                validate=lambda output, _plan=plan, _ref=unit.unit_ref, _pin=unit.band_pin: (
+                    l5_write_validation.problems(_plan, _ref, output, band_pin=_pin)
                 ),
                 still_held=still_held,
             )

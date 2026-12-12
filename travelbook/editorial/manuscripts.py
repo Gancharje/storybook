@@ -250,7 +250,8 @@ def _fences(job, identity):
             or row.prompt_version != identity["prompt_version"]
             or row.config_version != identity["config_version"]
             or row.revision != identity["revision"]
-            or set(identity) not in (set(current_identity), set(accepted_identity(current_identity)))
+            or set(identity)
+            not in (set(current_identity), set(accepted_identity(current_identity)))
             or accepted_identity(current_identity) != accepted_identity(identity)
         ):
             raise conflict("The job does not name this manuscript input.")
