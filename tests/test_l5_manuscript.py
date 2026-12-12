@@ -157,7 +157,11 @@ def reviewed(manuscript, output=None):
     if output is None:
         output = {"issues": [], "summary": "Synthetic clear review."}
     job, identity, prompt, result = settle_review(manuscript, output)
-    return reviews.publish(job, identity, prompt, result.data, result.model_call_id)
+    record = reviews.publish(job, identity, prompt, result.data, result.model_call_id)
+    # This helper drives the services directly, not the successor loop.
+    # Finish the acquisition as the runner would before reviewing a replacement.
+    assert runner.finish(job, {"review_id": str(record.pk)}) == "succeeded"
+    return record
 
 
 def test_publication_is_atomic_ordered_and_keeps_raw_response(writing_job):
