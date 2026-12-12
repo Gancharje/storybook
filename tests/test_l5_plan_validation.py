@@ -121,11 +121,7 @@ def rich():
                 "topic",
                 "topic:food",
                 ["asset:p0"],
-                [
-                    text_spec(
-                        "caption", "T04", "caption", "asset:p0", "unit:a_photo", ["asset:p0"]
-                    )
-                ],
+                [text_spec("caption", "T04", "caption", "asset:p0", "unit:a_photo", ["asset:p0"])],
                 visuals=["request:photo"],
                 protected=["asset:p0"],
             ),

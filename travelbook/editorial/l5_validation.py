@@ -161,11 +161,11 @@ class _PlanCheck:
             elif ident.startswith("topic:"):
                 if unit["scope_ref"] == ident and (visuals or unit["texts"]):
                     self.covered.add(ident)
-            elif ident.startswith("object:"):
-                if any(text["subject_ref"] == ident for text in unit["texts"]) or any(
-                    visual["subject_ref"] == ident for visual in visuals
-                ):
-                    self.covered.add(ident)
+            elif ident.startswith("object:") and (
+                any(text["subject_ref"] == ident for text in unit["texts"])
+                or any(visual["subject_ref"] == ident for visual in visuals)
+            ):
+                self.covered.add(ident)
 
     def unit(self, unit, path):
         self.select(unit["scope_ref"], f"{path}.scope_ref", local=True)
