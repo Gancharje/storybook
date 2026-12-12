@@ -19,6 +19,11 @@ from travelbook.gateway import runtime
 from travelbook.jobs import services as jobs
 
 
+def current(manuscript):
+    """Return the latest authenticated review of this exact manuscript version."""
+    return lineage.current_review(manuscript)
+
+
 @transaction.atomic(durable=True)
 def publish(job, identity, prompt, output, model_call_id):
     """Keep only an exact, settled review of the still-current draft."""
