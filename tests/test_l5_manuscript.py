@@ -20,6 +20,7 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
 from travelbook.catalog import corpus as catalog_corpus
+from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest
 from travelbook.core import refs
@@ -577,5 +578,68 @@ def test_populated_manuscript_migration_round_trip(writing_job):
         call_command("migrate", "editorial", "0006_generation", verbosity=0)
     assert not Manuscript.objects.exists()
     assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+def test_catalog_operational_transitions_preserve_current_plan(writing_job):
+    trip, kept, plan = writing_job
+    ids = [
+        row["ref"].split(":")[1]
+        for row in kept.document["available_component_requests"]
+    ]
+    request = ComponentRequest.objects.filter(
+        pk__in=ids, status="candidate", activation=None, revision__number=plan.revision
+    ).first()
+    assert request is not None
+    revision = plan.revision
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
+    attempt = lifecycle.transition(trip, request.pk, "queued", expected_revision=revision)
+    lifecycle.transition(
+        trip, request.pk, "failed", expected_revision=revision, attempt_id=attempt.pk
+    )
+    lifecycle.transition(trip, request.pk, "queued", expected_revision=revision)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    lifecycle.transition(trip, request.pk, "excluded", expected_revision=revision)
+    assert snapshot.current(trip) is None
+    assert plans.current(trip) is None
+    lifecycle.reactivate(trip.owner, trip.pk, request.pk, expected_revision=revision)
+    restored = snapshot.materialize(trip)
+    assert restored.corpus_generation > kept.corpus_generation
+    assert restored.pk != kept.pk
+
+
+def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    block = manuscript.blocks.get()
+    component_id = block.component_id
+    request_id = block.component.request_id
+    before = (
+        Manuscript.objects.values().get(pk=manuscript.pk),
+        ManuscriptBlock.objects.values().get(pk=block.pk),
+        Component.objects.values().get(pk=component_id),
+        ComponentRequest.objects.values().get(pk=request_id),
+    )
+
+    def assert_preserved():
+        assert before == (
+            Manuscript.objects.values().get(pk=manuscript.pk),
+            ManuscriptBlock.objects.values().get(pk=block.pk),
+            Component.objects.values().get(pk=component_id),
+            ComponentRequest.objects.values().get(pk=request_id),
+        )
+
+    try:
+        call_command("migrate", "catalog", "0001_initial", verbosity=0)
+        assert_preserved()
+        call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
+        assert_preserved()
+        call_command("migrate", "catalog", "0001_initial", verbosity=0)
+        assert_preserved()
+    finally:
+        call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
+    assert_preserved()
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

@@ -1,0 +1,308 @@
+"""Server-only lifecycle operations. Every mutation holds the trip/revision lock."""
+
+from __future__ import annotations
+
+import hashlib
+from io import BytesIO
+
+from django.conf import settings
+from django.db import transaction
+from PIL import Image, UnidentifiedImageError
+
+from travelbook.catalog import capabilities, services
+from travelbook.catalog.models import (
+    Component,
+    ComponentRequest,
+    LifecycleEvent,
+    Origin,
+    ProductionRecord,
+    Replacement,
+    RequestStatus,
+    ReviewStatus,
+)
+from travelbook.core import provenance
+from travelbook.core.errors import conflict, not_found, unprocessable
+from travelbook.core.storage import LocalStorage
+from travelbook.core.text import unstorable
+from travelbook.trips import corpus as trip_corpus
+from travelbook.trips import services as trips
+
+# The complete owner-approved matrix. Same-state writes are not transitions.
+TRANSITIONS = frozenset(
+    {
+        ("candidate", "approved"),
+        ("candidate", "excluded"),
+        ("approved", "queued"),
+        ("approved", "excluded"),
+        ("queued", "ready"),
+        ("queued", "failed"),
+        ("queued", "excluded"),
+        ("ready", "excluded"),
+        ("failed", "queued"),
+        ("failed", "excluded"),
+        ("excluded", "candidate"),
+    }
+)
+
+
+def permits(before: str, after: str) -> bool:
+    return (before, after) in TRANSITIONS
+
+
+def _locked(trip, request_id, expected_revision):
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    try:
+        return ComponentRequest.objects.select_for_update().get(
+            pk=request_id, trip_id=trip.pk, revision_id=revision.pk
+        )
+    except ComponentRequest.DoesNotExist:
+        raise not_found() from None
+
+
+def _last(request):
+    return request.events.order_by("-sequence").first()
+
+
+def _queued(request, attempt_id):
+    attempt = _last(request)
+    if (
+        request.status != RequestStatus.QUEUED
+        or attempt is None
+        or attempt.after != RequestStatus.QUEUED
+        or attempt.pk != attempt_id
+    ):
+        raise conflict("This production attempt is no longer current.")
+    return attempt
+
+
+def _move(trip, request, after, *, attempt=None):
+    if not permits(request.status, after):
+        raise conflict("This component lifecycle transition is not permitted.")
+    previous = _last(request)
+    before = request.status
+    event = LifecycleEvent.objects.create(
+        request=request,
+        before=before,
+        after=after,
+        sequence=1 if previous is None else previous.sequence + 1,
+        attempt=attempt,
+    )
+    request.status = after
+    request.save(update_fields=["status", "updated_at"])
+    if (before == RequestStatus.EXCLUDED or after == RequestStatus.EXCLUDED) and not (
+        request.producer == "L5" and request.type.startswith("T")
+    ):
+        trip_corpus.changed(trip)
+    return event
+
+
+@transaction.atomic
+def transition(trip, request_id, after, *, expected_revision, attempt_id=None):
+    """Ordinary server transitions; ready and reactivation have dedicated admission."""
+    request = _locked(trip, request_id, expected_revision)
+    if after in (RequestStatus.READY, RequestStatus.CANDIDATE):
+        raise conflict("Use the dedicated content or owner admission.")
+    if not permits(request.status, after):
+        raise conflict("This component lifecycle transition is not permitted.")
+    if after in (RequestStatus.APPROVED, RequestStatus.QUEUED):
+        if request.activation is not None:
+            raise conflict("The request is conditional.")
+        if Replacement.objects.filter(predecessor=request).exists():
+            raise conflict("This request has a successor.")
+    attempt = None
+    if after == RequestStatus.FAILED:
+        attempt = _queued(request, attempt_id)
+    elif request.status == RequestStatus.QUEUED:
+        attempt = _last(request)
+    return _move(trip, request, after, attempt=attempt)
+
+
+@transaction.atomic
+def reactivate(user, trip_id, request_id, *, expected_revision):
+    """An authenticated owner explicitly restores an excluded request to candidate."""
+    trip = trips.get_trip(user, trip_id)
+    request = _locked(trip, request_id, expected_revision)
+    if Replacement.objects.filter(predecessor=request).exists():
+        raise conflict("A successor already represents this request.")
+    return _move(trip, request, RequestStatus.CANDIDATE)
+
+
+@transaction.atomic
+def replace_excluded(user, trip_id, request_id, *, expected_revision):
+    """Copy the exact immutable specification to a fresh request, never move its content."""
+    trip = trips.get_trip(user, trip_id)
+    request = _locked(trip, request_id, expected_revision)
+    if (
+        request.status != RequestStatus.EXCLUDED
+        or not Component.objects.filter(request=request).exists()
+        or Replacement.objects.filter(predecessor=request).exists()
+        or request.producer == "L5"
+    ):
+        raise conflict("This request cannot be replaced.")
+    # L5 replacements remain the editorial publication/rewrite service's work.
+    fields = (
+        "trip_id", "revision_id", "producer", "type", "role", "subject_ref",
+        "scope_ref", "source_refs", "payload", "description", "visual_constraints",
+        "priority", "activation", "dependencies", "allowed_representation",
+        "variant", "spec_version",
+    )
+    successor = ComponentRequest.objects.create(
+        **{name: getattr(request, name) for name in fields}, status=RequestStatus.CANDIDATE
+    )
+    Replacement.objects.create(predecessor=request, successor=successor)
+    trip_corpus.changed(trip)
+    return successor
+
+
+def _invalid():
+    return unprocessable("invalid_component", "The actual component content is invalid.")
+
+
+def _measure(data, component_type):
+    """Measure decoded raster bytes rather than accepting producer geometry or paths."""
+    if not isinstance(data, bytes) or not data:
+        raise _invalid()
+    formats = {"PNG": "png", "JPEG": "jpg", "WEBP": "webp"}
+    try:
+        with Image.open(BytesIO(data)) as probe:
+            suffix = formats.get(probe.format)
+            if suffix is None or getattr(probe, "n_frames", 1) != 1:
+                raise _invalid()
+            probe.verify()
+        with Image.open(BytesIO(data)) as image:
+            image.load()
+            width, height = image.size
+            if width < 1 or height < 1:
+                raise _invalid()
+            low, high = image.convert("RGBA").getchannel("A").getextrema()
+            alpha = low < 255 and high > 0
+            if high == 0 or (component_type == "V02" and (suffix != "png" or not alpha)):
+                raise _invalid()
+    except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
+        raise _invalid() from None
+    return suffix, {"width": width, "height": height, "alpha": alpha}
+
+
+def _identity(trip, request, origin, production_version, configuration_hash, evidence_hashes):
+    """The materialization owner supplies validated evidence closure and effective configuration.
+
+    Batch C owns semantic evidence validation; these hashes are server-only inputs.
+    """
+    return capabilities.cache_identity(
+        trip_id=trip.pk,
+        revision=request.revision.number,
+        corpus_generation=trip_corpus.generation(trip),
+        component_type=request.type,
+        role=request.role,
+        origin=origin,
+        subject_ref=request.subject_ref,
+        scope_ref=request.scope_ref,
+        payload=request.payload,
+        description=request.description,
+        visual_constraints=request.visual_constraints,
+        allowed_representation=request.allowed_representation,
+        source_refs=tuple(request.source_refs),
+        dependencies=tuple(request.dependencies),
+        evidence_hashes=evidence_hashes,
+        production_version=production_version,
+        configuration_hash=configuration_hash,
+    )
+
+
+def complete(
+    trip,
+    request_id,
+    *,
+    attempt_id,
+    expected_revision,
+    origin,
+    data,
+    production_version,
+    configuration_hash,
+    evidence_hashes,
+    provenance_value,
+):
+    """Validate actual bytes/text and publish once; review is independently pending.
+
+    Trusted server producer only. No provider or client file keys, geometry,
+    status, cache keys or review decisions are accepted by this service.
+    """
+    storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+    written = None
+    try:
+        with transaction.atomic():
+            request = _locked(trip, request_id, expected_revision)
+            attempt = _queued(request, attempt_id)
+            if request.activation is not None or not capabilities.allows_origin(request.type, origin):
+                raise _invalid()
+            if (
+                not isinstance(production_version, str)
+                or not production_version.strip()
+                or len(production_version) > 100
+                or unstorable(production_version)
+                or provenance.problems(provenance_value)
+                or provenance_value.get("producer") != request.producer
+            ):
+                raise _invalid()
+            key = _identity(
+                trip, request, origin, production_version, configuration_hash, evidence_hashes
+            )
+            existing = Component.objects.select_for_update().filter(request=request).first()
+            if origin == Origin.TEXT:
+                if services.text_problems(data) or data != request.payload.get("text"):
+                    raise _invalid()
+                digest = services.hash_text(data)
+                if existing is not None:
+                    if (
+                        existing.origin != origin
+                        or existing.text != data
+                        or existing.content_hash != digest
+                        or existing.provenance != provenance_value
+                        or not existing.active
+                        or existing.review_status == ReviewStatus.REJECTED
+                    ):
+                        raise conflict("Existing content cannot be overwritten.")
+                    component = existing
+                else:
+                    component = Component.objects.create(
+                        request=request, type=request.type, role=request.role,
+                        subject_ref=request.subject_ref, origin=origin, text=data,
+                        content_hash=digest, provenance=dict(provenance_value),
+                        review_status=ReviewStatus.PENDING,
+                    )
+            else:
+                suffix, geometry = _measure(data, request.type)
+                digest = hashlib.sha256(data).hexdigest()
+                if existing is not None:
+                    if (
+                        existing.origin != origin
+                        or existing.content_hash != digest
+                        or existing.geometry != geometry
+                        or existing.provenance != provenance_value
+                        or not existing.active
+                        or existing.review_status == ReviewStatus.REJECTED
+                        or not ProductionRecord.objects.filter(component=existing).exists()
+                    ):
+                        raise conflict("Existing content cannot be overwritten.")
+                    with storage.open(existing.file_key) as stored:
+                        if stored.read() != data:
+                            raise _invalid()
+                    component = existing
+                else:
+                    written = storage.save(trip.pk, "art", data, suffix)
+                    component = Component.objects.create(
+                        request=request, type=request.type, role=request.role,
+                        subject_ref=request.subject_ref, origin=origin, file_key=written,
+                        geometry=geometry, content_hash=digest,
+                        provenance=dict(provenance_value), review_status=ReviewStatus.PENDING,
+                    )
+            ProductionRecord.objects.create(
+                component=component, attempt=attempt, cache_key=key,
+                production_version=production_version, configuration_hash=configuration_hash,
+            )
+            _move(trip, request, RequestStatus.READY, attempt=attempt)
+            return component
+    except Exception:
+        if written is not None:
+            storage.delete(written)
+        raise

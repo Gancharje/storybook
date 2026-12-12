@@ -218,3 +218,71 @@ class Component(models.Model):
 
     def __str__(self) -> str:
         return f"{self.type} {self.role} ({self.origin})"
+
+
+class LifecycleEvent(models.Model):
+    """Append-only transition; the queued event's ID identifies a production attempt."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request = models.ForeignKey(ComponentRequest, on_delete=models.CASCADE, related_name="events")
+    before = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
+    after = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
+    sequence = models.PositiveIntegerField()
+    attempt = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "sequence"], name="catalog_event_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(before__in=RequestStatus.values, after__in=RequestStatus.values),
+                name="catalog_event_states",
+            ),
+        ]
+
+
+class Replacement(models.Model):
+    """A successor never reuses or overwrites the predecessor's OneToOne content."""
+
+    predecessor = models.OneToOneField(
+        ComponentRequest, on_delete=models.CASCADE, related_name="replacement"
+    )
+    successor = models.OneToOneField(
+        ComponentRequest, on_delete=models.CASCADE, related_name="replaces"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(predecessor=models.F("successor")),
+                name="catalog_distinct_replacement",
+            ),
+        ]
+
+
+class ProductionRecord(models.Model):
+    """A separate immutable validation record; absence denotes unvalidated legacy content.
+
+    Keeping this outside Component preserves existing manuscript links and their
+    immutability trigger. The key is scoped to the production input, not a path.
+    """
+
+    component = models.ForeignKey(
+        Component, on_delete=models.CASCADE, related_name="productions"
+    )
+    attempt = models.OneToOneField(LifecycleEvent, on_delete=models.CASCADE)
+    cache_key = models.CharField(max_length=HASH_LENGTH, db_index=True)
+    production_version = models.CharField(max_length=100)
+    configuration_hash = models.CharField(max_length=HASH_LENGTH)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(cache_key__regex=r"^[0-9a-f]{64}$")
+                & models.Q(configuration_hash__regex=r"^[0-9a-f]{64}$")
+                & ~models.Q(production_version=""),
+                name="catalog_production_identity",
+            ),
+        ]
