@@ -59,9 +59,10 @@ def unchanged_blockers(parent, replacement, previous):
             elif local is None:
                 unchanged = before.get(unit) == after.get(unit)
             else:
-                def located(units):
+
+                def located(units, _unit=unit, _local=local):
                     return next(
-                        (b for b in units.get(unit, []) if b["spec_local_id"] == local), None
+                        (b for b in units.get(_unit, []) if b["spec_local_id"] == _local), None
                     )
 
                 unchanged = located(before) == located(after)
@@ -133,8 +134,10 @@ def allowance_of(plan, identity):
         or allowance.review.manuscript_id != allowance.generation_id
         or not allowance.review.acceptance["blocked"]
         or pin(allowance) != pinned
-        or allowance.writing_identity != {
-            key: value for key, value in identity.items()
+        or allowance.writing_identity
+        != {
+            key: value
+            for key, value in identity.items()
             if key not in ("context_tokens", "repair_bytes")
         }
     ):
@@ -184,9 +187,12 @@ def protected_rewrite_problems(plan, rewrite, output):
         }
         anchored = sources | originals | {spec["subject_ref"], spec["scope_ref"]}
         for protected in check.protected:
-            if protected.startswith("memory:") and protected in unit["source_refs"]:
-                if originals.intersection(writing._original_refs(check, protected)):
-                    anchored.add(protected)
+            if (
+                protected.startswith("memory:")
+                and protected in unit["source_refs"]
+                and originals.intersection(writing._original_refs(check, protected))
+            ):
+                anchored.add(protected)
         if not anchored.intersection(check.protected):
             continue
         if any(row.get("text_spec_local_id") in (None, local) for row in findings):

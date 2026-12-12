@@ -69,9 +69,7 @@ def test_review_authenticates_exact_version_and_unlocks_only_clear_draft(draft_m
         prompt, schema="l5_review", response_format=l5_review.REQUEST_FORMAT
     )
     with pytest.raises(ApiError) as caught:
-        reviews.publish(
-            job, identity, prompt, critical(draft), result.model_call_id
-        )
+        reviews.publish(job, identity, prompt, critical(draft), result.model_call_id)
     assert caught.value.code == "invalid_response_digest"
     assert not ManuscriptReview.objects.exists()
     record = reviews.publish(job, identity, prompt, result.data, result.model_call_id)
@@ -93,9 +91,9 @@ def rewrite(draft, record, monkeypatch, *, text):
     assert not made and again.pk == job.pk
     identity = job.payload
     content = manuscripts.rewrite_context(draft.plan, identity)
-    prepared = l5_write.preflight(
-        draft.plan, band_pin=manuscripts._pin(identity), rewrite=content
-    )[0]
+    prepared = l5_write.preflight(draft.plan, band_pin=manuscripts._pin(identity), rewrite=content)[
+        0
+    ]
     data = json.loads(prepared.prompt.user)
     assert data["rewrite"]["parent_units"] == l5_review._drafted_units(draft)
     assert data["rewrite"]["review"] == record.acceptance

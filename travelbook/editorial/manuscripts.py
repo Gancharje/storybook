@@ -373,9 +373,11 @@ def rewrite_context(plan, identity):
 @transaction.atomic
 def enqueue_rewrite(trip, *, review_id):
     """Spend the one automatic round before queueing, under the trip fence."""
-    review = ManuscriptReview.objects.filter(
-        pk=review_id, manuscript__trip=trip
-    ).select_related("manuscript__plan").first()
+    review = (
+        ManuscriptReview.objects.filter(pk=review_id, manuscript__trip=trip)
+        .select_related("manuscript__plan")
+        .first()
+    )
     if review is None:
         raise not_found()
     parent = review.manuscript
@@ -410,14 +412,15 @@ def enqueue_rewrite(trip, *, review_id):
         active = current(trip)
         if active is None or active.pk != parent.pk:
             raise conflict("The reviewed manuscript is no longer current.")
-        if accepted_identity(
-            identity_of(plan, band_pin=_pin(parent.identity), allowance=allowance)
-        ) != identity:
+        if (
+            accepted_identity(
+                identity_of(plan, band_pin=_pin(parent.identity), allowance=allowance)
+            )
+            != identity
+        ):
             raise conflict("The automatic rewrite execution identity changed.")
         # Whole-writing preflight includes the actual parent and findings.
-        l5_write.preflight(
-            plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity)
-        )
+        l5_write.preflight(plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity))
         return jobs.enqueue(
             trip,
             operation=l5_write.OPERATION,
@@ -583,9 +586,10 @@ def component_is_current(trip, *, request_id):
         manuscript = current(trip)
     except ApiError:
         return False
-    if manuscript is None or not manuscript.blocks.filter(
-        component__request_id=request_id
-    ).exists():
+    if (
+        manuscript is None
+        or not manuscript.blocks.filter(component__request_id=request_id).exists()
+    ):
         return False
     review = lineage.current_review(manuscript)
     return review is not None and not review.acceptance["blocked"]

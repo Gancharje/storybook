@@ -13,7 +13,6 @@ from django.db import transaction
 from travelbook.core.errors import conflict
 from travelbook.editorial import l5_review, lineage, manuscripts
 from travelbook.editorial.lineage import content_digest as content_digest
-from travelbook.editorial.lineage import current_review as current
 from travelbook.editorial.lineage import identity_of as identity_of
 from travelbook.editorial.models import ManuscriptReview
 from travelbook.gateway import runtime

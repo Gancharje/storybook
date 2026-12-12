@@ -302,7 +302,12 @@ class Assembly:
             prompt = _prompt(self.plan, position, self.relevant, self.history, budget, self.pin)
         else:
             prompt = _prompt(
-                self.plan, position, self.relevant, self.history, budget, self.pin,
+                self.plan,
+                position,
+                self.relevant,
+                self.history,
+                budget,
+                self.pin,
                 rewrite=self.rewrite,
             )
         return PreparedUnit(

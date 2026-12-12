@@ -348,6 +348,9 @@ class ManuscriptReview(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"Manuscript review of {self.manuscript_id}"
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise RuntimeError("A manuscript review is written once.")
@@ -368,11 +371,12 @@ class RewriteAllowance(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(
-                fields=["generation", "round"], name="editorial_rewrite_round"
-            ),
+            models.UniqueConstraint(fields=["generation", "round"], name="editorial_rewrite_round"),
             models.CheckConstraint(condition=models.Q(round=1), name="editorial_rewrite_one"),
         ]
+
+    def __str__(self):
+        return f"Rewrite allowance {self.round} of {self.generation_id}"
 
     def save(self, *args, **kwargs):
         if not self._state.adding:

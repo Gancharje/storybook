@@ -75,7 +75,7 @@ CREATE TRIGGER editorial_rewrite_once
 
 CREATE FUNCTION travelbook_manuscript_rewrite_pin() RETURNS trigger
 SET search_path = pg_catalog, public
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.identity ? 'rewrite' THEN
         IF NOT EXISTS (
@@ -94,7 +94,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END
-$;
+$$;
 CREATE TRIGGER editorial_manuscript_rewrite_pin
     BEFORE INSERT ON editorial_manuscript
     FOR EACH ROW EXECUTE FUNCTION travelbook_manuscript_rewrite_pin();
@@ -188,7 +188,9 @@ class Migration(migrations.Migration):
                     models.UniqueConstraint(
                         fields=["generation", "round"], name="editorial_rewrite_round"
                     ),
-                    models.CheckConstraint(condition=models.Q(round=1), name="editorial_rewrite_one"),
+                    models.CheckConstraint(
+                        condition=models.Q(round=1), name="editorial_rewrite_one"
+                    ),
                 ]
             },
         ),
