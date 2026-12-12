@@ -190,13 +190,6 @@ class EditorialPlan(models.Model):
             ),
         ]
 
-    @property
-    def identity(self):
-        return {
-            "snapshot_id": str(self.snapshot_id),
-            **{name: getattr(self, name) for name in PLAN_IDENTITY_FIELDS},
-        }
-
     def __str__(self):
         return f"Editorial plan {self.pk}"
 
@@ -204,6 +197,13 @@ class EditorialPlan(models.Model):
         if not self._state.adding:
             raise RuntimeError("An editorial plan is written once.")
         super().save(*args, **kwargs)
+
+    @property
+    def identity(self):
+        return {
+            "snapshot_id": str(self.snapshot_id),
+            **{name: getattr(self, name) for name in PLAN_IDENTITY_FIELDS},
+        }
 
 
 class EditorialUnit(models.Model):
