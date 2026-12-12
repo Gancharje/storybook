@@ -144,29 +144,36 @@ def _photo_calls(trip_id, asset_ref, content_hash):
     )
 
 
-def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
-    """Read settled terminal refusals for these active upload identities in one query."""
+# These are the same predicates used by the paid admission boundary.
+_REFUSAL_ROWS = Q(
+    status="failed", error_category__in=_PHOTO_REFUSALS,
+    started_at__isnull=False, finished_at__isnull=False,
+)
+_UNRESOLVED_ROWS = Q(status="unknown", reserved_at__isnull=False)
+
+
+def _photo_observations(trip_id, assets, condition):
+    """One statement snapshot of the requested ledger facts, including legacy IDs."""
     from travelbook.gateway.models import ModelCall
 
     if not assets:
-        return {}
+        return
     identities = {
         photo_identity(trip_id, asset_ref, digest): asset_ref
         for asset_ref, digest in assets.items()
     }
-    rows = ModelCall.objects.filter(
-        job__trip_id=trip_id,
-        job__operation="l1",
-        operation="l1",
-        status="failed",
-        error_category__in=_PHOTO_REFUSALS,
-        started_at__isnull=False,
-        finished_at__isnull=False,
-    ).filter(Q(photo_identity__in=identities) | Q(photo_identity=""))
-    found = {}
-    for row in rows.order_by("finished_at", "pk").values(
-        "id", "photo_identity", "job__payload", "error_category"
-    ):
+    rows = (
+        ModelCall.objects.filter(
+            job__trip_id=trip_id, job__operation="l1", operation="l1",
+        )
+        .filter(Q(photo_identity__in=identities) | Q(photo_identity=""), condition)
+        .order_by("finished_at", "pk")
+        .values(
+            "id", "photo_identity", "job__payload", "status", "error_category",
+            "started_at", "finished_at", "reserved_at", "repair_until",
+        )
+    )
+    for row in rows:
         ref = identities.get(row["photo_identity"])
         if not row["photo_identity"]:
             try:
@@ -174,16 +181,24 @@ def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
             except (AttributeError, ValueError):
                 continue
         if ref in assets:
-            found.setdefault(
-                ref,
-                {
-                    "code": "provider_refused",
-                    "message": _PHOTO_REFUSAL_MESSAGE,
-                    "problems": [],
-                    "category": row["error_category"],
-                    "model_call_id": str(row["id"]),
-                },
-            )
+            yield ref, row
+
+
+def _refusal_observation(row):
+    return {
+        "code": "provider_refused",
+        "message": _PHOTO_REFUSAL_MESSAGE,
+        "problems": [],
+        "category": row["error_category"],
+        "model_call_id": str(row["id"]),
+    }
+
+
+def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
+    """Read settled terminal refusals for these active upload identities in one query."""
+    found = {}
+    for ref, row in _photo_observations(trip_id, assets, _REFUSAL_ROWS):
+        found.setdefault(ref, _refusal_observation(row))
     return found
 
 
@@ -203,37 +218,57 @@ def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
 
 def unresolved_photo_calls(trip_id, asset_ref, content_hash):
     """The paid ambiguity predicate shared by admission and read-only reports."""
-    return _photo_calls(trip_id, asset_ref, content_hash).filter(
-        status="unknown", reserved_at__isnull=False
-    )
+    return _photo_calls(trip_id, asset_ref, content_hash).filter(_UNRESOLVED_ROWS)
 
 
-def photo_admission_blocks(trip_id, assets: Mapping[str, str]) -> dict[str, list[str]]:
-    """Observe the ledger without allocating, resolving, expiring or settling.
+def photo_settlement_census(
+    trip_id, assets: Mapping[str, str]
+) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """Observe all admission blockers in one ledger statement snapshot.
 
-    Blockers are independent of accepted analysis. In particular a refused
-    photo can also have an accepted unpaid checkpoint. A PREPARED row is
-    reported as a standing reservation, not resolved on this read.
+    Return the refusal observations as well as the distinct blocker codes:
+    photo coverage must use these same observations, not query refusals again.
+    The read takes no settlement locks and does not resolve or expire anything.
     """
     from django.utils import timezone
 
-    refused = photo_refusals(trip_id, assets)
     now = timezone.now()
-    found = {}
-    for ref, digest in assets.items():
-        blocks = []
-        if ref in refused:
-            blocks.append("provider_refused")
-        if unresolved_photo_calls(trip_id, ref, digest).exists():
-            blocks.append("outcome_unknown")
+    contention = Q(status="prepared") | Q(repair_until__gt=now)
+    refusals = {}
+    ambiguity, underway = set(), set()
+    for ref, row in _photo_observations(
+        trip_id, assets, _REFUSAL_ROWS | _UNRESOLVED_ROWS | contention
+    ):
         if (
-            _photo_calls(trip_id, ref, digest)
-            .filter(Q(status="prepared") | Q(repair_until__gt=now))
-            .exists()
+            row["status"] == "failed"
+            and row["error_category"] in _PHOTO_REFUSALS
+            and row["started_at"] is not None
+            and row["finished_at"] is not None
         ):
-            blocks.append("attempt_underway")
-        found[ref] = blocks
-    return found
+            refusals.setdefault(ref, _refusal_observation(row))
+        if row["status"] == "unknown" and row["reserved_at"] is not None:
+            ambiguity.add(ref)
+        if row["status"] == "prepared" or (
+            row["repair_until"] is not None and row["repair_until"] > now
+        ):
+            underway.add(ref)
+
+    blocks = {}
+    for ref in assets:
+        codes = []
+        if ref in refusals:
+            codes.append("provider_refused")
+        if ref in ambiguity:
+            codes.append("outcome_unknown")
+        if ref in underway:
+            codes.append("attempt_underway")
+        blocks[ref] = codes
+    return refusals, blocks
+
+
+def photo_admission_blocks(trip_id, assets: Mapping[str, str]) -> dict[str, list[str]]:
+    """Read the observational blocker codes; never authorize another attempt."""
+    return photo_settlement_census(trip_id, assets)[1]
 
 
 def matches_l1_checkpoint(

@@ -551,7 +551,7 @@ def _under(trip, versions: l1.Versions, status: str):
     )
 
 
-def coverage(trip, versions: l1.Versions) -> Coverage:
+def coverage(trip, versions: l1.Versions, *, observed_refusals=None) -> Coverage:
     """The state of every active photo under the versions in force, the ones
     still being normalised among them (waiting, so that the barrier cannot
     pass while a photo is not ready): what is accepted and the last failure
@@ -576,7 +576,12 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
         else:
             failures[(ref, digest)] = failure
     ready = {asset_ref_of(asset): content_hash_of(asset) for asset in active_assets(trip)}
-    refusals = runtime.photo_refusals(trip.pk, ready)
+    # Reachability passes even an empty observation from its one settlement
+    # census. Never substitute a later ledger view for that observation.
+    refusals = (
+        runtime.photo_refusals(trip.pk, ready)
+        if observed_refusals is None else observed_refusals
+    )
     states = []
     for asset in trips.assets_active(trip):
         asset_ref = asset_ref_of(asset)
@@ -598,7 +603,7 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
 def photo_reachability(trip):
     """Report analysis and independent admission blockers, with no side effects."""
     ready = {asset_ref_of(asset): content_hash_of(asset) for asset in active_assets(trip)}
-    blocks = runtime.photo_admission_blocks(trip.pk, ready)
+    refusals, blocks = runtime.photo_settlement_census(trip.pk, ready)
     try:
         versions = versions_in_force()
     except ValueError:
@@ -616,7 +621,7 @@ def photo_reachability(trip):
             "analysis_status": state.status,
             "admission_blocks": blocks.get(state.asset_ref, []),
         }
-        for state in coverage(trip, versions).states
+        for state in coverage(trip, versions, observed_refusals=refusals).states
     ]
 
 

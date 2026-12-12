@@ -51,6 +51,8 @@ def report(trip):
     """Return a deterministic census for an owner-scoped trip, without writes.
 
     A short trip fence makes the current revision and evidence graph coherent.
+    Settlement observations are a point-in-time census, never authorization
+    to spend; the gateway independently checks its actual admission fence.
     No lifecycle, allocation or gateway execution service is invoked. The
     configured modes are the server's capability metadata, not client input.
     """

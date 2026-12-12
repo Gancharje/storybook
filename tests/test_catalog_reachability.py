@@ -1,6 +1,7 @@
 """The catalog report describes reachability, not template evaluation or production."""
 
 import json
+from contextlib import contextmanager
 from decimal import Decimal
 from threading import Event
 from uuid import uuid4
@@ -13,7 +14,7 @@ from django.test.utils import CaptureQueriesContext
 
 from tests import handoff
 from tests.l1 import Upload, add_photos, for_photo, png
-from tests.test_gateway_completer import SNAPSHOT, Guard
+from tests.test_gateway_completer import NOT_JSON, SNAPSHOT, Guard
 from tests.test_gateway_transport import Scripted, answer
 from tests.test_jobs_support import in_background
 from travelbook.catalog import capabilities, registry
@@ -21,10 +22,13 @@ from travelbook.catalog.models import ComponentRequest
 from travelbook.core.errors import ApiError
 from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
-from travelbook.gateway.transport import TransportError
+from travelbook.gateway.models import ModelCall
+from travelbook.gateway.transport import TransportError, Usage
 from travelbook.jobs import services as jobs
-from travelbook.jobs import tasks
-from travelbook.knowledge import l1_job
+from travelbook.jobs import registry as job_registry
+from travelbook.jobs import runner, tasks
+from travelbook.jobs.models import Status
+from travelbook.knowledge import analysis, l1_job
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -148,13 +152,17 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
     trip.refresh_from_db()
     accepted, refused, unknown, underway = [row["ref"] for row in added]
 
-    def allocate(ref):
-        job, made = jobs.enqueue(trip, operation="l1", payload={"asset_ref": ref})
+    def allocate(ref, version=""):
+        job, made = jobs.enqueue(
+            trip, operation="l1", payload={"asset_ref": ref}, config_version=version
+        )
         assert made
         return job
 
-    def handler(script, guard=None):
-        return l1_job.make_handler(make_completer(transport=script, guard=guard or Guard()))
+    def handler(script, guard=None, limiter=None):
+        return l1_job.make_handler(
+            make_completer(transport=script, guard=guard or Guard(), limiter=limiter)
+        )
 
     def good(ref):
         return answer(json.dumps(for_photo(handoff.example("l1"), ref)))
@@ -171,21 +179,38 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
             stage_usd=None,
         )
     )
+    unknown_job = allocate(unknown)
     with pytest.raises(ApiError) as caught:
-        handler(Scripted(TransportError("timeout")), guard)(allocate(unknown))
+        handler(Scripted(TransportError("timeout")), guard)(unknown_job)
     assert caught.value.code == "outcome_unknown"
+    ambiguous = ModelCall.objects.get(job=unknown_job)
+    assert ambiguous.status == "unknown" and ambiguous.reserved_at is not None
     waiting_job = allocate(underway)
     entered, release = Event(), Event()
+    repairing, release_repair = Event(), Event()
 
     class Held(Scripted):
         def complete(self, request):
-            entered.set()
-            assert release.wait(20)
+            if not self.requests:
+                entered.set()
+                assert release.wait(20)
             return super().complete(request)
 
-    script = Held(good(underway))
+    class RepairGap:
+        def __init__(self):
+            self.entries = 0
+
+        @contextmanager
+        def place(self, *args, **kwargs):
+            self.entries += 1
+            if self.entries == 2:
+                repairing.set()
+                assert release_repair.wait(20)
+            yield
+
+    script = Held(answer(NOT_JSON), good(underway))
     client.force_login(trip.owner)
-    thread = in_background(lambda: handler(script)(waiting_job))
+    thread = in_background(lambda: handler(script, limiter=RepairGap())(waiting_job))
     try:
         assert entered.wait(10)
         report = read_without_writes(client, trip)
@@ -208,8 +233,137 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
         assert ComponentRequest.objects.filter(trip=trip, type="V01", subject_ref=accepted).exists()
         # The report cannot change reservations, publish content or start another call.
         assert script.requests == []
+
+        # A settled invalid answer still holds the logical admission slot
+        # while its repair waits. An operator-resolved unknown no longer does.
+        release.set()
+        assert repairing.wait(10)
+        pending_repair = ModelCall.objects.get(job=waiting_job)
+        assert pending_repair.status == "failed" and pending_repair.repair_until is not None
+        assert not ModelCall.objects.filter(job=waiting_job, status="prepared").exists()
+        budget.resolve(
+            ambiguous.pk, actual_usd=None, reason="Synthetic uncharged outcome", actor="test"
+        )
+        observed = {
+            row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]
+        }
+        assert observed[underway]["admission_blocks"] == ["attempt_underway"]
+        assert observed[unknown]["admission_blocks"] == []
+        assert observed[unknown]["analysis_status"] == "failed"
+        assert observed[refused]["admission_blocks"] == ["provider_refused"]
+        assert len(script.requests) == 1
+    finally:
+        release.set()
+        release_repair.set()
+        thread.join(20)
+    assert not thread.is_alive()
+    assert thread.outcome["asset_ref"] == underway
+
+    # A paid successful checkpoint can be recovered after another logical
+    # job refuses the same upload. Acceptance and refusal must coexist.
+    [extra] = add_photos(trip, Upload("synthetic-extra.png", png(color=(90, 20, 30))))
+    trip.refresh_from_db()
+    both = extra["ref"]
+    paid = allocate(both, "checkpoint")
+    competitor = allocate(both, "competitor")
+    script = Scripted(answer(
+        json.dumps(for_photo(handoff.example("l1"), both)), usage=Usage(100, 50)
+    ))
+    recover = handler(script, guard)
+    real_accept = analysis.accept
+
+    def crash(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(analysis, "accept", crash)
+        with job_registry.handed("l1", recover), pytest.raises(KeyboardInterrupt):
+            runner.execute(str(paid.pk))
+    paid.refresh_from_db()
+    assert l1_job.ANSWER_KEY in paid.result
+    with pytest.raises(ApiError) as caught:
+        handler(Scripted(TransportError("refused")))(competitor)
+    assert caught.value.code == "provider_refused"
+    with job_registry.handed("l1", recover):
+        jobs.cancel(trip, paid.pk)
+        jobs.retry(trip, paid.pk)
+        assert runner.execute(str(paid.pk)) == Status.SUCCEEDED
+    assert len(script.requests) == 1
+    assert analysis.accept is real_accept
+    observed = {
+        row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]
+    }
+    assert observed[both]["analysis_status"] == "accepted"
+    assert observed[both]["admission_blocks"] == ["provider_refused"]
+    assert observed[underway]["analysis_status"] == "accepted"
+    assert observed[underway]["admission_blocks"] == []
+    assert observed[unknown]["admission_blocks"] == []
+
+
+def test_settlement_during_report_census_cannot_hide_a_continuously_blocked_photo(
+    client, trip, settings, monkeypatch
+):
+    settings.MODEL_CONFIG_PATH = SNAPSHOT
+    settings.RUNWARE_MODEL_L1 = "google:gemma@4-31b"
+    monkeypatch.setattr(tasks, "deliver", lambda ident: True)
+    [added] = add_photos(trip, Upload("synthetic-race.png", png()))
+    trip.refresh_from_db()
+    photo = added["ref"]
+    job, made = jobs.enqueue(trip, operation="l1", payload={"asset_ref": photo})
+    assert made
+    entered, release, settled = Event(), Event(), Event()
+    keep_failure = l1_job._keep_failure
+
+    class Held(Scripted):
+        def complete(self, request):
+            entered.set()
+            assert release.wait(20)
+            return super().complete(request)
+
+    def after_settlement(*args, **kwargs):
+        # The gateway settlement has committed, but recording the analysis
+        # failure needs the trip lock held by the report. Do not wait for
+        # that recording before letting the report finish.
+        settled.set()
+        return keep_failure(*args, **kwargs)
+
+    monkeypatch.setattr(l1_job, "_keep_failure", after_settlement)
+    handler = l1_job.make_handler(
+        make_completer(transport=Held(TransportError("refused")), guard=Guard())
+    )
+    client.force_login(trip.owner)
+    thread = in_background(lambda: handler(job))
+    reads = []
+
+    def between_reads(execute, sql, params, many, context):
+        result = execute(sql, params, many, context)
+        if sql.lstrip().upper().startswith("SELECT") and '"gateway_modelcall"' in sql:
+            reads.append(sql)
+            if len(reads) == 1:
+                # The first SELECT has its statement snapshot of PREPARED.
+                # Settle on the separate worker connection before any later
+                # query. The old split census missed both states here.
+                release.set()
+                assert settled.wait(10)
+        return result
+
+    try:
+        assert entered.wait(10)
+        assert ModelCall.objects.get(job=job).status == "prepared"
+        with connection.execute_wrapper(between_reads):
+            response = client.get(url(trip))
+        assert response.status_code == 200, response.content
+        assert settled.is_set()
+        [observed] = response.json()["photos"]
+        assert observed["asset_ref"] == photo
+        assert observed["admission_blocks"] == ["attempt_underway"]
+        assert observed["analysis_status"] == "pending"
+        assert len(reads) == 1
     finally:
         release.set()
         thread.join(20)
     assert not thread.is_alive()
-    assert thread.outcome["asset_ref"] == underway
+    assert isinstance(thread.outcome, ApiError) and thread.outcome.code == "provider_refused"
+    [after] = read_without_writes(client, trip)["photos"]
+    assert after["analysis_status"] == "failed"
+    assert after["admission_blocks"] == ["provider_refused"]
