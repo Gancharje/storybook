@@ -739,14 +739,18 @@ def test_materialization_keeps_l5_review_gate_and_legacy_distinction(
         knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
     assert caught.value.code == "component_unavailable"
     reviewed(manuscript)
-    hashes = knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
+    hashes = knowledge_services.materialization_evidence(
+        trip, request.pk, "text", expected_revision=rev
+    )
     assert hashes
     assert not ProductionRecord.objects.filter(component=component).exists()
     assert refs.resolve(trip.pk, refs.Ref("component", str(component.pk)), revision=rev).ok
     lifecycle.transition(trip, request.pk, "approved", expected_revision=rev)
     inputs = {
-        "origin": "text", "production_version": "fixture-v1",
-        "configuration_hash": "d" * 64, "evidence_hashes": hashes,
+        "origin": "text",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": hashes,
     }
     attempt = lifecycle.transition(
         trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
@@ -754,8 +758,13 @@ def test_materialization_keeps_l5_review_gate_and_legacy_distinction(
 
     def complete():
         return lifecycle.complete(
-            trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-            data=component.text, provenance_value=component.provenance, **inputs,
+            trip,
+            request.pk,
+            attempt_id=attempt.pk,
+            expected_revision=rev,
+            data=component.text,
+            provenance_value=component.provenance,
+            **inputs,
         )
 
     if not invalidate_before_completion:

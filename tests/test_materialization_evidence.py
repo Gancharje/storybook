@@ -395,7 +395,10 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
             unavailable(book, request, "document")
             with pytest.raises(ApiError) as caught:
                 lifecycle.transition(
-                    book.trip, request.pk, "queued", expected_revision=rev,
+                    book.trip,
+                    request.pk,
+                    "queued",
+                    expected_revision=rev,
                     production_inputs=inputs,
                 )
             assert caught.value.code == "component_unavailable"
@@ -412,8 +415,13 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
                 store.save_as(asset.original_key, substitute)
             with pytest.raises(ApiError) as caught:
                 lifecycle.complete(
-                    book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-                    data=data, provenance_value={"producer": "host"}, **inputs,
+                    book.trip,
+                    request.pk,
+                    attempt_id=attempt.pk,
+                    expected_revision=rev,
+                    data=data,
+                    provenance_value={"producer": "host"},
+                    **inputs,
                 )
             assert caught.value.code == "component_unavailable"
         finally:
@@ -595,8 +603,10 @@ def test_dependent_production_reauthenticates_current_evidence_and_file(
     request = make(book, "V01", "hero", asset_ref, asset_ref, [asset_ref], {"asset_id": asset_ref})
     rev = book.trip.current_revision
     inputs = {
-        "origin": "document", "production_version": "fixture-v1",
-        "configuration_hash": "d" * 64, "evidence_hashes": evidence(book, request, "document"),
+        "origin": "document",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": evidence(book, request, "document"),
     }
     lifecycle.transition(book.trip, request.pk, "approved", expected_revision=rev)
     attempt = lifecycle.transition(
@@ -606,21 +616,35 @@ def test_dependent_production_reauthenticates_current_evidence_and_file(
     with store.open(asset.original_key) as original:
         data = original.read()
     produced = lifecycle.complete(
-        book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-        data=data, provenance_value={"producer": "host"}, **inputs,
+        book.trip,
+        request.pk,
+        attempt_id=attempt.pk,
+        expected_revision=rev,
+        data=data,
+        provenance_value={"producer": "host"},
+        **inputs,
     )
     dependency = ref(dependency_kind, request if dependency_kind == "request" else produced)
     downstream = make(
-        book, "V01", "hero", asset_ref, asset_ref, [asset_ref], {"asset_id": asset_ref},
+        book,
+        "V01",
+        "hero",
+        asset_ref,
+        asset_ref,
+        [asset_ref],
+        {"asset_id": asset_ref},
         dependencies=(dependency,),
     )
     assert dependency in evidence(book, downstream, "document")
     generation = book.trip.corpus_generation
     if change == "evidence":
         services.append_evidence(
-            book.trip, source_ref=asset_ref, target_ref=ref("request", request),
+            book.trip,
+            source_ref=asset_ref,
+            target_ref=ref("request", request),
             original_data={"fact": "additional verified source detail"},
-            provenance_value={"producer": "host"}, status=Evidence.Status.VERIFIED,
+            provenance_value={"producer": "host"},
+            status=Evidence.Status.VERIFIED,
         )
         book.trip.refresh_from_db()
         assert book.trip.current_revision == rev and book.trip.corpus_generation == generation
@@ -638,36 +662,63 @@ def test_context_photo_is_visual_not_episode_fact(book, context_only):
     answer = story.original_answer_refs[0]
     asset = book.uploads[0]
     memory = services.record_memory(
-        book.trip, summary="Two measurements", answer_refs=[answer], claims=[],
+        book.trip,
+        summary="Two measurements",
+        answer_refs=[answer],
+        claims=[],
         topic_refs=[ref("topic", book.topics[0])],
         event_asset_ids=[] if context_only else [asset],
         context_asset_ids=[asset] if context_only else [],
-        visual_constraints=[], priority="normal", provenance_value={"producer": "L4"},
+        visual_constraints=[],
+        priority="normal",
+        provenance_value={"producer": "L4"},
     )
     scope = ref("memory", memory)
     records = [
         services.record_claim(
-            book.trip, subject_ref=scope, scope_ref=scope, predicate="duration",
-            value=value, certainty="observed", source_refs=[asset],
+            book.trip,
+            subject_ref=scope,
+            scope_ref=scope,
+            predicate="duration",
+            value=value,
+            certainty="observed",
+            source_refs=[asset],
             provenance_value={"producer": "L4"},
         )
         for value in (3, 5)
     ]
     for label, record in zip(("first", "second"), records, strict=True):
         services.append_evidence(
-            book.trip, source_ref=asset, target_ref=ref("claim", record),
+            book.trip,
+            source_ref=asset,
+            target_ref=ref("claim", record),
             original_data={
-                "kind": "measurement", "predicate": "duration", "value": record.value,
-                "label": label, "unit": "min", "period": "morning", "basis": "duration",
+                "kind": "measurement",
+                "predicate": "duration",
+                "value": record.value,
+                "label": label,
+                "unit": "min",
+                "period": "morning",
+                "basis": "duration",
             },
-            status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+            status=Evidence.Status.VERIFIED,
+            provenance_value={"producer": "host"},
         )
     request = make(
-        book, "I07", "chart", scope, scope, [answer],
-        {"unit": "min", "period": "morning", "items": [
-            {"label": label, "value": record.value, "claim_ref": ref("claim", record)}
-            for label, record in zip(("first", "second"), records, strict=True)
-        ]},
+        book,
+        "I07",
+        "chart",
+        scope,
+        scope,
+        [answer],
+        {
+            "unit": "min",
+            "period": "morning",
+            "items": [
+                {"label": label, "value": record.value, "claim_ref": ref("claim", record)}
+                for label, record in zip(("first", "second"), records, strict=True)
+            ],
+        },
     )
     visual = make(book, "V01", "context", asset, scope, [asset], {"asset_id": asset})
     assert evidence(book, visual, "document")

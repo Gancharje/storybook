@@ -134,8 +134,12 @@ class _Evidence:
 
         def authenticate(request, origin, data):
             return checked_hashes(
-                self.trip, request, origin, data=data,
-                graph=self.graph, ancestors=self.ancestors,
+                self.trip,
+                request,
+                origin,
+                data=data,
+                graph=self.graph,
+                ancestors=self.ancestors,
             )
 
         return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate)
@@ -326,8 +330,7 @@ class _Evidence:
                 *(edge["source_ref"] for edge in self.edges(subject)),
             ]
             return bool(sources) and all(
-                self.factual_member(source, scope, seen | {subject})
-                for source in sources
+                self.factual_member(source, scope, seen | {subject}) for source in sources
             )
         if subject.startswith("answer:"):
             if member.get("context_ref") and not member.get("original_text"):
@@ -375,8 +378,10 @@ class _Evidence:
     def asset(self, ident):
         self.visit(ident)
         record = self.record(ident)
-        _require(Ref.parse(ident).kind == "asset" and record is not None,
-                 "A real original asset is required.")
+        _require(
+            Ref.parse(ident).kind == "asset" and record is not None,
+            "A real original asset is required.",
+        )
         _require(
             self.scope_member(ident, self.request.scope_ref),
             "The asset is not in the request scope.",

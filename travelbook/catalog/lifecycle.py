@@ -271,17 +271,24 @@ def current_production(trip, kind, ident, authenticate):
     carries the dependency traversal's ancestor fence. No legacy row can
     substitute for the latest ready attempt.
     """
+
     def unavailable():
         return unprocessable(
             "component_unavailable", "The dependent production is no longer valid."
         )
 
     revision = trips.revision_in_force(trip)
-    rows = Component.objects.select_related("request__revision").filter(
-        request__trip_id=trip.pk, request__revision_id=revision.pk,
-        request__status=RequestStatus.READY, request__activation__isnull=True,
-        active=True,
-    ).exclude(review_status=ReviewStatus.REJECTED)
+    rows = (
+        Component.objects.select_related("request__revision")
+        .filter(
+            request__trip_id=trip.pk,
+            request__revision_id=revision.pk,
+            request__status=RequestStatus.READY,
+            request__activation__isnull=True,
+            active=True,
+        )
+        .exclude(review_status=ReviewStatus.REJECTED)
+    )
     if kind == "request":
         component = rows.filter(request_id=ident).first()
     elif kind == "component":
@@ -294,13 +301,21 @@ def current_production(trip, kind, ident, authenticate):
     latest = _last(request)
     if latest is None or latest.after != RequestStatus.READY or latest.attempt_id is None:
         raise unavailable()
-    record = ProductionRecord.objects.select_related("attempt").filter(
-        component=component, attempt_id=latest.attempt_id,
-        attempt__request=request, attempt__after=RequestStatus.QUEUED,
-    ).first()
+    record = (
+        ProductionRecord.objects.select_related("attempt")
+        .filter(
+            component=component,
+            attempt_id=latest.attempt_id,
+            attempt__request=request,
+            attempt__after=RequestStatus.QUEUED,
+        )
+        .first()
+    )
     if (
-        record is None or record.cache_key != record.attempt.admitted_key
-        or component.type != request.type or component.role != request.role
+        record is None
+        or record.cache_key != record.attempt.admitted_key
+        or component.type != request.type
+        or component.role != request.role
         or component.subject_ref != request.subject_ref
         or not capabilities.allows_origin(request.type, component.origin)
         or provenance.problems(component.provenance)
@@ -310,7 +325,8 @@ def current_production(trip, kind, ident, authenticate):
     if component.origin == Origin.TEXT:
         data = component.text
         if (
-            services.text_problems(data) or data != request.payload.get("text")
+            services.text_problems(data)
+            or data != request.payload.get("text")
             or services.hash_text(data) != component.content_hash
         ):
             raise unavailable()
@@ -331,8 +347,12 @@ def current_production(trip, kind, ident, authenticate):
     hashes = authenticate(request, component.origin, data)
     try:
         current_key = _identity(
-            trip, request, component.origin, record.production_version,
-            record.configuration_hash, hashes,
+            trip,
+            request,
+            component.origin,
+            record.production_version,
+            record.configuration_hash,
+            hashes,
         )
     except ValueError:
         raise unavailable() from None
