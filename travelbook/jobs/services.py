@@ -400,6 +400,17 @@ def lease_is_ours(job) -> bool:
     return Job.objects.filter(**_lease_identity(job), lease_expires_at__gt=clock.now()).exists()
 
 
+def lock_admission(job) -> None:
+    """Serialize gateway admissions, trip before job, in the caller's transaction.
+
+    The caller retains both locks until reservation commits. This is not a
+    lease claim: the handler's still_held callback verifies the acquisition
+    and its domain-specific input fence. Never hold these locks in transport.
+    """
+    state, row = _locked(job.trip, job.id)
+    _in_force(state, row)
+
+
 @contextmanager
 def lease_fence(job):
     """Lock trip, then job, and verify this particular live acquisition.

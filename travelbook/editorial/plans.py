@@ -15,7 +15,7 @@ from django.db import transaction
 
 from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
-from travelbook.core.errors import ApiError, conflict, unprocessable
+from travelbook.core.errors import THROTTLED, ApiError, conflict, unprocessable
 from travelbook.editorial import l5_plan, l5_validation, snapshot
 from travelbook.editorial.models import PLAN_IDENTITY_FIELDS, EditorialPlan, EditorialUnit
 from travelbook.gateway import runtime
@@ -138,6 +138,15 @@ def prepare(job, identity):
 def before_attempt(job, identity):
     """Recheck acquisition, revision, corpus and execution road for each attempt."""
     with _fences(job, identity) as (_, row):
+        if jobs.running_before(job.trip, l5_plan.OPERATION, row.pk):
+            raise ApiError(
+                "busy",
+                "An earlier literary plan job on this trip is still running.",
+                THROTTLED,
+                {"retry_after_seconds": 1.0},
+                retryable=True,
+                job_id=str(row.pk),
+            )
         if CHECKPOINT in row.result or _find(job.trip, identity) is not None:
             raise conflict("An editorial answer is already kept for this input.")
         if not jobs.lease_is_ours(job):

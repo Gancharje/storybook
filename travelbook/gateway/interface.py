@@ -126,11 +126,12 @@ class Completer(Protocol):
     returns only an answer that satisfies the schema and ``validate``, after
     at most one repair, and it raises otherwise. What a failure means for a
     job -- paused, failed, terminal -- is decided by the job runner, not by
-    the layer. ``still_held``, when given, is run before every attempt of
-    the call -- the repair included -- with the job as its argument: it
-    raises when the job is no longer held or its revision is no longer in
-    force, and the gateway then writes nothing and asks nothing (the
-    handlers pass the runner's read)."""
+    the layer. ``still_held``, when given, is run inside the short admission
+    transaction after taking the limiter's place, before every attempt
+    (repair included). It raises if the acquisition or input is stale.
+    L5 also rechecks before committing the reservation; its callback must
+    be repeatable and retain its nested locks through admission. No lock
+    is held in transport."""
 
     def __call__(
         self,

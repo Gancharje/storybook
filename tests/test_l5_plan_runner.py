@@ -23,7 +23,7 @@ from tests.test_l5_plan_persistence import prepared as prepared
 from travelbook.core.errors import ApiError
 from travelbook.editorial import l5_job, plans
 from travelbook.editorial.models import EditorialPlan, EditorialUnit
-from travelbook.gateway import runtime
+from travelbook.gateway import budget, limiter, runtime
 from travelbook.gateway.budget import BudgetGuard, Caps
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import response_format
@@ -49,7 +49,7 @@ def reply(output):
     return answer(json.dumps(output), usage=Usage(1000, 200))
 
 
-def scripted_handler(monkeypatch, transport, *, cap=Decimal("1.00")):
+def scripted_handler(monkeypatch, transport, *, cap=Decimal("1.00"), gate=None):
     # A finite synthetic project cap is required even with scripted transport.
     # No settings or live credentials authorize these test-only reservations.
     guard = BudgetGuard(
@@ -61,8 +61,9 @@ def scripted_handler(monkeypatch, transport, *, cap=Decimal("1.00")):
             stage_usd=None,
         )
     )
-    complete = make_completer(transport=transport, guard=guard)
+    complete = make_completer(transport=transport, guard=guard, limiter=gate)
     monkeypatch.setattr(runtime, "default_completer", lambda: complete)
+    return complete
 
 
 def queued(prepared):
@@ -375,3 +376,166 @@ def test_concurrent_enqueue_serializes_the_same_logical_job(prepared):
     assert {first.outcome[1], second.outcome[1]} == {True, False}
     assert Job.objects.filter(operation="l5_plan").count() == 1
     assert not ModelCall.objects.filter(operation="l5_plan").exists()
+
+
+@pytest.mark.parametrize("damage", ("lease", "corpus"))
+def test_change_while_taking_limiter_place_prevents_reservation(prepared, monkeypatch, damage):
+    trip, _, output = prepared
+    job = queued(prepared)
+    gate = limiter.Limiter(vision=1, text=2, art=1)
+    script = Scripted(reply(output))
+    scripted_handler(monkeypatch, script, gate=gate)
+    take = limiter._take
+    observed = []
+
+    def delayed_take(*args):
+        # The former fence callback ran before this database operation.
+        # Complete the take, then change the input before admission resumes.
+        expiry = take(*args)
+        acquired = Job.objects.get(pk=job.pk)
+        assert acquired.status == "running"
+        assert not connection.in_atomic_block
+        if damage == "lease":
+            expired = acquired.lease_expires_at + timedelta(seconds=1)
+            monkeypatch.setattr(clock, "now", lambda: expired)
+        else:
+            with transaction.atomic():
+                type(trip).objects.select_for_update().get(pk=trip.pk)
+                trip_corpus.changed(trip)
+        observed.append(damage)
+        return expiry
+
+    monkeypatch.setattr(limiter, "_take", delayed_take)
+    assert runner.execute(job.pk) == ("fenced" if damage == "lease" else "stale")
+    assert observed == [damage]
+    assert not calls(job).exists() and not script.requests
+    assert not BudgetLedger.objects.filter(paid_attempts__gt=0).exists()
+    assert gate.in_flight("text") == 0
+    no_publication()
+
+
+def test_expiry_during_reservation_rolls_back_before_transport(prepared, monkeypatch):
+    _, _, output = prepared
+    job = queued(prepared)
+    script = Scripted(reply(output))
+    scripted_handler(monkeypatch, script)
+    reserve = BudgetGuard.reserve
+
+    def expire(guard, call):
+        reserve(guard, call)
+        assert call.reserved_at is not None
+        acquired = Job.objects.get(pk=job.pk)
+        expired = acquired.lease_expires_at + timedelta(seconds=1)
+        monkeypatch.setattr(clock, "now", lambda: expired)
+
+    monkeypatch.setattr(BudgetGuard, "reserve", expire)
+    assert runner.execute(job.pk) == "fenced"
+    assert not calls(job).exists() and not script.requests
+    assert not BudgetLedger.objects.filter(paid_attempts__gt=0).exists()
+    no_publication()
+
+
+def test_settlement_between_accepted_and_count_refuses_second_payment(prepared, monkeypatch):
+    trip, kept, output = prepared
+    job = queued(prepared)
+    old = runner.claim(job.pk, "predecessor")
+    assert old is not None
+    entered, release = Event(), Event()
+
+    class HeldTransport(Scripted):
+        def complete(self, request):
+            assert not connection.in_atomic_block
+            entered.set()
+            assert release.wait(10)
+            return super().complete(request)
+
+    first = HeldTransport(reply(output))
+    predecessor = scripted_handler(monkeypatch, first)
+
+    def pay():
+        with plans.request_frame():
+            return predecessor(
+                plans.build_request(kept),
+                trip=trip,
+                job=old,
+                schema="l5_plan",
+                still_held=lambda acquisition: plans.before_attempt(acquisition, job.payload),
+            )
+
+    worker = in_background(pay)
+    try:
+        assert entered.wait(10)
+        assert calls(job).get().status == "prepared"
+        reclaim(job, monkeypatch)
+        successor = Scripted(reply(output))
+        scripted_handler(monkeypatch, successor)
+        accepted = budget.accepted
+        interleaved = []
+
+        def settle_between_reads(*args, **kwargs):
+            found = accepted(*args, **kwargs)
+            if not interleaved:
+                assert found is None
+                release.set()
+                worker.join(10)
+                assert not worker.is_alive() and worker.outcome.data == output
+                assert calls(job).get().status == "succeeded"
+                interleaved.append(True)
+            return found
+
+        monkeypatch.setattr(budget, "accepted", settle_between_reads)
+        assert runner.execute(job.pk, token="successor") == "paused"
+        assert interleaved == [True]
+        job.refresh_from_db()
+        assert "budget_accept" in job.reason
+        assert not successor.requests
+        assert calls(job).count() == 1
+        assert BudgetLedger.objects.get().paid_attempts == 1
+        no_publication()
+    finally:
+        release.set()
+        worker.join(10)
+
+
+def test_distinct_snapshot_jobs_wait_for_older_in_flight_job(prepared, monkeypatch):
+    trip, _, output = prepared
+    older = queued(prepared)
+    entered, release = Event(), Event()
+
+    class HeldTransport(Scripted):
+        def complete(self, request):
+            assert not connection.in_atomic_block
+            if not entered.is_set():
+                entered.set()
+                assert release.wait(10)
+            return super().complete(request)
+
+    script = HeldTransport(reply(output), reply(output))
+    scripted_handler(monkeypatch, script)
+    worker = in_background(lambda: runner.execute(older.pk, token="older"))
+    try:
+        assert entered.wait(10)
+        with transaction.atomic():
+            type(trip).objects.select_for_update().get(pk=trip.pk)
+            trip_corpus.changed(trip)
+        newer, made = plans.enqueue(trip, expected_revision=older.revision)
+        assert made and newer.pk != older.pk
+        assert newer.payload["snapshot_id"] != older.payload["snapshot_id"]
+        assert newer.input_hash != older.input_hash
+        assert runner.execute(newer.pk, token="newer") == "failed"
+        newer.refresh_from_db()
+        assert newer.error_code == "busy" and newer.retryable and newer.waits == 1
+        assert not calls(newer).exists()
+        assert BudgetLedger.objects.get().paid_attempts == 1
+        no_publication()
+    finally:
+        release.set()
+        worker.join(10)
+    assert not worker.is_alive() and worker.outcome == "stale"
+    due = newer.retry_after + timedelta(seconds=1)
+    monkeypatch.setattr(clock, "now", lambda: due)
+    assert reconcile.reconcile(now=due)["resumed"] >= 1
+    assert runner.execute(newer.pk, token="newer-retry") == "succeeded"
+    assert len(script.requests) == 2 and calls(newer).count() == 1
+    assert BudgetLedger.objects.get().paid_attempts == 2
+    assert EditorialPlan.objects.get().snapshot_id == plans.current(trip).snapshot_id
