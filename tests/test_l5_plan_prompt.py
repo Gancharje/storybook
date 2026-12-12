@@ -445,9 +445,7 @@ def test_selectable_topic_link_and_evidence_from_real_snapshot(book, budget):
     assert edges
     assert all(context["manifest"]["evidence"][str(edge.pk)] == "material" for edge in edges)
     original = deepcopy(kept.document)
-    kept.document["topic_links"] = [
-        row for row in original["topic_links"] if row["ref"] != ident
-    ]
+    kept.document["topic_links"] = [row for row in original["topic_links"] if row["ref"] != ident]
     with pytest.raises(ApiError, match="incomplete"):
         plan.build_prompt(kept, budget=budget)
     kept.document = original
