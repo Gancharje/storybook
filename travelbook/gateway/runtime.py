@@ -319,7 +319,7 @@ def verify_text_request(
     """Recheck the planned limits against the actual gateway configuration."""
     planned = prompt.text_budget
     if planned is None:
-        if prompt.operation in ("l5_plan", "l5_write"):
+        if prompt.operation in ("l5_plan", "l5_write", "l5_review"):
             raise unprocessable("no_fit", "The literary operation requires a bounded text request.")
         return
     current = text_budget(prompt.operation)

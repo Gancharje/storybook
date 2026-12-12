@@ -24,7 +24,7 @@ from django.utils import timezone
 from tests.test_gateway_completer import GOOD
 from tests.test_gateway_transport import Scripted, answer
 from travelbook.core.errors import ApiError
-from travelbook.gateway import budget, config
+from travelbook.gateway import budget, config, runtime
 from travelbook.gateway.completer import make_completer, outcome_of
 from travelbook.gateway.interface import Prompt
 from travelbook.gateway.management.commands import budget_reconcile
@@ -132,6 +132,7 @@ def review() -> Prompt:
         prompt_version="c" * 64,
         system="Return one JSON object.",
         user="A synthetic manuscript, for a test.",
+        text_budget=runtime.text_budget("l5_review"),
     )
 
 
