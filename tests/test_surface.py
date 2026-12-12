@@ -31,6 +31,9 @@ THE_TABLE = [
     "/trips/",
     "/trips/<uuid:trip_id>/",
     "/trips/<uuid:trip_id>/files/<path:key>",
+    # PR-17: owner-only current and historical manuscript previews.
+    "/trips/<uuid:trip_id>/manuscript/",
+    "/trips/<uuid:trip_id>/manuscript/<uuid:manuscript_id>/",
     "/api/v1/trips",
     "/api/v1/trips/",
     "/api/v1/trips/<uuid:trip_id>",
