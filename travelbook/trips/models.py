@@ -61,8 +61,13 @@ PHASE_MOVES = {
     "generation": frozenset(
         (phase, Phase.EDITING)
         for phase in (
-            Phase.DRAFT, Phase.ANALYZING, Phase.GROUPING, Phase.PLANNING_INTERVIEW,
-            Phase.INTERVIEWING, Phase.INTERVIEW_CLOSED, Phase.EDITING,
+            Phase.DRAFT,
+            Phase.ANALYZING,
+            Phase.GROUPING,
+            Phase.PLANNING_INTERVIEW,
+            Phase.INTERVIEWING,
+            Phase.INTERVIEW_CLOSED,
+            Phase.EDITING,
         )
     ),
 }

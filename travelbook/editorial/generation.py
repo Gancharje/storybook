@@ -254,9 +254,7 @@ def _writing_completed(flow, row):
 
 
 def _review_completed(flow, row):
-    written = Manuscript.objects.filter(
-        trip=flow.trip, pk=row.payload["manuscript_id"]
-    ).first()
+    written = Manuscript.objects.filter(trip=flow.trip, pk=row.payload["manuscript_id"]).first()
     if written is None or written.plan.snapshot_id != flow.snapshot_id:
         raise conflict("The generation review names a different manuscript.")
     accepted = reviews._find(written, row.payload)
@@ -294,7 +292,9 @@ def _review_completed(flow, row):
             _move(flow, "ready", review=accepted)
     elif state == "blocked" and accepted.acceptance["blocked"]:
         _move(
-            flow, "blocked", review=accepted,
+            flow,
+            "blocked",
+            review=accepted,
             blocker=row.result.get("blocker") or "critical_review",
             message="Critical findings remain. Correct the material before generating again.",
         )
@@ -320,9 +320,7 @@ def advance(generation_id):
     try:
         with transaction.atomic(), _guard(flow):
             row = _stage_job(flow, locked=True)
-            linked = (
-                flow.stage in ("review", "rewrite") and reviews.TRANSITION in row.result
-            )
+            linked = flow.stage in ("review", "rewrite") and reviews.TRANSITION in row.result
             if row.status != "succeeded" and not linked:
                 flow.save(update_fields=["updated_at"])
                 return
@@ -348,7 +346,8 @@ def reconcile(*, batch=200):
     """Bounded, fair periodic recovery; neither GET nor receipt replay advances work."""
     pending = list(
         Generation.objects.filter(stage__in=STAGES, trip__active=True)
-        .order_by("updated_at", "pk").values_list("pk", flat=True)[:batch]
+        .order_by("updated_at", "pk")
+        .values_list("pk", flat=True)[:batch]
     )
     for pk in pending:
         advance(pk)
@@ -445,8 +444,10 @@ def publication(user, trip_id):
     if flow is None:
         return body
     body.update(
-        generation_id=str(flow.pk), stage=flow.stage,
-        job_ids=_job_ids(flow), message=flow.message,
+        generation_id=str(flow.pk),
+        stage=flow.stage,
+        job_ids=_job_ids(flow),
+        message=flow.message,
         blocker=flow.blocker or None,
     )
     try:
@@ -501,19 +502,23 @@ def acknowledge(user, trip_id, data, *, idempotency_key):
                 flow.acknowledged_review = accepted
                 flow.acknowledged_at = timezone.now()
                 flow.save(update_fields=["acknowledged_review", "acknowledged_at", "updated_at"])
-            return trips.Answer(200, {
-                "generation_id": str(flow.pk),
-                "manuscript_id": str(accepted.manuscript_id),
-                "review_id": str(accepted.pk),
-                "acknowledged": True,
-                "pdf_approved": False,
-            })
+            return trips.Answer(
+                200,
+                {
+                    "generation_id": str(flow.pk),
+                    "manuscript_id": str(accepted.manuscript_id),
+                    "review_id": str(accepted.pk),
+                    "acknowledged": True,
+                    "pdf_approved": False,
+                },
+            )
 
     return _receipt(user, trip_id, idempotency_key, "manuscript_acknowledge", data, once)
 
 
 def job_command(user, trip_id, data, *, idempotency_key):
     """The UI acts only on its current job, never restarts the entire flow."""
+
     def once(trip):
         trips.revision_in_force(trip, expected_revision=_revision(data))
         flow = _current_flow(trip)

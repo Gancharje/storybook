@@ -69,21 +69,32 @@ def _command(request, trip_id):
     key = form.get("idempotency_key")
     if action == "generate":
         generation.start(
-            request.user, trip_id,
-            {**data, "generate": True, "consent": form.get("consent") == "yes",
-             "close_interview": form.get("close_interview") == "yes"},
+            request.user,
+            trip_id,
+            {
+                **data,
+                "generate": True,
+                "consent": form.get("consent") == "yes",
+                "close_interview": form.get("close_interview") == "yes",
+            },
             idempotency_key=key,
         )
     elif action == "acknowledge":
         generation.acknowledge(
-            request.user, trip_id,
-            {**data, "manuscript_id": form.get("manuscript_id"),
-             "review_id": form.get("review_id"), "acknowledge": form.get("acknowledge") == "yes"},
+            request.user,
+            trip_id,
+            {
+                **data,
+                "manuscript_id": form.get("manuscript_id"),
+                "review_id": form.get("review_id"),
+                "acknowledge": form.get("acknowledge") == "yes",
+            },
             idempotency_key=key,
         )
     elif action in ("retry", "resume", "cancel"):
         generation.job_command(
-            request.user, trip_id,
+            request.user,
+            trip_id,
             {**data, "action": action, "job_id": form.get("job_id")},
             idempotency_key=key,
         )
@@ -111,13 +122,18 @@ def generate(request, trip_id):
     job = status["job"] or {}
     preview = status["preview"] or {}
     signature = "|".join(
-        str(value or "") for value in (
-            status["state"], job.get("status"), job.get("id"), preview.get("version"),
+        str(value or "")
+        for value in (
+            status["state"],
+            job.get("status"),
+            job.get("id"),
+            preview.get("version"),
             preview.get("review_id"),
         )
     )
     return render(
-        request, "web/generation.html",
+        request,
+        "web/generation.html",
         {
             "trip": trip,
             "publication": status,

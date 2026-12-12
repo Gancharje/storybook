@@ -397,11 +397,17 @@ class Generation(models.Model):
     blocker = models.CharField(max_length=64, blank=True, default="")
     message = models.TextField(blank=True, default="")
     review = models.ForeignKey(
-        ManuscriptReview, null=True, blank=True, on_delete=models.CASCADE,
+        ManuscriptReview,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
         related_name="generation_results",
     )
     acknowledged_review = models.ForeignKey(
-        ManuscriptReview, null=True, blank=True, on_delete=models.SET_NULL,
+        ManuscriptReview,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
         related_name="generation_acknowledgements",
     )
     acknowledged_at = models.DateTimeField(null=True, blank=True)
@@ -416,9 +422,20 @@ class Generation(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    stage__in=("plan", "writing", "review", "rewrite", "re_review",
-                               "ready", "blocked", "stale")
+                    stage__in=(
+                        "plan",
+                        "writing",
+                        "review",
+                        "rewrite",
+                        "re_review",
+                        "ready",
+                        "blocked",
+                        "stale",
+                    )
                 ),
                 name="editorial_generation_stage",
             ),
         ]
+
+    def __str__(self):
+        return f"Generation {self.stage} of {self.trip_id} r{self.revision}"
