@@ -8,15 +8,16 @@ from uuid import UUID
 from django.db import transaction
 
 from travelbook.core.errors import THROTTLED, ApiError, conflict, unprocessable
-from travelbook.editorial import l5_review, lineage, manuscripts
+from travelbook.editorial import l5_review, lineage, manuscripts, plans
 from travelbook.editorial.lineage import content_digest as content_digest
 from travelbook.editorial.lineage import identity_of as identity_of
-from travelbook.editorial.models import ManuscriptReview
+from travelbook.editorial.models import Manuscript, ManuscriptReview, RewriteAllowance
 from travelbook.gateway import runtime
 from travelbook.jobs import services as jobs
 
 CHECKPOINT = "l5_review_answer"
 PENDING = "l5_review_pending"
+TRANSITION = "l5_successor_transition"
 ADMISSION_FIELDS = ("context_tokens", "repair_bytes")
 
 
@@ -197,10 +198,10 @@ def _recover(manuscript, row, identity):
 def prepare(job, identity):
     """Authenticate accepted history first, then preflight the complete unpaid request."""
     with _fences(job, identity) as (manuscript, row):
+        _serial(job, row)
         existing = _find(manuscript, identity)
         if existing is not None:
             return manuscript, existing, None
-        _serial(job, row)
         if CHECKPOINT in row.result:
             _recover(manuscript, row, identity)
             return manuscript, None, None
@@ -290,24 +291,193 @@ def _blocker_keys(acceptance):
     }
 
 
+def _review_result(manuscript, review):
+    return {
+        "operation": l5_review.OPERATION,
+        "manuscript_id": str(manuscript.pk),
+        "review_id": str(review.pk),
+        "structural_status": review.acceptance["structural_status"],
+        "acceptance_limit": review.acceptance["acceptance_limit"],
+        "human_approval": False,
+    }
+
+
+def _transition_result(row, result, successor):
+    return {
+        **result,
+        TRANSITION: {
+            "predecessor_id": str(row.pk),
+            "predecessor_input_hash": row.input_hash,
+            "successor_id": str(successor.pk),
+            "successor_input_hash": successor.input_hash,
+        },
+    }
+
+
+def _keep_transition(job, row, result, successor):
+    kept = _transition_result(row, result, successor)
+    jobs.checkpoint(job, kept)
+    if not jobs.lease_is_ours(job):
+        raise conflict("The predecessor acquisition is no longer held.")
+    return kept
+
+
+def _check_transition(row, expected):
+    if any(row.result.get(key) != value for key, value in expected.items()):
+        raise _bad_checkpoint("The durable successor transition changed.")
+    return expected
+
+
+def _successor(trip, operation, identity):
+    successor = jobs.first_equivalent(
+        trip, operation, identity, ignored_fields=ADMISSION_FIELDS
+    )
+    if successor is None or (
+        successor.input_hash != jobs.input_hash(successor.payload)
+        or successor.prompt_version != identity["prompt_version"]
+        or successor.config_version != identity["config_version"]
+    ):
+        raise _bad_checkpoint("The durable successor job is missing or changed.")
+    return successor
+
+
+def recover_transition(job, identity):
+    """Recover a committed review-to-rewrite link without requiring its parent current.
+
+    No scheduling or paid work occurs on this path. Authenticate the kept
+    review, the original checkpoint, the spent allowance and the successor's
+    exact logical input under the trip and acquisition locks.
+    """
+    with jobs.lease_fence(job) as row:
+        if TRANSITION not in row.result:
+            return None
+        if row.operation != l5_review.OPERATION or row.payload != identity or (
+            row.input_hash != jobs.input_hash(identity)
+        ):
+            raise _bad_checkpoint("The predecessor review identity changed.")
+        manuscript = Manuscript.objects.filter(
+            trip=job.trip, pk=identity["manuscript_id"]
+        ).first()
+        if manuscript is None:
+            raise _bad_checkpoint("The reviewed manuscript is missing.")
+        with plans.consumption_guard(job.trip, manuscript.plan_id):
+            accepted = _find(manuscript, identity)
+            if accepted is None or accepted.job_id != row.pk or not accepted.acceptance["blocked"]:
+                raise _bad_checkpoint("The predecessor review is not authenticated.")
+            record = _recover(manuscript, row, identity)
+            if (
+                record["output"] != accepted.output
+                or record["model_call_ids"] != [str(accepted.model_call_id)]
+                or record["acceptance"] != accepted.acceptance
+                or record["admission"] != accepted.admission
+            ):
+                raise _bad_checkpoint("The predecessor checkpoint differs from its review.")
+            allowance = RewriteAllowance.objects.filter(
+                review=accepted, generation=manuscript
+            ).first()
+            if allowance is None:
+                raise _bad_checkpoint("The successor rewrite allowance is missing.")
+            lineage.allowance_of(manuscript.plan, allowance.writing_identity)
+            successor = _successor(job.trip, "l5_write", allowance.writing_identity)
+            result = {
+                **_review_result(manuscript, accepted),
+                "state": "rewriting",
+                "rewrite_job_id": str(successor.pk),
+            }
+            expected = _check_transition(row, _transition_result(row, result, successor))
+            if not jobs.lease_is_ours(job):
+                raise conflict("The predecessor acquisition is no longer held.")
+            return expected
+
+
+def _writing_result(manuscript, *, reused):
+    return {
+        "operation": "l5_write",
+        "manuscript_id": str(manuscript.pk),
+        "reused": reused,
+        "structural_status": manuscript.acceptance["structural_status"],
+        "acceptance_limit": manuscript.acceptance["acceptance_limit"],
+    }
+
+
+def _authenticate_replacement(row, identity, manuscript):
+    if (
+        row.operation != "l5_write"
+        or row.payload != identity
+        or row.input_hash != jobs.input_hash(identity)
+        or row.prompt_version != identity["prompt_version"]
+        or row.config_version != identity["config_version"]
+        or manuscript.job_id != row.pk
+        or manuscript.identity != identity
+        or manuscript.input_hash != manuscripts.accepted_input_hash(identity)
+        or "rewrite" not in identity
+    ):
+        raise _bad_checkpoint("The predecessor writing identity changed.")
+    lineage.allowance_of(manuscript.plan, identity)
+    checkpoints, acceptance = manuscripts._validated(manuscript.plan, row, identity)
+    if checkpoints != manuscript.checkpoints or acceptance != manuscript.acceptance:
+        raise _bad_checkpoint("The replacement differs from its authenticated checkpoints.")
+
+
+@transaction.atomic(durable=True)
+def schedule_replacement_review(job, identity, manuscript, *, reused):
+    """Hold the writing acquisition through successor enqueue and its link commit."""
+    with (
+        manuscripts.consumption_guard(job.trip, manuscript.pk) as active,
+        jobs.lease_fence(job) as row,
+    ):
+        _authenticate_replacement(row, identity, active)
+        successor, _ = enqueue(job.trip, manuscript_id=active.pk)
+        result = {
+            **_writing_result(active, reused=reused),
+            "state": "reviewing",
+            "review_job_id": str(successor.pk),
+        }
+        return _keep_transition(job, row, result, successor)
+
+
+def recover_replacement_transition(job, identity):
+    """Replay a committed replacement-to-review link, never enqueue again."""
+    with jobs.lease_fence(job) as row:
+        if TRANSITION not in row.result:
+            return None
+        manuscript = Manuscript.objects.filter(
+            trip=job.trip, job_id=row.pk
+        ).first()
+        if manuscript is None:
+            raise _bad_checkpoint("The published replacement is missing.")
+        with plans.consumption_guard(job.trip, manuscript.plan_id):
+            _authenticate_replacement(row, identity, manuscript)
+            prompt = l5_review.build_prompt(manuscript, check_fit=False)
+            successor = _successor(
+                job.trip, l5_review.OPERATION, identity_of(manuscript, prompt=prompt)
+            )
+            reused = row.result.get("reused")
+            if type(reused) is not bool:
+                raise _bad_checkpoint("The replacement transition is malformed.")
+            result = {
+                **_writing_result(manuscript, reused=reused),
+                "state": "reviewing",
+                "review_job_id": str(successor.pk),
+            }
+            expected = _check_transition(row, _transition_result(row, result, successor))
+            if not jobs.lease_is_ours(job):
+                raise conflict("The predecessor acquisition is no longer held.")
+            return expected
+
+
 def advance(job, identity, review):
     """Advance the bounded loop, keeping accepted review records on every exit.
 
     No PDF approval or human acknowledgement is implied. A replacement is
     always reviewed afresh, even when its text did not change.
     """
-    with _fences(job, identity) as (manuscript, _):
+    with _fences(job, identity) as (manuscript, row):
+        _serial(job, row)
         accepted = _find(manuscript, identity)
         if accepted is None or accepted.pk != review.pk:
             raise conflict("The review no longer matches the accepted record.")
-        result = {
-            "operation": l5_review.OPERATION,
-            "manuscript_id": str(manuscript.pk),
-            "review_id": str(review.pk),
-            "structural_status": review.acceptance["structural_status"],
-            "acceptance_limit": review.acceptance["acceptance_limit"],
-            "human_approval": False,
-        }
+        result = _review_result(manuscript, accepted)
         if not jobs.lease_is_ours(job):
             raise conflict("The review acquisition is no longer held.")
         if not accepted.acceptance["blocked"]:
@@ -331,4 +501,5 @@ def advance(job, identity, review):
             return {**result, "state": "blocked", "blocker": error.code}
         if not jobs.lease_is_ours(job):
             raise conflict("The review acquisition is no longer held.")
-        return {**result, "state": "rewriting", "rewrite_job_id": str(rewrite.pk)}
+        result.update(state="rewriting", rewrite_job_id=str(rewrite.pk))
+        return _keep_transition(job, row, result, rewrite)

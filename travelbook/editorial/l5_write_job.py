@@ -8,7 +8,7 @@ from travelbook.jobs import registry
 from travelbook.jobs.interface import Job
 
 
-def _result(manuscript, *, reused):
+def _result(job, identity, manuscript, *, reused):
     result = {
         "operation": l5_write.OPERATION,
         "manuscript_id": str(manuscript.pk),
@@ -17,8 +17,7 @@ def _result(manuscript, *, reused):
         "acceptance_limit": manuscript.acceptance["acceptance_limit"],
     }
     if "rewrite" in manuscript.identity:
-        review_job, _ = reviews.enqueue(manuscript.trip, manuscript_id=manuscript.pk)
-        result.update(state="reviewing", review_job_id=str(review_job.pk))
+        return reviews.schedule_replacement_review(job, identity, manuscript, reused=reused)
     return result
 
 
@@ -27,13 +26,17 @@ def handler(job: Job):
     if connection.in_atomic_block:
         raise RuntimeError("The L5 writing handler must run outside a transaction.")
     identity = dict(job.payload)
+    if "rewrite" in identity:
+        transition = reviews.recover_replacement_transition(job, identity)
+        if transition is not None:
+            return transition
     purchased = False
     while True:
         plan, existing, unit = manuscripts.prepare(job, identity)
         if existing is not None:
-            return _result(existing, reused=True)
+            return _result(job, identity, existing, reused=True)
         if unit is None:
-            return _result(manuscripts.publish(job, identity), reused=not purchased)
+            return _result(job, identity, manuscripts.publish(job, identity), reused=not purchased)
         if unit.prompt is None:
             manuscripts.checkpoint(job, identity, unit, unit.empty_record["output"], [])
             continue

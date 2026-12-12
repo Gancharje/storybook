@@ -12,6 +12,9 @@ def handler(job: Job):
     if connection.in_atomic_block:
         raise RuntimeError("The L5 review handler must run outside a transaction.")
     identity = dict(job.payload)
+    transition = reviews.recover_transition(job, identity)
+    if transition is not None:
+        return transition
     manuscript, accepted, prompt = reviews.prepare(job, identity)
     if accepted is None:
         if prompt is not None:
