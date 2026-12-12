@@ -18,6 +18,8 @@ from travelbook.gateway.interface import Prompt, TextBudget, asked_response_form
 
 OPERATION = SCHEMA = "l5_plan"
 ASSEMBLY_VERSION = "2"
+# Assembly understands this projection shape, not arbitrary future versions.
+SNAPSHOT_SCHEMA_VERSION = 2
 
 # The spec's global context fields, plus the capabilities and versions that
 # PR-15 supplies. Only explicit sections enter the request, never arbitrary
@@ -154,6 +156,7 @@ def context_of(snapshot) -> dict:
     or blocked snapshot is not repaired, selected from or shortened here.
     Currentness is checked by the consuming job under the trip fence.
     """
+    _require(snapshot.schema_version == SNAPSHOT_SCHEMA_VERSION)
     document, index = snapshot.document, snapshot.source_index
     _require(not any(item["severity"] == "blocker" for item in snapshot.diagnostics))
     required = {

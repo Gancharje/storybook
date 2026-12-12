@@ -20,7 +20,8 @@ from travelbook.trips import corpus as trips
 from travelbook.trips import services as trip_services
 
 CONTEXT = str(TRIP_CONTEXT)
-SCHEMA_VERSION = 1
+# Version 2 includes the independently enumerated evidence targets.
+SCHEMA_VERSION = 2
 
 DIAGNOSTICS = {
     "missing_analysis": (
