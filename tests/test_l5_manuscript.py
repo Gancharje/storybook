@@ -440,10 +440,42 @@ def test_write_configuration_staleness_without_corpus_change(writing_job, monkey
         manuscripts.reuse(job, identity)
 
 
-def test_new_version_only_current_and_upstream_host_text_survives(writing_job):
+def test_new_version_only_current_and_upstream_host_text_survives(writing_job, monkeypatch):
     trip, kept, plan = writing_job
-    job, identity, _ = checkpointed(writing_job)
-    first = manuscripts.publish(job, identity)
+    identity = manuscripts.identity_of(plan, band_ranges={"short": (1, 2)})
+    job = Job.objects.create(
+        trip=trip,
+        revision=plan.revision,
+        operation="l5_write",
+        input_hash=jobs.input_hash(identity),
+        prompt_version=identity["prompt_version"],
+        config_version=identity["config_version"],
+        payload=identity,
+        max_attempts=3,
+    )
+    unit = plan.document["units"][0]
+    spec = unit["texts"][0]
+    output = {
+        "unit_ref": f"unit:{unit['local_id']}",
+        "blocks": [
+            {
+                "spec_local_id": spec["local_id"],
+                "text": WORDS,
+                "source_refs": spec["source_refs"],
+                "visual_links": [],
+                "exact_quote": False,
+            }
+        ],
+    }
+    transport = Scripted(answer(json.dumps(output)))
+    complete = make_completer(transport=transport, guard=Guard())
+    with monkeypatch.context() as scripted:
+        scripted.setattr(runtime, "default_completer", lambda: complete)
+        assert runner.execute(job.pk) == "succeeded"
+    job.refresh_from_db()
+    assert job.status == "succeeded"
+    assert len(transport.requests) == 1
+    first = Manuscript.objects.get(pk=job.result["manuscript_id"], job_id=job.pk)
     other, other_identity, _ = checkpointed(writing_job, ranges={"short": (1, 20)})
     second = manuscripts.publish(other, other_identity)
     assert (first.version, second.version) == (1, 2)
