@@ -147,6 +147,24 @@ def response_digest(output: Mapping[str, Any]) -> str:
     ).hexdigest()
 
 
+def request_fingerprint(
+    prompt: Prompt, *, schema: str, response_format: Mapping[str, Any] | None
+) -> str:
+    """The exact gateway logical key, without purchasing or reserving anything."""
+    from travelbook.gateway.completer import logical_key
+
+    limits = prompt.text_budget
+    if limits is None:
+        raise unprocessable("invalid_call_provenance", "The gateway request identity is missing.")
+    return logical_key(
+        prompt,
+        schema=schema,
+        model=limits.model,
+        bound=limits.output_tokens,
+        response_format=response_format,
+    )
+
+
 def require_successful_calls(
     job_id: Any,
     prompt: Prompt,
@@ -162,7 +180,6 @@ def require_successful_calls(
     this exact logical request qualify; unsuccessful repair predecessors
     remain in the ledger, not in the accepted result's provenance.
     """
-    from travelbook.gateway.completer import logical_key
     from travelbook.gateway.interface import asked_response_format
     from travelbook.gateway.models import ModelCall, Status
 
@@ -173,13 +190,7 @@ def require_successful_calls(
         raise unprocessable("invalid_call_provenance", "Supply distinct successful call IDs.")
     format_ = asked_response_format()
     verify_text_request(prompt, response_format=format_)
-    fingerprint = logical_key(
-        prompt,
-        schema=schema,
-        model=limits.model,
-        bound=limits.output_tokens,
-        response_format=format_,
-    )
+    fingerprint = request_fingerprint(prompt, schema=schema, response_format=format_)
     matching = {
         str(ident): digest
         for ident, digest in ModelCall.objects.filter(
@@ -305,8 +316,8 @@ def verify_text_request(prompt: Prompt, *, response_format: Mapping[str, Any] | 
     """Recheck the planned limits against the actual gateway configuration."""
     planned = prompt.text_budget
     if planned is None:
-        if prompt.operation == "l5_plan":
-            raise unprocessable("no_fit", "The literary plan requires a bounded text request.")
+        if prompt.operation in ("l5_plan", "l5_write"):
+            raise unprocessable("no_fit", "The literary operation requires a bounded text request.")
         return
     current = text_budget(prompt.operation)
     if (
@@ -342,6 +353,7 @@ __all__ = [
     "documented_context",
     "fixture_completer",
     "mode",
+    "request_fingerprint",
     "require_successful_calls",
     "response_digest",
     "stage",

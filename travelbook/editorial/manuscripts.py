@@ -16,7 +16,7 @@ from django.db.models import Max
 from travelbook.catalog import services as catalog
 from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
-from travelbook.core.errors import ApiError, conflict, not_found
+from travelbook.core.errors import THROTTLED, ApiError, conflict, not_found, unprocessable
 from travelbook.core.refs import LocalIds, Ref
 from travelbook.editorial import l5_plan, l5_write, l5_write_validation, plans
 from travelbook.editorial.models import Manuscript, ManuscriptBlock
@@ -25,6 +25,7 @@ from travelbook.jobs import services as jobs
 from travelbook.trips import services as trips
 
 CHECKPOINT = "l5_write_units"
+PENDING = "l5_write_pending"
 
 
 def identity_of(plan, *, band_ranges=None, band_pin=None):
@@ -72,50 +73,116 @@ def _pin(identity):
         raise conflict("The writing configuration pin is invalid.") from None
 
 
-def _validated(plan, row, identity):
-    checkpoints = row.result.get(CHECKPOINT)
-    if not isinstance(checkpoints, list) or len(checkpoints) != len(plan.document["units"]):
-        raise conflict("The job does not hold a complete manuscript checkpoint.")
-    outputs = []
-    calls = set()
+def _checkpoint_error(message):
+    return unprocessable("invalid_write_checkpoint", message)
+
+
+def _fingerprint(prepared):
+    if prepared.prompt is None:
+        return None
+    return runtime.request_fingerprint(
+        prepared.prompt, schema=l5_write.SCHEMA, response_format=l5_write.REQUEST_FORMAT
+    )
+
+
+def _pending(identity, prefix, prepared):
+    if prepared is None or prepared.prompt is None:
+        return None
+    if not prepared.payment_ready:
+        raise _checkpoint_error("The writing unit has incomplete predecessors.")
+    return {
+        "input_hash": accepted_input_hash(identity),
+        "position": prepared.position,
+        "unit_ref": prepared.unit_ref,
+        "request_fingerprint": _fingerprint(prepared),
+        "prefix_digest": runtime.response_digest({"units": prefix}),
+    }
+
+
+def _record(plan, row, identity, prepared, output, ids):
+    """Authenticate against the authoritative successful settlement, not a local hash."""
+    found = l5_write_validation.problems(
+        plan, prepared.unit_ref, output, band_pin=prepared.band_pin
+    )
+    if found:
+        raise refusal(found)
+    if not isinstance(ids, (list, tuple)):
+        raise _checkpoint_error("The writing checkpoint call identities must be a list.")
+    try:
+        calls = [str(UUID(str(ident))) for ident in ids]
+    except (TypeError, ValueError, AttributeError):
+        raise _checkpoint_error("The writing checkpoint call identity is invalid.") from None
+    digest = runtime.response_digest(output)
+    if prepared.prompt is None:
+        if output != prepared.empty_record["output"] or calls:
+            raise _checkpoint_error("An empty unit cannot have model provenance.")
+    else:
+        if not prepared.payment_ready or len(calls) != 1:
+            raise _checkpoint_error("A written unit must have one successful call in order.")
+        with l5_write.request_frame():
+            runtime.require_successful_calls(
+                row.pk,
+                prepared.prompt,
+                schema=l5_write.SCHEMA,
+                model_call_ids=calls,
+                response_hash=digest,
+            )
+    return {
+        "input_hash": accepted_input_hash(identity),
+        "position": prepared.position,
+        "unit_ref": prepared.unit_ref,
+        "request_fingerprint": _fingerprint(prepared),
+        "response_digest": digest,
+        "model_call_ids": calls,
+        "output": deepcopy(output),
+    }
+
+
+def _recover(plan, row, identity):
+    """Authenticate the ordered committed prefix before deriving any next request.
+
+    Preflight includes every remaining unit, even when the first is empty.
+    Only a structurally and cryptographically verified output may contribute
+    a motif marker to the next unit. The pending pin is durable before payment.
+    """
+    prefix = row.result.get(CHECKPOINT, [])
+    total = len(plan.document["units"])
+    if not isinstance(prefix, list) or len(prefix) > total:
+        raise _checkpoint_error("The writing checkpoint is not an ordered unit prefix.")
     pin = _pin(identity)
     accepted = {}
-    for position, checkpoint in enumerate(checkpoints):
-        prepared = l5_write.preflight(plan, band_pin=pin, accepted_outputs=accepted)[position]
-        if not isinstance(checkpoint, dict):
-            raise conflict("The manuscript checkpoint has an invalid shape.")
+    seen = set()
+    prepared = l5_write.preflight(plan, band_pin=pin)
+    for position, checkpoint in enumerate(prefix):
+        unit = prepared[position]
+        if (
+            not isinstance(checkpoint, dict)
+            or checkpoint.get("position") != position
+            or checkpoint.get("unit_ref") != unit.unit_ref
+            or checkpoint.get("input_hash") != accepted_input_hash(identity)
+            or checkpoint.get("request_fingerprint") != _fingerprint(unit)
+        ):
+            raise _checkpoint_error("The writing checkpoint unit or request identity changed.")
         output = checkpoint.get("output")
-        found = l5_write_validation.problems(plan, prepared.unit_ref, output, band_pin=pin)
-        if found:
-            raise refusal(found)
-        digest = runtime.response_digest(output)
-        ids = checkpoint.get("model_call_ids")
-        if not isinstance(ids, list) or checkpoint.get("response_digest") != digest:
-            raise conflict("The manuscript checkpoint provenance changed.")
-        if prepared.prompt is None:
-            if output != prepared.empty_record["output"] or ids:
-                raise conflict("An empty unit cannot have model provenance.")
-        else:
-            if not prepared.payment_ready or len(ids) != 1:
-                raise conflict("A written unit must have one successful call.")
-            try:
-                ident = str(UUID(ids[0]))
-            except (TypeError, ValueError, AttributeError):
-                raise conflict("The manuscript call identity is invalid.") from None
-            if ident != ids[0] or ident in calls:
-                raise conflict("The manuscript call identity is repeated or noncanonical.")
-            with l5_write.request_frame():
-                runtime.require_successful_calls(
-                    row.pk,
-                    prepared.prompt,
-                    schema=l5_write.SCHEMA,
-                    model_call_ids=ids,
-                    response_hash=digest,
-                )
-            calls.add(ident)
-        accepted[prepared.unit_ref] = output
-        outputs.append(output)
-    result = l5_write_validation.validate_manuscript(plan, outputs, band_pin=pin)
+        record = _record(plan, row, identity, unit, output, checkpoint.get("model_call_ids"))
+        if record != checkpoint or seen.intersection(record["model_call_ids"]):
+            raise _checkpoint_error("The writing checkpoint provenance changed.")
+        seen.update(record["model_call_ids"])
+        accepted[unit.unit_ref] = output
+        prepared = l5_write.preflight(plan, band_pin=pin, accepted_outputs=accepted)
+    next_unit = prepared[len(prefix)] if len(prefix) < total else None
+    pending = row.result.get(PENDING)
+    if pending is not None and pending != _pending(identity, prefix, next_unit):
+        raise _checkpoint_error("The pending writing request or its accepted prefix changed.")
+    return prefix, next_unit
+
+
+def _validated(plan, row, identity):
+    checkpoints, next_unit = _recover(plan, row, identity)
+    if next_unit is not None:
+        raise _checkpoint_error("The job does not hold a complete manuscript checkpoint.")
+    outputs = [record["output"] for record in checkpoints]
+    result = l5_write_validation.validate_manuscript(plan, outputs, band_pin=_pin(identity))
     return checkpoints, result.acceptance_record()
 
 
@@ -183,7 +250,7 @@ def _fences(job, identity):
             or row.prompt_version != identity["prompt_version"]
             or row.config_version != identity["config_version"]
             or row.revision != identity["revision"]
-            or identity.keys() != current_identity.keys()
+            or set(identity) not in (set(current_identity), set(accepted_identity(current_identity)))
             or accepted_identity(current_identity) != accepted_identity(identity)
         ):
             raise conflict("The job does not name this manuscript input.")
@@ -209,6 +276,92 @@ def reuse(job, identity):
     """Read under the input and acquisition fences before any paid attempt."""
     with _fences(job, identity) as (plan, row):
         return _find(plan, row, identity)
+
+
+@transaction.atomic
+def enqueue(trip, *, plan_id, band_ranges=None):
+    """Enqueue one logical writing job, independent of local admission ceilings."""
+    with plans.consumption_guard(trip, plan_id) as plan:
+        identity = accepted_identity(identity_of(plan, band_ranges=band_ranges))
+        return jobs.enqueue(
+            trip,
+            operation=l5_write.OPERATION,
+            payload=identity,
+            revision=identity["revision"],
+            prompt_version=identity["prompt_version"],
+            config_version=identity["config_version"],
+        )
+
+
+def _serial(job, row):
+    if jobs.running_before(job.trip, l5_write.OPERATION, row.pk):
+        raise ApiError(
+            "busy",
+            "An earlier literary writing job on this trip is still running.",
+            THROTTLED,
+            {"retry_after_seconds": 1.0},
+            retryable=True,
+            job_id=str(row.pk),
+        )
+
+
+@transaction.atomic(durable=True)
+def prepare(job, identity):
+    """Read/recover under both fences; commit the next request pin before transport."""
+    with _fences(job, identity) as (plan, row):
+        existing = _find(plan, row, identity)
+        if existing is not None:
+            return plan, existing, None
+        _serial(job, row)
+        prefix, unit = _recover(plan, row, identity)
+        pending = _pending(identity, prefix, unit)
+        if pending is not None and row.result.get(PENDING) is None:
+            jobs.checkpoint(job, {PENDING: pending})
+        return plan, None, unit
+
+
+def _next_matches(identity, prefix, unit, expected, row):
+    if unit is None or (
+        unit.position != expected.position
+        or unit.unit_ref != expected.unit_ref
+        or _fingerprint(unit) != _fingerprint(expected)
+    ):
+        raise _checkpoint_error("The next writing request changed.")
+    if row.result.get(PENDING) != _pending(identity, prefix, unit):
+        raise _checkpoint_error("The next writing request was not pinned before payment.")
+
+
+def before_attempt(job, identity, expected):
+    """Called inside gateway admission, after the limiter and after reservation."""
+    with _fences(job, identity) as (plan, row):
+        _serial(job, row)
+        if _find(plan, row, identity) is not None:
+            raise conflict("A manuscript is already kept for this input.")
+        prefix, unit = _recover(plan, row, identity)
+        _next_matches(identity, prefix, unit, expected, row)
+        if not unit.payment_ready or not expected.payment_ready:
+            raise _checkpoint_error("The writing unit is not ready for payment.")
+        # The request in the gateway must still fit its actual current bounds.
+        with l5_write.request_frame():
+            runtime.verify_text_request(expected.prompt, response_format=l5_write.REQUEST_FORMAT)
+        if not jobs.lease_is_ours(job):
+            raise conflict("The writing acquisition is no longer held.")
+
+
+@transaction.atomic(durable=True)
+def checkpoint(job, identity, expected, output, model_call_ids):
+    """Commit one validated response independently from final publication."""
+    with _fences(job, identity) as (plan, row):
+        if _find(plan, row, identity) is not None:
+            raise conflict("A manuscript is already kept for this input.")
+        prefix, unit = _recover(plan, row, identity)
+        _next_matches(identity, prefix, unit, expected, row)
+        record = _record(plan, row, identity, unit, output, model_call_ids)
+        if any(set(record["model_call_ids"]) & set(cp["model_call_ids"]) for cp in prefix):
+            raise _checkpoint_error("The writing checkpoint repeats a call identity.")
+        if not jobs.lease_is_ours(job):
+            raise conflict("The writing acquisition is no longer held.")
+        jobs.checkpoint(job, {CHECKPOINT: [*prefix, record], PENDING: None})
 
 
 @transaction.atomic(durable=True)

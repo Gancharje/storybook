@@ -794,7 +794,7 @@ class _Completer:
                 # refusal. No transport is possible on this exit.
                 failure = error
             else:
-                if operation == "l5_plan" and still_held is not None:
+                if operation in ("l5_plan", "l5_write") and still_held is not None:
                     # Reservation may itself wait for the ledger lock. A
                     # lease can expire even while its row is locked. Abort
                     # outside the refusal handler to roll back the new row

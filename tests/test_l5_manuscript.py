@@ -69,10 +69,11 @@ def checkpointed(writing_job, *, ranges=None):
     )
     job = acquisition(trip, plan, identity)
     pin = l5_write_validation.BandPin.from_json(identity["band_pin"])
-    prepared = l5_write.preflight(plan, band_pin=pin)
+    _, existing, prepared = manuscripts.prepare(job, identity)
+    assert existing is None and prepared.payment_ready
     spec = plan.document["units"][0]["texts"][0]
     output = {
-        "unit_ref": prepared[0].unit_ref,
+        "unit_ref": prepared.unit_ref,
         "blocks": [
             {
                 "spec_local_id": spec["local_id"],
@@ -86,12 +87,12 @@ def checkpointed(writing_job, *, ranges=None):
     transport = Scripted(answer(json.dumps(output)))
     with l5_write.request_frame():
         result = make_completer(transport=transport, guard=Guard())(
-            prepared[0].prompt,
+            prepared.prompt,
             trip=trip,
             job=job,
             schema="l5_write",
             validate=lambda data: l5_write_validation.problems(
-                plan, prepared[0].unit_ref, data, band_pin=pin
+                plan, prepared.unit_ref, data, band_pin=pin
             ),
         )
     # The raw response returned by the real settlement path is authoritative.
@@ -100,19 +101,16 @@ def checkpointed(writing_job, *, ranges=None):
     digest = runtime.response_digest(result.data)
     settled = ModelCall.objects.get(pk=result.model_call_id)
     assert settled.response_digest == digest
-    checkpoints = [
-        {
-            "output": result.data,
-            "model_call_ids": [str(result.model_call_id)],
-            "response_digest": digest,
-        },
-        {
-            "output": prepared[1].empty_record["output"],
-            "model_call_ids": [],
-            "response_digest": runtime.response_digest(prepared[1].empty_record["output"]),
-        },
-    ]
-    jobs.checkpoint(job, {manuscripts.CHECKPOINT: checkpoints})
+    manuscripts.checkpoint(job, identity, prepared, result.data, [result.model_call_id])
+    _, existing, empty = manuscripts.prepare(job, identity)
+    assert existing is None and empty.prompt is None
+    manuscripts.checkpoint(job, identity, empty, empty.empty_record["output"], [])
+    job.refresh_from_db()
+    checkpoints = job.result[manuscripts.CHECKPOINT]
+    assert checkpoints[0]["output"] == result.data
+    assert checkpoints[0]["response_digest"] == digest
+    assert checkpoints[0]["model_call_ids"] == [str(result.model_call_id)]
+    assert checkpoints[1]["model_call_ids"] == []
     return job, identity, checkpoints
 
 
