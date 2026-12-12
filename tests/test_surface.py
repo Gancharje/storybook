@@ -35,6 +35,9 @@ THE_TABLE = [
     "/api/v1/trips/",
     "/api/v1/trips/<uuid:trip_id>",
     "/api/v1/trips/<uuid:trip_id>/",
+    # PR-15: one authenticated editorial command, in both API URL forms.
+    "/api/v1/trips/<uuid:trip_id>/corrections",
+    "/api/v1/trips/<uuid:trip_id>/corrections/",
     # Lane A — PR-04
     "/trips/<uuid:trip_id>/assets/<uuid:asset_id>/remove/",
     "/api/v1/trips/<uuid:trip_id>/assets",

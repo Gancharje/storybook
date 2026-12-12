@@ -666,8 +666,16 @@ def _the_grouping_of_now(
         config_version=versions.config_version,
     )
     if grouping is not None:
-        held = Topic.objects.filter(trip_id=trip.id, retracted=False)
-        if not held.filter(grouping=grouping).exists() or held.exclude(grouping=grouping).exists():
+        # One bounded read answers both questions: at least one topic is
+        # in force, and no topic of another grouping is in force. Two
+        # distinct grouping IDs are enough to reject mixed generations.
+        held = list(
+            Topic.objects.filter(trip_id=trip.id, retracted=False)
+            .order_by()
+            .values_list("grouping_id", flat=True)
+            .distinct()[:2]
+        )
+        if held != [grouping.pk]:
             grouping = None
     return grouping, len(found.photos)
 
