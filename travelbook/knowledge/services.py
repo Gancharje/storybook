@@ -1051,7 +1051,9 @@ def request_inputs(trip) -> list[dict]:
             "subject_ref": asked.subject_ref,
             "scope_ref": asked.scope_ref,
         }
-        for asked in trip.component_requests.order_by("created_at", "pk")
+        for asked in trip.component_requests.exclude(producer="L5", type__startswith="T").order_by(
+            "created_at", "pk"
+        )
     ]
 
 

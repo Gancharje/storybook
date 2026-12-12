@@ -462,3 +462,30 @@ def test_band_pin_in_request_and_reused_for_acceptance(quote_plan, budget):
     plan.snapshot.document["text_capacity_version"] = "another"
     with pytest.raises(ApiError):
         l5_write.preflight(plan, budget=budget, band_pin=recovered)
+
+
+def test_multihop_claim_memory_original(quote_plan, budget):
+    plan, written = quote_plan
+    kept = plan.snapshot
+    memory(kept, "memory:water", "topic:water", "answer:water", "Still water.")
+    add(
+        kept,
+        "claims",
+        {
+            "ref": "claim:water",
+            "scope_ref": "topic:water",
+            "subject_ref": "topic:water",
+            "source_refs": ["memory:water"],
+        },
+    )
+    row = plan.document["units"][0]
+    row["source_refs"].append("claim:water")
+    row["texts"][0]["source_refs"] = ["claim:water"]
+    written["blocks"][0]["source_refs"] = ["claim:water"]
+    assert l5_validation.problems(kept, plan.document) == []
+    prepared = l5_write.preflight(plan, budget=budget)
+    sources = json.loads(prepared[0].prompt.user)["manifest"]["unit_sources"]
+    assert {"claim:water", "memory:water", "answer:water"} <= set(sources)
+    assert codes(plan, written) == set()
+    written["blocks"][0]["text"] = "the bank was empty."
+    assert "invented_quote" in codes(plan, written)

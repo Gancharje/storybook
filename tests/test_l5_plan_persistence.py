@@ -335,7 +335,7 @@ def test_populated_editorial_migration_round_trip(prepared):
             assert cursor.fetchone() == (None, None)
         assert KnowledgeSnapshot.objects.values().get(pk=kept.pk) == previous
     finally:
-        call_command("migrate", "editorial", "0003_editorial_plan", verbosity=0)
+        call_command("migrate", "editorial", verbosity=0)
     assert KnowledgeSnapshot.objects.values().get(pk=kept.pk) == previous
     assert not EditorialPlan.objects.exists() and not EditorialUnit.objects.exists()
     executor = MigrationExecutor(connection)

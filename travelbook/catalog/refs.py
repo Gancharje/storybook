@@ -13,6 +13,26 @@ from travelbook.core import refs
 from travelbook.core.refs import Ref, Target
 
 
+# Catalog owns the reference types; editorial owns current manuscript eligibility.
+# Registration avoids a dependency from catalog back into the editorial layer.
+_manuscript_eligibility = None
+
+
+def register_manuscript_eligibility(check):
+    global _manuscript_eligibility
+    if _manuscript_eligibility is not None and _manuscript_eligibility is not check:
+        raise ValueError("Another manuscript eligibility check is registered.")
+    _manuscript_eligibility = check
+
+
+def _current(row):
+    if row.producer == "L5" and row.type.startswith("T"):
+        return _manuscript_eligibility is not None and _manuscript_eligibility(
+            row.trip, request_id=row.pk
+        )
+    return True
+
+
 def request(trip_id, ref_id: str) -> Target | None:
     try:
         row = ComponentRequest.objects.annotate(made_in=F("revision__number")).get(
@@ -23,7 +43,7 @@ def request(trip_id, ref_id: str) -> Target | None:
         return None
     except ComponentRequest.DoesNotExist:
         return None
-    return Target(row, row.made_in, row.status != RequestStatus.EXCLUDED)
+    return Target(row, row.made_in, row.status != RequestStatus.EXCLUDED and _current(row))
 
 
 def component(trip_id, ref_id: str) -> Target | None:
@@ -35,7 +55,11 @@ def component(trip_id, ref_id: str) -> Target | None:
         return None
     except Component.DoesNotExist:
         return None
-    return Target(row, row.made_in, row.active and row.review_status != ReviewStatus.REJECTED)
+    return Target(
+        row,
+        row.made_in,
+        row.active and row.review_status != ReviewStatus.REJECTED and _current(row.request),
+    )
 
 
 def request_ref(request: ComponentRequest) -> Ref:
