@@ -32,7 +32,7 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.db.models import F, Q
 
-from travelbook.jobs import clock, runner, tasks
+from travelbook.jobs import clock, registry, runner, tasks
 from travelbook.jobs.models import Job, Status
 
 # How many jobs one run looks at in each of its lists.
@@ -169,4 +169,5 @@ def reconcile(*, now: datetime | None = None, batch: int = BATCH) -> dict:
     for part in (_lost_workers, _failed_that_may_run_again, _messages_that_never_came):
         for name, number in part(now, batch).items():
             counts[name] += number
+    registry.reconcile_domains(batch=batch)
     return counts

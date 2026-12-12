@@ -10,10 +10,18 @@ class EditorialConfig(AppConfig):
     def ready(self):
         from travelbook.catalog.refs import register_manuscript_eligibility
         from travelbook.core import refs
-        from travelbook.editorial import l5_job, l5_write_job, manuscripts
+        from travelbook.editorial import (
+            generation,
+            l5_job,
+            l5_review_job,
+            l5_write_job,
+            manuscripts,
+        )
         from travelbook.editorial.refs import unit
 
         l5_job.register()
         l5_write_job.register()
+        l5_review_job.register()
+        generation.register()
         refs.register("unit", unit)
         register_manuscript_eligibility(manuscripts.component_is_current)

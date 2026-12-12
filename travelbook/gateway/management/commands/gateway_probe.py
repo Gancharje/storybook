@@ -138,6 +138,7 @@ def _prompt(text: str, *, operation: str, selector: str, picture: bool) -> Promp
         user=text,
         images=picture_,
         selector=selector,
+        text_budget=runtime.text_budget(operation) if operation == "l5_review" else None,
     )
 
 
@@ -211,9 +212,6 @@ def _one(
     stops after it. One attempt only: a repair is not made here. The call
     belongs to its job -- every paid attempt has the record of its logical
     call (PR-06), and the rows leave with the trip the job was made for."""
-    prompt = _prompt(
-        VISION if picture else TEXT, operation=operation, selector=selector, picture=picture
-    )
     validate = _asking_for(EXPECTED_VISION if picture else EXPECTED_TEXT)
     started = timezone.now()
     stops = False
@@ -224,6 +222,9 @@ def _one(
     # call stays plain: the difference is what the gate observes.
     asked_in_json = call == "json_mode" or picture
     try:
+        prompt = _prompt(
+            VISION if picture else TEXT, operation=operation, selector=selector, picture=picture
+        )
         if asked_in_json:
             with completer.response_format(JSON_MODE):
                 done(prompt, trip=None, job=job, schema=schema, validate=validate)

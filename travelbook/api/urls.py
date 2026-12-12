@@ -15,6 +15,23 @@ urlpatterns = [
     path("trips/<uuid:trip_id>/", trips.TripView.as_view()),
     path("trips/<uuid:trip_id>/corrections", editorial.CorrectionsView.as_view()),
     path("trips/<uuid:trip_id>/corrections/", editorial.CorrectionsView.as_view()),
+    path("trips/<uuid:trip_id>/generate", editorial.GenerateView.as_view(), name="api_generate"),
+    path("trips/<uuid:trip_id>/generate/", editorial.GenerateView.as_view()),
+    path(
+        "trips/<uuid:trip_id>/publication",
+        editorial.PublicationView.as_view(),
+        name="api_publication",
+    ),
+    path("trips/<uuid:trip_id>/publication/", editorial.PublicationView.as_view()),
+    path(
+        "trips/<uuid:trip_id>/publication/acknowledge",
+        editorial.AcknowledgementView.as_view(),
+        name="api_acknowledge_manuscript",
+    ),
+    path(
+        "trips/<uuid:trip_id>/publication/acknowledge/",
+        editorial.AcknowledgementView.as_view(),
+    ),
     # Lane E — PR-12: the interview — what is shown now, and its four commands.
     path("trips/<uuid:trip_id>/interview", interview.InterviewView.as_view()),
     path("trips/<uuid:trip_id>/interview/", interview.InterviewView.as_view()),

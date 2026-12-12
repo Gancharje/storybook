@@ -1,0 +1,101 @@
+{% extends "web/base.html" %}
+{% load static %}
+{% block title %}{% if trip.language == "ru" %}Создание книги{% else %}Generate book{% endif %} — TravelBook{% endblock %}
+{% block content %}
+  <p><a href="{% url 'trip' trip.pk %}">{% if trip.language == "ru" %}К поездке{% else %}Back to trip{% endif %}</a></p>
+  <h1>{% if trip.language == "ru" %}Создание книги{% else %}Generate book{% endif %}</h1>
+  <p>{% if trip.language == "ru" %}Книга использует доступные фотографии, ответы и воспоминания с учётом исключений и защищённых материалов. Мы сверим рукопись с источниками. Возможен один раунд исправлений.{% else %}The book uses available photos, answers and memories, respecting exclusions and protected material. We review the manuscript against its sources, with at most one round of repairs.{% endif %}</p>
+  {% if error %}<p role="alert" class="errors">{{ error }}</p>{% endif %}
+  <section aria-live="polite" data-publication="{% url 'api_publication' trip.pk %}"
+           data-signature="{{ signature }}" data-poll="{% if poll %}yes{% else %}no{% endif %}">
+    <h2>{{ status_label }}</h2>
+    {% if publication.message %}<p role="alert">{{ publication.message }}</p>{% endif %}
+    {% if publication.can_generate %}
+      <form method="post">
+        {% csrf_token %}
+        <input type="hidden" name="expected_revision" value="{{ publication.revision }}">
+        <input type="hidden" name="idempotency_key" value="{{ key }}">
+        <input type="hidden" name="action" value="generate">
+        <p><label><input type="checkbox" name="consent" value="yes" required>
+          {% if trip.language == "ru" %}Согласен на передачу фотографий и рассказов настроенному ИИ-провайдеру для создания книги в пределах установленных лимитов.{% else %}I consent to sending photos and stories to the configured AI provider for bounded book generation.{% endif %}
+        </label></p>
+        <p><label><input type="checkbox" name="close_interview" value="yes">
+          {% if trip.language == "ru" %}Завершить интервью, если оно ещё открыто{% else %}Close the interview if it is still open{% endif %}
+        </label></p>
+        <button type="submit">{% if trip.language == "ru" %}Начать создание{% else %}Start generation{% endif %}</button>
+      </form>
+    {% endif %}
+    {% if publication.job and publication.state != "stale" %}
+      {% if publication.state == "boundary_retry" or publication.job.retryable or publication.state == "canceled" or publication.state == "paused" or publication.job.status == "queued" or publication.job.status == "running" %}
+        <form method="post">
+          {% csrf_token %}
+          <input type="hidden" name="expected_revision" value="{{ publication.revision }}">
+          <input type="hidden" name="idempotency_key" value="{{ key }}">
+          <input type="hidden" name="job_id" value="{{ publication.job.id }}">
+          {% if publication.state == "boundary_retry" %}
+            <button type="submit" name="action" value="retry_boundary">{% if trip.language == "ru" %}Повторить переход между этапами{% else %}Retry allocation only{% endif %}</button>
+          {% elif publication.state == "paused" %}
+            <button type="submit" name="action" value="resume">{% if trip.language == "ru" %}Возобновить этап{% else %}Resume this step{% endif %}</button>
+          {% elif publication.state == "failed" or publication.state == "canceled" %}
+            <button type="submit" name="action" value="retry">{% if trip.language == "ru" %}Повторить только этот этап{% else %}Retry this step only{% endif %}</button>
+          {% else %}
+            <button type="submit" name="action" value="cancel">{% if trip.language == "ru" %}Отменить этап{% else %}Cancel this step{% endif %}</button>
+          {% endif %}
+        </form>
+      {% endif %}
+    {% endif %}
+    {% if publication.preview %}
+      <h2>{{ publication.preview.title }}</h2>
+      <p>{% if trip.language == "ru" %}Версия рукописи{% else %}Manuscript version{% endif %} {{ publication.preview.version }}</p>
+      <p>{{ publication.preview.acceptance_limit }}</p>
+      {% if not publication.preview.lifecycle_eligible %}<p role="alert">{% if trip.language == "ru" %}Рукопись недоступна для производства: исключённые блоки скрыты. Замечания относятся к сохранённой проверке.{% else %}This draft is not eligible for production: rejected blocks are hidden. Warnings describe the stored review.{% endif %}</p>{% endif %}
+      <p><a href="{% url 'manuscript' trip.pk %}">{% if trip.language == "ru" %}Читать текущую рукопись{% else %}Read current draft{% endif %}</a> · <a href="{% url 'manuscript_history' trip.pk publication.preview.manuscript_id %}">{% if trip.language == "ru" %}Архив версии{% else %}Version history (archive){% endif %}</a></p>
+      <ol>
+      {% for unit in publication.preview.units %}
+        <li>
+          {% for block in unit.blocks %}
+            <p>{{ block.text|linebreaksbr }}</p>
+          {% empty %}
+            <p>{% if trip.language == "ru" %}Раздел без текста{% else %}Section without text{% endif %}</p>
+          {% endfor %}
+        </li>
+      {% endfor %}
+      </ol>
+      {% if publication.warnings %}
+        <h3>{% if trip.language == "ru" %}Замечания{% else %}Review warnings{% endif %}</h3>
+        <ul>
+        {% for warning in publication.warnings %}
+          <li>{% if warning.blocking %}<strong>{% if trip.language == "ru" %}Требуется исправление:{% else %}Correction required:{% endif %}</strong>{% endif %}
+            {{ warning.message }}{% if warning.suggestion %} — {{ warning.suggestion }}{% endif %}
+          </li>
+        {% endfor %}
+        </ul>
+      {% endif %}
+      {% if publication.omissions %}
+        <h3>{% if trip.language == "ru" %}Исключённые материалы{% else %}Omitted material{% endif %}</h3>
+        <ul>{% for omission in publication.omissions %}<li>{{ omission.reason }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if publication.manuscript_ready %}
+        {% if publication.acknowledged %}
+          <p>{% if trip.language == "ru" %}Вы подтвердили ознакомление с этой версией рукописи.{% else %}You acknowledged this manuscript version.{% endif %}</p>
+        {% else %}
+          <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="expected_revision" value="{{ publication.revision }}">
+            <input type="hidden" name="idempotency_key" value="{{ key }}">
+            <input type="hidden" name="action" value="acknowledge">
+            <input type="hidden" name="manuscript_id" value="{{ publication.preview.manuscript_id }}">
+            <input type="hidden" name="review_id" value="{{ publication.preview.review_id }}">
+            <p><label><input type="checkbox" name="acknowledge" value="yes" required>
+              {% if trip.language == "ru" %}Я прочитал эту версию и её замечания.{% else %}I have read this version and its warnings.{% endif %}
+            </label></p>
+            <button type="submit">{% if trip.language == "ru" %}Подтвердить ознакомление{% else %}Acknowledge this version{% endif %}</button>
+          </form>
+        {% endif %}
+      {% endif %}
+    {% endif %}
+    <p>{% if trip.language == "ru" %}Вёрстка, проверка изображений и печатная версия PDF ещё не готовы. Ознакомление с рукописью не означает утверждение PDF.{% else %}Layout, artwork checks and the print PDF are not ready. Manuscript acknowledgement is not approval of a PDF proof.{% endif %}</p>
+    <p><a href="{% url 'generate' trip.pk %}">{% if trip.language == "ru" %}Обновить состояние{% else %}Refresh status{% endif %}</a></p>
+  </section>
+  <script src="{% static 'web/generation.js' %}" defer></script>
+{% endblock %}

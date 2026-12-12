@@ -49,6 +49,7 @@ class PreparedUnit:
     completed: bool
     band_pin: l5_write_validation.BandPin
     prior_outputs: tuple = ()
+    rewrite: dict | None = None
 
     @property
     def payment_ready(self) -> bool:
@@ -216,7 +217,7 @@ def _motif_state(motif, output):
     return "none"
 
 
-def _prompt(plan, position, relevant, history, budget, band_pin):
+def _prompt(plan, position, relevant, history, budget, band_pin, *, rewrite=None):
     units = plan.document["units"]
     unit = units[position]
     unit_ref = _unit_ref(unit)
@@ -244,6 +245,9 @@ def _prompt(plan, position, relevant, history, budget, band_pin):
             "band_pin": band_pin.as_json(),
         },
     )
+    if rewrite is not None:
+        material["rewrite"] = deepcopy(rewrite)
+        material["request_identity"]["rewrite"] = deepcopy(rewrite["lineage"])
     system = system_prompt()
     built = Prompt(
         operation=OPERATION,
@@ -270,8 +274,9 @@ def _prompt(plan, position, relevant, history, budget, band_pin):
 class Assembly:
     """One ordered reconstruction pass; advance only after authenticating a unit."""
 
-    def __init__(self, plan, *, band_ranges=None, band_pin=None):
+    def __init__(self, plan, *, band_ranges=None, band_pin=None, rewrite=None):
         self.plan = plan
+        self.rewrite = deepcopy(rewrite)
         self.units = plan.document["units"]
         _require(bool(self.units) and all(valid_id(unit["local_id"]) for unit in self.units))
         self.refs = {_unit_ref(unit) for unit in self.units}
@@ -293,8 +298,21 @@ class Assembly:
             return PreparedUnit(position, ref, None, True, True, self.pin)
         if budget is None:
             budget = runtime.text_budget(OPERATION)
-        prompt = _prompt(self.plan, position, self.relevant, self.history, budget, self.pin)
-        return PreparedUnit(position, ref, prompt, self.ready, completed, self.pin)
+        if self.rewrite is None:
+            prompt = _prompt(self.plan, position, self.relevant, self.history, budget, self.pin)
+        else:
+            prompt = _prompt(
+                self.plan,
+                position,
+                self.relevant,
+                self.history,
+                budget,
+                self.pin,
+                rewrite=self.rewrite,
+            )
+        return PreparedUnit(
+            position, ref, prompt, self.ready, completed, self.pin, rewrite=self.rewrite
+        )
 
     def advance(self, prepared, output=None):
         _require(prepared.position == len(self.history))
@@ -317,13 +335,14 @@ def preflight(
     accepted_outputs: Mapping[str, dict] | None = None,
     band_ranges=None,
     band_pin: l5_write_validation.BandPin | None = None,
+    rewrite: dict | None = None,
 ) -> tuple[PreparedUnit, ...]:
     """Build every request; equal-length open/used/none markers bound future inputs.
 
     Accepted outputs must have been authenticated by the caller. Recovery
     instead uses Assembly directly, advancing only after checking each call.
     """
-    assembly = Assembly(plan, band_ranges=band_ranges, band_pin=band_pin)
+    assembly = Assembly(plan, band_ranges=band_ranges, band_pin=band_pin, rewrite=rewrite)
     outputs = {} if accepted_outputs is None else accepted_outputs
     _require(outputs.keys() <= assembly.refs)
     if budget is None and any(unit["texts"] for unit in assembly.units):

@@ -490,6 +490,25 @@ def _summary(row: Mapping[str, Any]) -> dict:
     }
 
 
+def inspect_job(trip, job_id, *, locked=False) -> Job:
+    """Read one owner-scoped job including its durable result.
+
+    Domain transitions already holding the trip transaction use the locked
+    form to serialize against cancellation, pause and terminal settlement.
+    """
+    if locked:
+        if not connection.in_atomic_block:
+            raise RuntimeError("Locked job inspection requires a transaction.")
+        return _locked(trip, job_id)[1]
+    try:
+        job = Job.objects.filter(trip_id=trip.pk, pk=job_id).first()
+    except (ValidationError, TypeError, ValueError):
+        raise not_found() from None
+    if job is None:
+        raise not_found()
+    return job
+
+
 def job_payload(job: Job) -> dict:
     """One job as it is in the database now."""
     row = Job.objects.filter(pk=job.pk).values(*FIELDS).first()

@@ -20,7 +20,7 @@ from tests.test_gateway_transport import Scripted as BaseScripted
 from travelbook.contracts.loader import schema_problems
 from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError
-from travelbook.gateway import completer, config, transport
+from travelbook.gateway import completer, config, runtime, transport
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.interface import Image, Prompt
 from travelbook.gateway.models import ErrorCategory, ModelCall, Status
@@ -59,6 +59,8 @@ def review(**changes) -> Prompt:
         "user": "Review this synthetic manuscript.",
     }
     fields.update(changes)
+    if fields["operation"] == "l5_review" and "text_budget" not in fields:
+        fields["text_budget"] = runtime.text_budget("l5_review")
     return Prompt(**fields)
 
 
@@ -1145,7 +1147,7 @@ def test_a_check_the_caller_hands_in_runs_before_the_repair_too(snapshot, trip):
 
     def still_held(checked):
         checks.append(checked)
-        if len(checks) > 1:
+        if len(checks) > 2:
             raise ApiError(
                 "conflict",
                 "The job is no longer held.",
@@ -1164,7 +1166,8 @@ def test_a_check_the_caller_hands_in_runs_before_the_repair_too(snapshot, trip):
     (row,) = rows()
     assert (row.status, row.error_category, row.attempt) == ("failed", "invalid_output", 1)
     assert ModelCall.objects.count() == 1  # no row for the repair
-    assert [checked.pk for checked in checks] == [job.pk, job.pk]  # run with the job, both times
+    # Both fences of the first admission, then the repair's initial fence.
+    assert [checked.pk for checked in checks] == [job.pk] * 3
 
 
 @pytest.mark.django_db
@@ -1810,7 +1813,7 @@ def test_a_model_missing_from_the_snapshot_makes_no_row_and_no_call(snapshot, se
     script = Scripted(answer(GOOD))
     guard = Guard()
     with pytest.raises(config.ConfigError, match="RUNWARE_MODEL_L5"):
-        asking(script, guard)(review(), trip=None, schema="l5_review")
+        asking(script, guard)(review(text_budget=None), trip=None, schema="l5_review")
     assert script.requests == [] and ModelCall.objects.count() == 0 and guard.events == []
     # No other model was taken instead: L5 still names the model that is not listed.
     assert config.MODEL_SETTINGS["l5_review"] == "RUNWARE_MODEL_L5"
@@ -1821,7 +1824,7 @@ def test_a_model_without_prices_makes_no_call(snapshot, settings):
     settings.RUNWARE_MODEL_L5 = "deepseek:v4.1@flash"
     script = Scripted(answer(GOOD))
     with pytest.raises(config.ConfigError, match="no token prices"):
-        asking(script)(review(), trip=None, schema="l5_review")
+        asking(script)(review(text_budget=None), trip=None, schema="l5_review")
     assert script.requests == [] and ModelCall.objects.count() == 0
 
 
@@ -1829,11 +1832,11 @@ def test_a_model_without_prices_makes_no_call(snapshot, settings):
 @pytest.mark.parametrize(
     ("prompt", "schema", "reason"),
     [
-        (review(prompt_version=""), "l5_review", "prompt_version"),
-        (review(prompt_version="1.2.3"), "l5_review", "prompt_version"),
+        (review(prompt_version="", text_budget=None), "l5_review", "prompt_version"),
+        (review(prompt_version="1.2.3", text_budget=None), "l5_review", "prompt_version"),
         (review(operation="art_edit"), "l5_review", "makes no text call"),
         (review(operation="render"), "l5_review", "makes no text call"),
-        (review(), "no_such_contract", "no such contract"),
+        (review(text_budget=None), "no_such_contract", "no such contract"),
     ],
 )
 def test_what_a_caller_gets_wrong_is_refused_before_anything_is_paid(

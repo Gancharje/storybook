@@ -57,6 +57,19 @@ PHASE_MOVES = {
     # begins. The authority of the move is
     # ``interview.services.planning.complete``.
     "planning": frozenset({(Phase.PLANNING_INTERVIEW, Phase.INTERVIEWING)}),
+    # A consented manuscript generation is editorial work, not rendering.
+    "generation": frozenset(
+        (phase, Phase.EDITING)
+        for phase in (
+            Phase.DRAFT,
+            Phase.ANALYZING,
+            Phase.GROUPING,
+            Phase.PLANNING_INTERVIEW,
+            Phase.INTERVIEWING,
+            Phase.INTERVIEW_CLOSED,
+            Phase.EDITING,
+        )
+    ),
 }
 
 

@@ -436,6 +436,16 @@ def move_phase(trip: Trip, service: str, phase: str) -> None:
     trip.phase = phase
 
 
+def begin_generation(trip: Trip) -> None:
+    """The consented editorial flow has been accepted under its trip lock."""
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Generation must begin in the trip transaction.")
+    if (trip.phase, Phase.EDITING) not in PHASE_MOVES["generation"]:
+        raise conflict("Generation cannot start during ingestion or PDF production.")
+    move_phase(trip, "generation", Phase.EDITING)
+    trip.save(update_fields=["phase", "updated_at"])
+
+
 def phase_of(trip: Trip) -> str | None:
     """The phase of the row of the trip now, read from the database: an
     instance in the hand may be stale about a phase that another service

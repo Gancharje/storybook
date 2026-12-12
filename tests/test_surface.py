@@ -149,3 +149,15 @@ THE_TABLE += [
     "/api/v1/trips/<uuid:trip_id>/topics",
     "/api/v1/trips/<uuid:trip_id>/topics/",
 ]
+
+
+# PR-18: explicit generation, read-only publication and manuscript acknowledgement.
+THE_TABLE += [
+    "/trips/<uuid:trip_id>/generate/",
+    "/api/v1/trips/<uuid:trip_id>/generate",
+    "/api/v1/trips/<uuid:trip_id>/generate/",
+    "/api/v1/trips/<uuid:trip_id>/publication",
+    "/api/v1/trips/<uuid:trip_id>/publication/",
+    "/api/v1/trips/<uuid:trip_id>/publication/acknowledge",
+    "/api/v1/trips/<uuid:trip_id>/publication/acknowledge/",
+]

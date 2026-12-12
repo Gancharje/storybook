@@ -21,7 +21,7 @@ of the start-up and is refused: two layers never share one operation.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from travelbook.jobs.interface import Handler
@@ -50,6 +50,7 @@ OPERATION_SYNTAX = re.compile(r"[a-z][a-z0-9_]{0,31}")
 OPERATION_MAX_LENGTH = 32
 
 _handlers: dict[str, Handler] = {}
+_reconcilers: dict[str, Callable[..., None]] = {}
 
 
 class NotRegistered(LookupError):
@@ -107,6 +108,19 @@ def handed(operation: str, handler: Handler) -> Iterator[None]:
             _handlers.pop(operation, None)
         else:
             _handlers[operation] = earlier
+
+
+def register_reconciler(name: str, callback: Callable[..., None]) -> None:
+    """Register a bounded domain recovery pass, with no dependency on its models."""
+    check_operation(name)
+    if name in _reconcilers and _reconcilers[name] is not callback:
+        raise RuntimeError(f"{name} already has a recovery pass")
+    _reconcilers[name] = callback
+
+
+def reconcile_domains(*, batch: int) -> None:
+    for callback in _reconcilers.values():
+        callback(batch=batch)
 
 
 def registered() -> tuple[str, ...]:
