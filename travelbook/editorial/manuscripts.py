@@ -321,6 +321,8 @@ def _fences(job, identity):
                 and latest.input_hash != accepted_input_hash(identity)
             ):
                 raise conflict("The parent manuscript is no longer current.")
+            if latest.pk == allowance.generation_id:
+                _require_lifecycle(latest)
             rewrite_context(plan, identity)
         yield plan, row
 
@@ -395,6 +397,7 @@ def enqueue_rewrite(trip, *, review_id):
             active = current(trip)
             if active is None or active.pk != parent.pk:
                 raise conflict("The reviewed manuscript is no longer current.")
+            _require_lifecycle(active)
             current_review = lineage.current_review(parent)
             if current_review is None or current_review.pk != review.pk:
                 raise conflict("The review is no longer current.")
@@ -419,6 +422,7 @@ def enqueue_rewrite(trip, *, review_id):
             != identity
         ):
             raise conflict("The automatic rewrite execution identity changed.")
+        _require_lifecycle(active)
         # Whole-writing preflight includes the actual parent and findings.
         l5_write.preflight(plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity))
         return jobs.enqueue(
@@ -566,6 +570,31 @@ def current(trip):
     return latest
 
 
+def _require_lifecycle(manuscript):
+    """Lock every realized component and request until the caller commits.
+
+    The caller already holds the trip fence. L5 text is excluded from corpus
+    generation, so its independent mutable lifecycle needs these row locks.
+    They serialize even direct catalog updates with review publication and
+    production eligibility, without holding locks during model transport.
+    """
+    blocks = list(
+        manuscript.blocks.select_related("component__request")
+        .order_by("pk")
+        .select_for_update(of=("component", "component__request"))
+    )
+    for block in blocks:
+        component = block.component
+        request = component.request
+        if (
+            not component.active
+            or component.review_status == "rejected"
+            or request.status == "excluded"
+            or request.activation is not None
+        ):
+            raise conflict("The manuscript lifecycle has an ineligible block.")
+
+
 @contextmanager
 def consumption_guard(trip, manuscript_id):
     """Read the current draft under its plan/snapshot fence, before review eligibility."""
@@ -576,6 +605,7 @@ def consumption_guard(trip, manuscript_id):
         active = current(trip)
         if active is None or active.pk != draft.pk:
             raise conflict("The manuscript draft is no longer current.")
+        _require_lifecycle(active)
         yield active
 
 
@@ -584,15 +614,15 @@ def component_is_current(trip, *, request_id):
     """Catalog's registered downstream eligibility check; fail closed."""
     try:
         manuscript = current(trip)
+        if manuscript is None:
+            return False
+        with consumption_guard(trip, manuscript.pk) as active:
+            if not active.blocks.filter(component__request_id=request_id).exists():
+                return False
+            review = lineage.current_review(active)
+            return review is not None and not review.acceptance["blocked"]
     except ApiError:
         return False
-    if (
-        manuscript is None
-        or not manuscript.blocks.filter(component__request_id=request_id).exists()
-    ):
-        return False
-    review = lineage.current_review(manuscript)
-    return review is not None and not review.acceptance["blocked"]
 
 
 @transaction.atomic

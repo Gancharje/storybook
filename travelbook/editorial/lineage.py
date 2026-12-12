@@ -43,33 +43,42 @@ def acceptance_of(manuscript, output):
     return record
 
 
-def unchanged_blockers(parent, replacement, previous):
-    """Retain a prior critical finding if its identified content did not change."""
-    before = {row["unit_ref"]: row["blocks"] for row in l5_review._drafted_units(parent)}
-    after = {row["unit_ref"]: row["blocks"] for row in l5_review._drafted_units(replacement)}
-    blockers = []
-    for key in ("issues", "deterministic_findings", "inherited_blockers"):
-        for finding in previous.get(key, []):
-            if not finding["blocking"]:
+def _issue_content(units, finding):
+    """Compare prose and the citations at issue, never presentation metadata.
+
+    A citation's identity in the pinned plan fixes its original content.
+    For an unsupported factual assertion or contradiction, simply removing
+    counterevidence is not a correction: unchanged prose stays blocked.
+    """
+    named = set(finding.get("source_refs", ()))
+    unit_ref = finding.get("unit_ref")
+    local = finding.get("text_spec_local_id")
+    relevant = []
+    for unit in units:
+        if unit_ref is not None and unit["unit_ref"] != unit_ref:
+            continue
+        for block in unit["blocks"]:
+            if local is not None and block["spec_local_id"] != local:
                 continue
-            unit = finding.get("unit_ref")
-            local = finding.get("text_spec_local_id")
-            if unit is None:
-                unchanged = before == after
-            elif local is None:
-                unchanged = before.get(unit) == after.get(unit)
-            else:
+            cited = named.intersection(block["source_refs"])
+            if finding["code"] in ("unsupported_fact", "contradiction"):
+                cited = set()
+            relevant.append(
+                (unit["unit_ref"], block["spec_local_id"], block["text"], frozenset(cited))
+            )
+    return relevant
 
-                def located(units, _unit=unit, _local=local):
-                    return next(
-                        (b for b in units.get(_unit, []) if b["spec_local_id"] == _local), None
-                    )
 
-                unchanged = located(before) == located(after)
-            if unchanged:
-                blockers.append(deepcopy(finding))
-    return blockers
-
+def unchanged_blockers(parent, replacement, previous):
+    """Retain a prior critical finding if its issue-relevant content did not change."""
+    before = l5_review._drafted_units(parent)
+    after = l5_review._drafted_units(replacement)
+    return [
+        deepcopy(finding)
+        for key in ("issues", "deterministic_findings", "inherited_blockers")
+        for finding in previous.get(key, [])
+        if finding["blocking"] and _issue_content(before, finding) == _issue_content(after, finding)
+    ]
 
 def authenticate(review):
     """Reconstruct the original request with historical admission limits."""
@@ -186,10 +195,19 @@ def protected_rewrite_problems(plan, rewrite, output):
             original for source in sources for original in writing._original_refs(check, source)
         }
         anchored = sources | originals | {spec["subject_ref"], spec["scope_ref"]}
+        # Ask the very same coverage check as PR-17, with this actual passage
+        # alone and no visual coverage. In particular a unit's memory scope
+        # can anchor a story even when neither the text nor unit sources name it.
+        check.covered.clear()
+        check.coverage({**unit, "texts": [{**spec, "source_refs": block["source_refs"]}]}, [])
+        anchored.update(check.covered)
         for protected in check.protected:
             if (
                 protected.startswith("memory:")
-                and protected in unit["source_refs"]
+                and (
+                    protected in unit["source_refs"]
+                    or protected in (unit["scope_ref"], spec["scope_ref"], spec["subject_ref"])
+                )
                 and originals.intersection(writing._original_refs(check, protected))
             ):
                 anchored.add(protected)
