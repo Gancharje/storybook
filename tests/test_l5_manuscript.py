@@ -125,18 +125,19 @@ def checkpointed(writing_job, *, ranges=None):
 
 def settle_review(manuscript, output, *, transport=None):
     prompt, identity = reviews.prepare_request(manuscript)
-    job = Job.objects.create(
+    job, _ = Job.objects.get_or_create(
         trip=manuscript.trip,
         revision=manuscript.plan.revision,
         operation="l5_review",
-        payload=identity,
         input_hash=jobs.input_hash(identity),
         prompt_version=identity["prompt_version"],
         config_version=identity["config_version"],
-        max_attempts=3,
+        defaults={"payload": identity, "max_attempts": 3},
     )
     job = runner.claim(job.pk, "reviewer")
     assert job is not None
+    _, existing, prepared = reviews.prepare(job, identity)
+    assert existing is None and prepared == prompt
     script = Scripted(answer(json.dumps(output))) if transport is None else transport
     with l5_review.request_frame():
         result = make_completer(transport=script, guard=Guard())(

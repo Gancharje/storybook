@@ -19,7 +19,7 @@ from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
 from travelbook.core.errors import THROTTLED, ApiError, conflict, not_found, unprocessable
 from travelbook.core.refs import LocalIds, Ref
-from travelbook.editorial import l5_plan, l5_write, l5_write_validation, lineage, plans
+from travelbook.editorial import l5_plan, l5_review, l5_write, l5_write_validation, lineage, plans
 from travelbook.editorial.models import (
     Manuscript,
     ManuscriptBlock,
@@ -228,6 +228,11 @@ def _recover(plan, row, identity, *, prospective=True, expected=None):
             while len(assembly.history) < total:
                 future = assembly.build(current)
                 assembly.advance(future)
+    if prospective and next_unit is not None and "rewrite" in identity:
+        # A future review must fit before any unpaid suffix is purchased.
+        # This is not a historical condition on already settled answers.
+        parent = lineage.allowance_of(plan, identity).review.manuscript
+        l5_review.preflight_replacement(parent)
     pending = row.result.get(PENDING)
     if pending is not None and pending != _pending(identity, prefix, next_unit):
         raise _checkpoint_error("The pending writing request or its accepted prefix changed.")
@@ -423,7 +428,8 @@ def enqueue_rewrite(trip, *, review_id):
         ):
             raise conflict("The automatic rewrite execution identity changed.")
         _require_lifecycle(active)
-        # Whole-writing preflight includes the actual parent and findings.
+        # Whole-writing and prospective review preflight before queueing.
+        l5_review.preflight_replacement(parent)
         l5_write.preflight(plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity))
         return jobs.enqueue(
             trip,

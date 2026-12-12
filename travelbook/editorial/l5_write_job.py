@@ -2,20 +2,24 @@
 
 from django.db import connection
 
-from travelbook.editorial import l5_write, manuscripts
+from travelbook.editorial import l5_write, manuscripts, reviews
 from travelbook.gateway import runtime
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Job
 
 
 def _result(manuscript, *, reused):
-    return {
+    result = {
         "operation": l5_write.OPERATION,
         "manuscript_id": str(manuscript.pk),
         "reused": reused,
         "structural_status": manuscript.acceptance["structural_status"],
         "acceptance_limit": manuscript.acceptance["acceptance_limit"],
     }
+    if "rewrite" in manuscript.identity:
+        review_job, _ = reviews.enqueue(manuscript.trip, manuscript_id=manuscript.pk)
+        result.update(state="reviewing", review_job_id=str(review_job.pk))
+    return result
 
 
 def handler(job: Job):

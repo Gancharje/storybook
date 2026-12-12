@@ -10,7 +10,7 @@ import json
 from copy import deepcopy
 
 from travelbook.contracts import loader
-from travelbook.core.errors import conflict
+from travelbook.core.errors import conflict, unprocessable
 from travelbook.editorial import l5_plan
 from travelbook.gateway import runtime
 from travelbook.gateway.interface import Prompt, TextBudget, response_format
@@ -88,7 +88,7 @@ def identity_of(manuscript, *, budget: TextBudget | None = None):
     return _identity(manuscript, _drafted_units(manuscript), budget)
 
 
-def build_prompt(manuscript, *, budget: TextBudget | None = None):
+def build_prompt(manuscript, *, budget: TextBudget | None = None, check_fit=True):
     """Build the whole request under its supplied limits (also on recovery).
 
     Prospective payment must additionally verify the current gateway limits;
@@ -126,5 +126,35 @@ def build_prompt(manuscript, *, budget: TextBudget | None = None):
         selector=f"manuscript:{identity['manuscript_id']}",
         text_budget=budget,
     )
-    runtime.check_text_request(built, response_format=REQUEST_FORMAT)
+    if check_fit:
+        runtime.check_text_request(built, response_format=REQUEST_FORMAT)
     return built
+
+
+def preflight_replacement(parent):
+    """Bound the complete future review before a replacement can cost anything.
+
+    The frozen writing schema bounds each block's text and reference arrays.
+    Count the current complete request, then add a conservative envelope for
+    every replacement block (including the double JSON escaping of Unicode).
+    This deliberately overestimates, rather than assuming a measured word
+    band or a provider tokenizer. Admission is not part of logical identity.
+    """
+    budget = runtime.text_budget(OPERATION)
+    prompt = build_prompt(parent, budget=budget)
+    base = runtime.check_text_request(prompt, response_format=REQUEST_FORMAT)
+    # l5_write permits 12,000 Unicode codepoints, 200 source references,
+    # 20 visual references, each typed ID at most 112 ASCII characters.
+    # An astral codepoint becomes two escaped surrogate pairs (14 bytes
+    # after the outer JSON escape). Reserve additional punctuation and
+    # version growth. Existing fixed plan/spec metadata is already counted.
+    block_bound = 12000 * 14 + (200 + 20) * 120 + 128
+    blocks = sum(len(unit["texts"]) for unit in parent.plan.document["units"])
+    required = base + blocks * block_bound + 128
+    if required > budget.context_tokens:
+        raise unprocessable(
+            "no_fit",
+            "The complete replacement review cannot be bounded within the context.",
+            {"required": required, "budget": budget.context_tokens},
+        )
+    return required
