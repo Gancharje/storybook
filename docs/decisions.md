@@ -4377,3 +4377,247 @@ semantic QA and the human G4 rubric remain separate gates; G1 live L5
 and G2 real-trip evidence are not run here. See PROGRESS.md for the
 separate targeted counts, exact-head CI evidence and outstanding
 verification. Reservations ADR-0053/0054/0055 remain untouched.
+
+## ADR-0065 — PR-19: versioned capability metadata and cache identity
+
+*Status: accepted design; batch A closed at `46dccf5e` (both reviewers MERGE); PR #56 merge gate pending.*
+
+**Context.** The pinned 39-type component registry describes what a
+component means. Descriptive prose is not an executable production rule;
+an available producer alone does not establish evidence or actual content.
+
+**Decision.** Read the pinned `components.json` unchanged. Keep separate
+versioned capability metadata in `catalog/capabilities.py`: exact types,
+roles, origins, production routes, typed payload fields and template
+ownership. Distinguish configured capability, sufficient evidence and
+actual validated content. Default configured mode is text only;
+configuration of further production modes belongs to their own PRs.
+Validate the metadata against the frozen registry and payload schema.
+
+Canonical cache identity binds trip, revision, corpus generation, type,
+role, origin, canonical subject/scope, typed payload, visual instructions,
+source/dependency references and transitive evidence content hashes,
+registry and payload-contract digests, capability and production versions,
+and effective server-computed configuration digest. Normalize UUID
+references and reject duplicate canonical keys, missing direct evidence
+hashes and malformed digests. The effective configuration includes the
+consumed aspect, dimensions and provider/model options, not credentials.
+The knowledge owner authenticates the closure (ADR-0067); the hash alone
+does not authorize reuse across trip boundaries.
+
+**Consequences.** All 39 types have explicit, testable capability
+metadata. `tests/test_catalog_capabilities.py` pins the type census,
+origins, canonicalization and independent identity mutations. No change
+to pinned descriptive data, no production implementation or layout
+evaluation is implied by capability metadata. See PROGRESS.md for the
+Lead's counts and the merge gate.
+
+## ADR-0066 — PR-19: lifecycle transitions, exact constraints and immutable lineage
+
+*Status: accepted design; batch B closed at `9ef10559` (MERGE after three rounds); PR #56 merge gate pending.*
+
+**Context.** An accepted request or literary review is not an actual
+validated component. Operational state changes must not invalidate the
+upstream plan which requested that production. Failed work and replaced
+content require durable history rather than overwriting evidence.
+
+**Decision.** The complete permitted ordinary transition matrix is:
+
+| From | To |
+|---|---|
+| candidate | approved, excluded |
+| approved | queued, excluded |
+| queued | ready, failed, excluded |
+| ready | excluded |
+| failed | queued, excluded |
+| excluded | candidate (authorized reactivation only) |
+
+All other transitions are refused. Server lifecycle services hold the
+trip/revision fence and append sequential events. Queue admission pins
+the production input identity; publication refuses a changed identity.
+The current attempt must own the request and actual content must satisfy
+its type/origin, hash, measured physical properties, source identity
+and provenance. Server-generated storage keys are used; completion owns
+its outer transaction to avoid orphaned files on a subsequent rollback.
+Ready is not accepted review. The one-to-one request/component link is
+preserved: failed attempts remain in immutable history; replacement of an
+excluded produced request creates a candidate successor and a durable
+lineage link, not an overwrite of the predecessor. Authorized
+reactivation cannot evade a replacement link. Managed and lineage-linked
+requests cannot change trip or revision.
+
+Enforce exact type/origin combinations in the database, candidate initial
+state, matching event chain, attempt/request ownership, immutable
+history and linked ownership. Permit authorized trip cleanup. Legacy
+queued rows with no events can be excluded without fabricating a failed
+attempt, then reactivated by the owner for a fresh admission. Legacy
+rows are readable without implying validation. Ordinary production
+status changes are not corpus changes; exclusions/reactivation,
+dependency and evidence changes retain semantic invalidation. L5 text
+remains downstream of the upstream corpus projection.
+
+**Consequences.** Catalog migrations `0002_lifecycle`,
+`0003_lifecycle_integrity` and `0004_lineage_ownership` add history,
+production records and replacement lineage, admission pins, exact
+constraints and ownership guards. The Lead corrected the lone-dollar
+tag in 0003. No fabricated backfill; reversal removing the new schema
+loses its admission, validation and replacement lineage and cannot
+silently reconstruct them. The populated linked-manuscript reversal,
+database SQLSTATE/constraint pins, transition matrix, stale admission,
+concurrent completion, outer-transaction refusal and snapshot/plan
+invalidation are covered by `tests/test_catalog_lifecycle.py` and
+`tests/test_l5_manuscript.py`. Counts and gate in PROGRESS.md.
+
+## ADR-0067 — PR-19: knowledge-owned materialization evidence authentication
+
+*Status: accepted design; batch C closed at `b02b5e7f` (MERGE after a fix round; architecture green); PR #56 merge gate pending.*
+
+**Context.** A reference that resolves is not proof of the requested
+fact or of usable production. An old production's stored metadata may
+outlive the evidence that justified it.
+
+**Decision.** Extend the knowledge service's ownership of semantic
+validation; register its read/authentication boundary with catalog.
+Catalog owns lifecycle and production records, trips owns verified
+original files; use public services, not cross-module model imports.
+Reuse the existing editorial currentness/correction graph and
+scope/quotation checks. At queue admission AND completion authenticate
+the same current, canonical transitive evidence closure. For dependent
+production, recheck current inputs and cache identity, actual stored
+bytes, physical properties and eligibility, not just historical
+ProductionRecord metadata. Missing/substituted originals, obsolete or
+corrupt dependencies, unauthorized scopes and dependency cycles fail
+closed.
+
+Bind factual claim predicate and value, nested sources, units,
+comparison basis, periods and subject/scope to the requested fact;
+contextual photos may illustrate a memory but may not substantiate
+episode-specific facts. V05 identity_known is not consent; V02 bbox
+alone does not substantiate a verified alpha mask; V11 node IDs alone
+do not establish schematic relations. Validate endpoints and confirmed
+process ordering and refuse unsupported inferences. When the frozen
+schema cannot express required evidence (including missing measurement
+periods or consent), report unavailable rather than invent defaults.
+Reject unresolved placeholders at materialization, not legitimate
+conditional L3 request creation. Template-owned decoration is not
+factual materialization.
+
+Preserve exact L5 quotations, protected heroes, the current clear review
+and component lifecycle eligibility fences, and downstream-text
+exclusion from upstream corpus invalidation. Legacy reference
+readability never implies production readiness.
+
+**Consequences.** `tests/test_materialization_evidence.py` pins nested
+predicate/value/scope/measurement checks, contextual versus event
+evidence, masks (including a different valid transparent PNG),
+schematic relations and ordering, placeholders, actual missing/substituted
+originals, changed or missing/corrupt dependent production, protected
+heroes and changed admission inputs. `tests/test_l5_manuscript.py` pins
+review-gated admission/completion and invalidation. The frozen
+`tests/test_architecture.py` module map remains in force. This is
+structural evidence authentication, not completion of AC15/16 or
+certification of semantic quality, art or layout.
+
+## ADR-0068 — PR-19: durable refused-photo admission and unpaid recovery
+
+*Status: accepted design; batch D closed at `3c594337` (FIX round 2, then both MERGE); PR #56 merge gate pending.*
+
+**Context.** The non-retryable provider refusal used to depend in part on
+best-effort analysis failure recording, which can fail or be fenced
+by a changed revision after settlement. Manual retry and competing jobs
+could therefore buy another attempt for the same photo.
+
+**Decision.** RS2 uses durable gateway settlement as the authority.
+Bind refusal to trip, canonical upload reference and original content
+digest, independently of revision or configuration. Legacy blank
+identity settlements retain their original job/upload binding, without
+fabricated hashes. A settled provider refusal is distinct from a
+transient error, unresolved paid ambiguity, budget pause, or admission
+contention. Refused photos leave outstanding paid work but still block
+the L1 barrier if no accepted analysis is available. Enforce across
+manual retry, fresh allocation, resume/redelivery and worker execution;
+the transport boundary always rechecks refusal after the limiter and
+the reservation, with no paid transport under trip locks.
+
+Serialize same-photo admission across logical jobs through the durable
+reservation and database partial uniqueness. Keep the same slot through
+invalid initial settlement and its repair; atomically transfer the
+repair reservation only to its owning logical invocation. Expiry bounds
+abandoned ownership; a superseded repair cannot proceed. Preserve
+unresolved charged UNKNOWN as a separate block across competing jobs
+until explicit operator budget resolution. Do not silently retry or
+release uncertain charges.
+
+Unpaid checkpoint recovery is not paid admission. Allow a valid
+server-owned successful checkpoint to recover under its current input,
+call and response authentication even when a competing job has since
+refused the photo. Revalidate at the worker; no exception to the paid
+transport refusal fence. Historical successful settlements lack
+response digests: the compatibility path authenticates the successful
+call, exact request/job binding and server-owned checkpoint, but has an
+explicitly weaker guarantee, not independent authentication of the
+historical response bytes. No reconstructed answer from a digest.
+
+**Consequences.** Gateway migrations `0004_photo_identity` and
+`0005_photo_repair` provide stable identity and durable repair-slot
+ownership. The Lead verified the 0004 ↔ 0005 walk both ways.
+`tests/test_l1_refused_admission.py` pins settlement-before-recording
+worker death, revision/configuration changes, allocation/retry/resume/
+redelivery, competing jobs between initial settlement and repair,
+unresolved ambiguity and operator resolution with real BudgetGuard,
+and unpaid recovery after competing refusal with no additional
+transport. `tests/test_gateway_record.py` pins database reservation
+uniqueness. RS1 (interview admission debt) is outside scope. Non-blocking
+follow-up for a later small PR: add the abandoned-repair expiry sequence
+pin (expiry → competing admission → superseded repair rejected);
+not implemented here. No live calls.
+
+## ADR-0069 — PR-19: observational reachability and a single settlement census
+
+*Status: accepted design; batch E closed at `4bbe3a3e` (both reviewers MERGE after round 2); PR #56 merge gate pending.*
+
+**Context.** The catalog needs a read-only account of what evidence and
+configured capabilities exist, before actual artifact production or
+template evaluation. Separate reads of a settling attempt can falsely
+report no admission block even though the photo was blocked throughout.
+
+**Decision.** Add `catalog/reachability.py` and owner-authenticated GET
+`/api/v1/trips/<uuid:trip_id>/catalog/reachability`, in both slash forms.
+Use the normal trip-owner scoping and API authentication responses.
+Enumerate all 39 types, with configured capability routes, evidence
+conditions, missing-evidence diagnostics and recorded-content census.
+Supported means at least one configured route has sufficient evidence
+for a current request; conditional means configured but lacking such
+evidence; unavailable means no configured route or template ownership.
+Recorded production history is not a verdict on actual content.
+
+The top-level `evaluated: false` is permanent for this report stub:
+reachability, validated production and actual template evaluation are
+three distinct things. Do not claim template match, layout fit or
+production readiness. AC15/16 are out of scope as completed acceptance
+gates. Reuse knowledge-owned predicates and the existing L5 eligibility
+fences without creating rows, allocating production, reserving payment
+or changing publication/corpus state.
+
+Read permanent refusal, unresolved paid ambiguity and admission
+contention from ONE SQL statement snapshot within the read's trip fence.
+Reuse its refusal observations (even when empty) for photo coverage,
+rather than rereading the ledger. An accepted analysis and a refusal
+can coexist; repair ownership is contention, and operator-resolved
+ambiguity no longer blocks admission on that account. The census takes
+no new settlement-path locks and does not resolve or expire anything.
+It is OBSERVATIONAL, not authorization to spend; actual paid admission
+must independently recheck its own fences.
+
+**Consequences.** `tests/test_catalog_reachability.py` pins owner-only
+access, both URL forms, all types, zero writes by counts and SQL checks,
+distinct photo states and deterministic concurrent settlement between
+reads. `tests/test_l5_manuscript.py` pins review and publication fences;
+`tests/test_surface.py` accounts for the two added routes and the
+architecture test is unchanged. No production or template certification.
+Known performance risk: recursive evidence authentication under the trip
+fence. The Lead's 200-photo, 200-V01-request probe is deliberately a
+lower bound without authenticated L1 evidence, not a CI test; environment,
+five-run timings and payload size are recorded in PROGRESS.md. Repeat
+with authenticated evidence before production deployment. Final CI run
+and conclusion belong to the Lead's exact-head gate in PROGRESS.md.
