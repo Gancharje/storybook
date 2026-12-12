@@ -45,11 +45,12 @@ def handler(job: Job):
                 trip=job.trip,
                 job=job,
                 schema=l5_write.SCHEMA,
-                validate=lambda output, _plan=plan, _unit=unit: (
-                    l5_write_validation.problems(
-                        _plan, _unit.unit_ref, output, band_pin=_unit.band_pin,
-                        prior_outputs=_unit.prior_outputs,
-                    )
+                validate=lambda output, _plan=plan, _unit=unit: l5_write_validation.problems(
+                    _plan,
+                    _unit.unit_ref,
+                    output,
+                    band_pin=_unit.band_pin,
+                    prior_outputs=_unit.prior_outputs,
                 ),
                 still_held=still_held,
             )

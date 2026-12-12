@@ -547,6 +547,7 @@ def test_recovery_only_applies_current_limits_to_unpaid_units(writing, monkeypat
     script = Scripted(*responses(writing))
     scripted_handler(monkeypatch, script)
     if complete:
+
         def die(*args):
             raise WorkerDied
 

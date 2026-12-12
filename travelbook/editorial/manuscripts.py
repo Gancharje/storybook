@@ -57,11 +57,7 @@ def identity_of(plan, *, band_ranges=None, band_pin=None):
 # Keep the complete pinned road for audit, but never allocate a new accepted
 # identity merely because those two limits changed.
 def accepted_identity(identity):
-    return {
-        key: value
-        for key, value in identity.items()
-        if key not in ADMISSION_FIELDS
-    }
+    return {key: value for key, value in identity.items() if key not in ADMISSION_FIELDS}
 
 
 def accepted_input_hash(identity):
@@ -353,9 +349,9 @@ def _serial(job, row):
         accepted_identity(row.payload),
         ignored_fields=ADMISSION_FIELDS,
     )
-    if (
-        authority is not None and authority.pk != row.pk
-    ) or jobs.running_before(job.trip, l5_write.OPERATION, row.pk):
+    if (authority is not None and authority.pk != row.pk) or jobs.running_before(
+        job.trip, l5_write.OPERATION, row.pk
+    ):
         raise ApiError(
             "busy",
             "An earlier literary writing job on this trip owns unfinished work.",

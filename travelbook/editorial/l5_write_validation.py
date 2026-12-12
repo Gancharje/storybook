@@ -376,7 +376,7 @@ def validate(plan, unit_ref, output, *, band_ranges=None, band_pin=None, prior_o
         records = {unit_ref: record}
         # Only the authenticated, contiguous earlier responses belong here.
         # All still-unwritten units retain their planned coverage.
-        for earlier, previous in zip(units, prior_outputs):
+        for earlier, previous in zip(units, prior_outputs, strict=False):
             if _unit_ref(earlier) == unit_ref:
                 found.add("$.unit_ref", "unit_order", "Prior writing must precede this unit.")
                 break
@@ -393,8 +393,12 @@ def validate(plan, unit_ref, output, *, band_ranges=None, band_pin=None, prior_o
 def problems(plan, unit_ref, output, *, band_ranges=None, band_pin=None, prior_outputs=()):
     """Gateway validator: only hard failures may cause a paid repair."""
     result = validate(
-        plan, unit_ref, output,
-        band_ranges=band_ranges, band_pin=band_pin, prior_outputs=prior_outputs,
+        plan,
+        unit_ref,
+        output,
+        band_ranges=band_ranges,
+        band_pin=band_pin,
+        prior_outputs=prior_outputs,
     )
     return list(result.problems)
 
