@@ -141,10 +141,23 @@ def replace_excluded(user, trip_id, request_id, *, expected_revision):
         raise conflict("This request cannot be replaced.")
     # L5 replacements remain the editorial publication/rewrite service's work.
     fields = (
-        "trip_id", "revision_id", "producer", "type", "role", "subject_ref",
-        "scope_ref", "source_refs", "payload", "description", "visual_constraints",
-        "priority", "activation", "dependencies", "allowed_representation",
-        "variant", "spec_version",
+        "trip_id",
+        "revision_id",
+        "producer",
+        "type",
+        "role",
+        "subject_ref",
+        "scope_ref",
+        "source_refs",
+        "payload",
+        "description",
+        "visual_constraints",
+        "priority",
+        "activation",
+        "dependencies",
+        "allowed_representation",
+        "variant",
+        "spec_version",
     )
     successor = ComponentRequest.objects.create(
         **{name: getattr(request, name) for name in fields}, status=RequestStatus.CANDIDATE
@@ -233,7 +246,9 @@ def complete(
         with transaction.atomic():
             request = _locked(trip, request_id, expected_revision)
             attempt = _queued(request, attempt_id)
-            if request.activation is not None or not capabilities.allows_origin(request.type, origin):
+            if request.activation is not None or not capabilities.allows_origin(
+                request.type, origin
+            ):
                 raise _invalid()
             if (
                 not isinstance(production_version, str)
@@ -265,9 +280,14 @@ def complete(
                     component = existing
                 else:
                     component = Component.objects.create(
-                        request=request, type=request.type, role=request.role,
-                        subject_ref=request.subject_ref, origin=origin, text=data,
-                        content_hash=digest, provenance=dict(provenance_value),
+                        request=request,
+                        type=request.type,
+                        role=request.role,
+                        subject_ref=request.subject_ref,
+                        origin=origin,
+                        text=data,
+                        content_hash=digest,
+                        provenance=dict(provenance_value),
                         review_status=ReviewStatus.PENDING,
                     )
             else:
@@ -291,14 +311,23 @@ def complete(
                 else:
                     written = storage.save(trip.pk, "art", data, suffix)
                     component = Component.objects.create(
-                        request=request, type=request.type, role=request.role,
-                        subject_ref=request.subject_ref, origin=origin, file_key=written,
-                        geometry=geometry, content_hash=digest,
-                        provenance=dict(provenance_value), review_status=ReviewStatus.PENDING,
+                        request=request,
+                        type=request.type,
+                        role=request.role,
+                        subject_ref=request.subject_ref,
+                        origin=origin,
+                        file_key=written,
+                        geometry=geometry,
+                        content_hash=digest,
+                        provenance=dict(provenance_value),
+                        review_status=ReviewStatus.PENDING,
                     )
             ProductionRecord.objects.create(
-                component=component, attempt=attempt, cache_key=key,
-                production_version=production_version, configuration_hash=configuration_hash,
+                component=component,
+                attempt=attempt,
+                cache_key=key,
+                production_version=production_version,
+                configuration_hash=configuration_hash,
             )
             _move(trip, request, RequestStatus.READY, attempt=attempt)
             return component

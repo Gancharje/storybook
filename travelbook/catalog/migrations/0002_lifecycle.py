@@ -123,14 +123,17 @@ class Migration(migrations.Migration):
                 (
                     "attempt",
                     models.ForeignKey(
-                        blank=True, null=True, on_delete=django.db.models.deletion.CASCADE,
+                        blank=True,
+                        null=True,
+                        on_delete=django.db.models.deletion.CASCADE,
                         to="catalog.lifecycleevent",
                     ),
                 ),
                 (
                     "request",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE, related_name="events",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="events",
                         to="catalog.componentrequest",
                     ),
                 ),
@@ -163,14 +166,16 @@ class Migration(migrations.Migration):
                 (
                     "predecessor",
                     models.OneToOneField(
-                        on_delete=django.db.models.deletion.CASCADE, related_name="replacement",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="replacement",
                         to="catalog.componentrequest",
                     ),
                 ),
                 (
                     "successor",
                     models.OneToOneField(
-                        on_delete=django.db.models.deletion.CASCADE, related_name="replaces",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="replaces",
                         to="catalog.componentrequest",
                     ),
                 ),
@@ -206,7 +211,8 @@ class Migration(migrations.Migration):
                 (
                     "component",
                     models.ForeignKey(
-                        on_delete=django.db.models.deletion.CASCADE, related_name="productions",
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="productions",
                         to="catalog.component",
                     ),
                 ),

@@ -134,9 +134,7 @@ def test_failed_attempt_retry_and_replacement_preserve_history(trip):
     assert LifecycleEvent.objects.filter(pk=failure.pk, after="failed").exists()
     assert ProductionRecord.objects.get(component=component).attempt_id == second.pk
     lifecycle.transition(trip, request.pk, "excluded", expected_revision=1)
-    replacement = lifecycle.replace_excluded(
-        trip.owner, trip.pk, request.pk, expected_revision=1
-    )
+    replacement = lifecycle.replace_excluded(trip.owner, trip.pk, request.pk, expected_revision=1)
     assert Replacement.objects.get(successor=replacement).predecessor_id == request.pk
     next_component = finish(trip, replacement, queue(trip, replacement))
     component.refresh_from_db()
@@ -246,9 +244,9 @@ def test_reactivation_revalidates_same_content_without_rewriting_history(trip):
         finish(trip, request, second, data=png(alpha=True))
     assert finish(trip, request, second).pk == component.pk
     assert Component.objects.values().get(pk=component.pk) == before
-    assert set(ProductionRecord.objects.filter(component=component).values_list(
-        "attempt_id", flat=True
-    )) == {first.pk, second.pk}
+    assert set(
+        ProductionRecord.objects.filter(component=component).values_list("attempt_id", flat=True)
+    ) == {first.pk, second.pk}
 
 
 def test_managed_request_status_cannot_be_set_without_event(trip):

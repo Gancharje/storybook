@@ -584,10 +584,7 @@ def test_populated_manuscript_migration_round_trip(writing_job):
 
 def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     trip, kept, plan = writing_job
-    ids = [
-        row["ref"].split(":")[1]
-        for row in kept.document["available_component_requests"]
-    ]
+    ids = [row["ref"].split(":")[1] for row in kept.document["available_component_requests"]]
     request = ComponentRequest.objects.filter(
         pk__in=ids, status="candidate", activation=None, revision__number=plan.revision
     ).first()

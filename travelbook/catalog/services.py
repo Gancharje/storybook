@@ -309,9 +309,7 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
     with transaction.atomic():
-        revision = trips.revision_in_force(
-            request.trip, expected_revision=request.revision.number
-        )
+        revision = trips.revision_in_force(request.trip, expected_revision=request.revision.number)
         current = ComponentRequest.objects.select_for_update().get(
             pk=request.pk, trip_id=request.trip_id, revision=revision
         )

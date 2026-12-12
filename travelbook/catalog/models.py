@@ -240,6 +240,9 @@ class LifecycleEvent(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"Lifecycle event {self.sequence} of {self.request_id}"
+
 
 class Replacement(models.Model):
     """A successor never reuses or overwrites the predecessor's OneToOne content."""
@@ -260,6 +263,9 @@ class Replacement(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"Replacement {self.predecessor_id} -> {self.successor_id}"
+
 
 class ProductionRecord(models.Model):
     """A separate immutable validation record; absence denotes unvalidated legacy content.
@@ -268,9 +274,7 @@ class ProductionRecord(models.Model):
     immutability trigger. The key is scoped to the production input, not a path.
     """
 
-    component = models.ForeignKey(
-        Component, on_delete=models.CASCADE, related_name="productions"
-    )
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="productions")
     attempt = models.OneToOneField(LifecycleEvent, on_delete=models.CASCADE)
     cache_key = models.CharField(max_length=HASH_LENGTH, db_index=True)
     production_version = models.CharField(max_length=100)
@@ -286,3 +290,6 @@ class ProductionRecord(models.Model):
                 name="catalog_production_identity",
             ),
         ]
+
+    def __str__(self):
+        return f"Production of {self.component_id} ({self.production_version})"
