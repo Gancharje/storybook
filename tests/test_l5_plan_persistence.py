@@ -1,5 +1,6 @@
 """Batch C: persisted structural acceptance, not literary verification."""
 
+import hashlib
 import json
 from copy import deepcopy
 from dataclasses import replace
@@ -23,11 +24,10 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
 from tests.test_l5_plan_validation import text_spec, unit
 from travelbook.core.errors import ApiError
-from travelbook.editorial import l5_plan, l5_validation, plans, snapshot
+from travelbook.editorial import l5_validation, plans, snapshot
 from travelbook.editorial.models import EditorialPlan, EditorialUnit, KnowledgeSnapshot
 from travelbook.gateway import runtime
 from travelbook.gateway.completer import make_completer
-from travelbook.gateway.interface import response_format
 from travelbook.gateway.models import ModelCall
 from travelbook.jobs import clock, runner
 from travelbook.jobs import services as jobs
@@ -102,13 +102,14 @@ def answered(prepared, *, repair=False):
     script = [answer(json.dumps(output))]
     if repair:
         script.insert(0, answer("not JSON"))
-    result = make_completer(transport=Scripted(*script), guard=Guard())(
-        l5_plan.build_prompt(kept),
-        trip=trip,
-        job=job,
-        schema="l5_plan",
-        validate=lambda output: l5_validation.problems(kept, output),
-    )
+    with plans.request_frame():
+        result = make_completer(transport=Scripted(*script), guard=Guard())(
+            plans.build_request(kept),
+            trip=trip,
+            job=job,
+            schema="l5_plan",
+            validate=lambda output: l5_validation.problems(kept, output),
+        )
     return job, identity, [str(result.model_call_id)]
 
 
@@ -127,6 +128,7 @@ def test_plan_checkpoint_and_atomic_ordered_structural_acceptance(prepared):
         "identity": identity,
         "output": output,
         "model_call_ids": calls,
+        "response_digest": runtime.response_digest(output),
     }
     plan = plans.apply_checkpoint(job, identity)
     assert plan.snapshot_id == kept.pk
@@ -149,13 +151,14 @@ def test_duplicate_accepted_identity_reuses_without_payment(prepared):
     job = acquisition(trip, identity)
     events = []
     scripted = Scripted(answer(json.dumps(output)), events=events)
-    result = make_completer(transport=scripted, guard=Guard(events))(
-        l5_plan.build_prompt(kept),
-        trip=trip,
-        job=job,
-        schema="l5_plan",
-        validate=lambda output: l5_validation.problems(kept, output),
-    )
+    with plans.request_frame():
+        result = make_completer(transport=scripted, guard=Guard(events))(
+            plans.build_request(kept),
+            trip=trip,
+            job=job,
+            schema="l5_plan",
+            validate=lambda output: l5_validation.problems(kept, output),
+        )
     plans.checkpoint(job, identity, result.data, [result.model_call_id])
     count = ModelCall.objects.count()
     before = list(events)
@@ -425,7 +428,11 @@ def test_gateway_provenance_is_required_at_both_boundaries(prepared, stage, dama
         changes = {
             "operation": {"operation": "l5_review"},
             "fingerprint": {"request_fingerprint": "f" * 64},
-            "failed": {"status": "failed", "error_category": "invalid_output"},
+            "failed": {
+                "status": "failed",
+                "error_category": "invalid_output",
+                "response_digest": "",
+            },
             "model": {"model": "fixture:other"},
             "version": {"config_version": "f" * 64},
         }[damage]
@@ -504,8 +511,8 @@ def test_execution_identity_changes_make_plan_historical(prepared, monkeypatch, 
         assert plan.units.count() == 2
 
     if changed == "response_format":
-        with response_format({"type": "json_object"}):
-            assert_historical()
+        monkeypatch.setattr(plans, "REQUEST_FORMAT", None)
+        assert_historical()
     elif changed == "execution_mode":
         monkeypatch.setattr(runtime, "mode", lambda: "live")
         assert_historical()
@@ -518,3 +525,55 @@ def test_execution_identity_changes_make_plan_historical(prepared, monkeypatch, 
 
         monkeypatch.setattr(runtime, "text_budget", changed_budget)
         assert_historical()
+
+
+@pytest.mark.parametrize("stage", ("checkpoint", "application", "both_fields"))
+def test_structurally_valid_substitution_is_not_the_gateway_answer(prepared, stage):
+    job, identity, calls = answered(prepared)
+    _, kept, output = prepared
+    digest = hashlib.sha256(
+        json.dumps(
+            output, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+    assert ModelCall.objects.get(pk=calls[0]).response_digest == digest
+    substitute = deepcopy(output)
+    substitute["title"] = "A different but valid title"
+    assert l5_validation.problems(kept, substitute) == []
+    if stage != "checkpoint":
+        plans.checkpoint(job, identity, output, calls)
+        stored = deepcopy(job.result)
+        stored[plans.CHECKPOINT]["output"] = substitute
+        if stage == "both_fields":
+            stored[plans.CHECKPOINT]["response_digest"] = runtime.response_digest(substitute)
+        Job.objects.filter(pk=job.pk).update(result=stored)
+    with pytest.raises(ApiError) as caught:
+        if stage == "checkpoint":
+            plans.checkpoint(job, identity, substitute, calls)
+        else:
+            plans.apply_checkpoint(job, identity)
+    assert caught.value.code == "invalid_response_digest"
+    assert not EditorialPlan.objects.exists()
+    assert not EditorialUnit.objects.exists()
+
+
+def test_response_digest_is_canonical_not_dependent_on_object_key_order(prepared):
+    job, identity, calls = answered(prepared)
+    reversed_keys = dict(reversed(list(prepared[2].items())))
+    plans.checkpoint(job, identity, reversed_keys, calls)
+    assert plans.apply_checkpoint(job, identity).document == prepared[2]
+
+
+def test_response_digest_migration_round_trip_preserves_call_metadata(prepared):
+    job, _, calls = answered(prepared)
+    stored = ModelCall.objects.values().get(pk=calls[0])
+    assert stored.pop("response_digest") == runtime.response_digest(prepared[2])
+    try:
+        call_command("migrate", "gateway", "0002_budget", verbosity=0)
+        # Read the old fields explicitly: the old table has no digest column.
+        assert ModelCall.objects.values(*stored.keys()).get(pk=calls[0]) == stored
+        assert Job.objects.filter(pk=job.pk).exists()
+    finally:
+        call_command("migrate", "gateway", "0003_response_digest", verbosity=0)
+    assert ModelCall.objects.values(*stored.keys()).get(pk=calls[0]) == stored
+    assert ModelCall.objects.get(pk=calls[0]).response_digest == ""

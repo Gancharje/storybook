@@ -125,6 +125,9 @@ class ModelCall(models.Model):
     # logical call, the same on the repair. It stands for the request, which
     # is not stored.
     request_fingerprint = models.CharField(max_length=64)
+    # L5 plan acceptance binds the canonical validated answer, not its text.
+    # Older calls have no digest and cannot supply this provenance.
+    response_digest = models.CharField(max_length=64, blank=True, default="")
     # The version of the prompt is the hash of its text; the configuration is
     # versioned by its snapshot.
     prompt_version = models.CharField(max_length=VERSION_MAX_LENGTH)
@@ -233,6 +236,11 @@ class ModelCall(models.Model):
             models.CheckConstraint(
                 condition=models.Q(request_fingerprint__regex=r"^[0-9a-f]{64}$"),
                 name="gateway_call_fingerprint",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(response_digest="")
+                | models.Q(status=Status.SUCCEEDED, response_digest__regex=r"^[0-9a-f]{64}$"),
+                name="gateway_response_digest",
             ),
             models.CheckConstraint(
                 condition=models.Q(model__gt="") & models.Q(operation__gt=""),

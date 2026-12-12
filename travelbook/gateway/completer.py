@@ -1148,6 +1148,7 @@ class _Completer:
             duration=response.duration_ms,
             provider=provider,
             source=source,
+            response_hash=runtime.response_digest(data) if call.operation == "l5_plan" else "",
         )
         return (
             Answer(
@@ -1181,6 +1182,7 @@ class _Completer:
         provider: Decimal | None = None,
         source: str = "unknown",
         never_started: bool = False,
+        response_hash: str = "",
     ) -> bool:
         """5. The settlement: one statement, then the guard -- written once.
         The statement holds to the row it saw (``status=prepared``, and with
@@ -1203,6 +1205,7 @@ class _Completer:
         fields: dict[str, Any] = {
             "status": status,
             "error_category": category,
+            "response_digest": response_hash,
             "input_tokens": usage.input_tokens,
             "output_tokens": usage.output_tokens,
             "reasoning_tokens": usage.reasoning_tokens,

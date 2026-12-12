@@ -1,11 +1,9 @@
 """Fenced persistence of L5's structurally accepted plans.
 
-Batch D owns the execution road and every paid attempt. Enqueue with
-payload=identity_of(snapshot), revision and the matching prompt/config
-versions. The job key is the hash of that complete payload. Before buying
-an answer call reuse; checkpoint the validated answer in its own committed
-transaction, then apply_checkpoint. A reclaim can apply the checkpoint
-without another call. No paid work belongs inside these fences.
+Enqueue pins the complete input and the execution road. The job key is the
+hash of that identity. Before buying an answer the handler checks for a
+plan or a committed checkpoint. A reclaim can apply the checkpoint without
+another call. No paid work belongs inside these fences.
 """
 
 import hashlib
@@ -19,19 +17,30 @@ from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
 from travelbook.core.errors import ApiError, conflict, unprocessable
 from travelbook.editorial import l5_plan, l5_validation, snapshot
-from travelbook.editorial.models import EditorialPlan, EditorialUnit
+from travelbook.editorial.models import PLAN_IDENTITY_FIELDS, EditorialPlan, EditorialUnit
 from travelbook.gateway import runtime
-from travelbook.gateway.interface import asked_response_format
+from travelbook.gateway.interface import response_format
 from travelbook.jobs import services as jobs
 
 CHECKPOINT = "l5_plan_answer"
+REQUEST_FORMAT = {"type": "json_object"}
+
+
+def request_frame():
+    """The operation's format, not a caller's ambient gateway frame."""
+    return response_format(REQUEST_FORMAT)
+
+
+def build_request(kept):
+    with request_frame():
+        return l5_plan.build_prompt(kept)
 
 
 def identity_of(kept):
     """The snapshot pin and effective request identity, not a payment attempt."""
-    prompt = l5_plan.build_prompt(kept)
+    prompt = build_request(kept)
     limits = prompt.text_budget
-    format_ = asked_response_format()
+    format_ = REQUEST_FORMAT
     return {
         "snapshot_id": str(kept.pk),
         "snapshot_version": kept.version,
@@ -51,7 +60,24 @@ def identity_of(kept):
     }
 
 
+@transaction.atomic
+def enqueue(trip, *, expected_revision):
+    """Materialize and enqueue exactly one logical job for the pinned input."""
+    kept = snapshot.materialize(trip, expected_revision=expected_revision)
+    identity = identity_of(kept)
+    return jobs.enqueue(
+        trip,
+        operation=l5_plan.OPERATION,
+        payload=identity,
+        revision=identity["revision"],
+        prompt_version=identity["prompt_version"],
+        config_version=identity["config_version"],
+    )
+
+
 def _pin(identity):
+    if set(identity) != {"snapshot_id", *PLAN_IDENTITY_FIELDS}:
+        raise conflict("The editorial plan input identity is incomplete.")
     return {
         "snapshot_id": identity["snapshot_id"],
         "version": identity["snapshot_version"],
@@ -99,6 +125,25 @@ def reuse(job, identity):
         return _find(job.trip, identity)
 
 
+def prepare(job, identity):
+    """Read the authoritative recovery state under both fences.
+
+    The current snapshot is already materialized by enqueue; an old pin
+    cannot be replaced with a newer input in a worker's delivery.
+    """
+    with _fences(job, identity) as (kept, row):
+        return kept, _find(job.trip, identity), CHECKPOINT in row.result
+
+
+def before_attempt(job, identity):
+    """Recheck acquisition, revision, corpus and execution road for each attempt."""
+    with _fences(job, identity) as (_, row):
+        if CHECKPOINT in row.result or _find(job.trip, identity) is not None:
+            raise conflict("An editorial answer is already kept for this input.")
+        if not jobs.lease_is_ours(job):
+            raise conflict("The editorial plan acquisition is no longer held.")
+
+
 def _validated(job, kept, output, model_call_ids):
     found = l5_validation.problems(kept, output)
     if found:
@@ -113,10 +158,16 @@ def _validated(job, kept, output, model_call_ids):
         ) from None
     if len(calls) != len(set(calls)):
         raise unprocessable("invalid_call_provenance", "The editorial answer repeats a call ID.")
-    runtime.require_successful_calls(
-        job.pk, l5_plan.build_prompt(kept), schema="l5_plan", model_call_ids=calls
-    )
-    return calls
+    digest = runtime.response_digest(output)
+    with request_frame():
+        runtime.require_successful_calls(
+            job.pk,
+            build_request(kept),
+            schema=l5_plan.SCHEMA,
+            model_call_ids=calls,
+            response_hash=digest,
+        )
+    return calls, digest
 
 
 @transaction.atomic(durable=True)
@@ -127,8 +178,13 @@ def checkpoint(job, identity, output, model_call_ids):
     transaction. A later write failure cannot erase this checkpoint.
     """
     with _fences(job, identity) as (kept, row):
-        calls = _validated(row, kept, output, model_call_ids)
-        answer = {"identity": identity, "output": deepcopy(output), "model_call_ids": calls}
+        calls, digest = _validated(row, kept, output, model_call_ids)
+        answer = {
+            "identity": identity,
+            "output": deepcopy(output),
+            "model_call_ids": calls,
+            "response_digest": digest,
+        }
         previous = row.result.get(CHECKPOINT)
         if previous is not None and previous != answer:
             raise conflict("This job already holds a different editorial answer.")
@@ -155,7 +211,11 @@ def apply_checkpoint(job, identity):
         if not isinstance(answer, dict) or answer.get("identity") != identity:
             raise conflict("The job has no matching checkpointed editorial answer.")
         output = answer.get("output")
-        calls = _validated(row, kept, output, answer.get("model_call_ids"))
+        calls, digest = _validated(row, kept, output, answer.get("model_call_ids"))
+        if answer.get("response_digest") != digest:
+            raise unprocessable(
+                "invalid_response_digest", "The checkpoint response digest changed."
+            )
         plan = EditorialPlan.objects.create(
             trip=job.trip,
             snapshot=kept,

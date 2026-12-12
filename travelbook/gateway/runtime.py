@@ -18,6 +18,7 @@ provider on its own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
@@ -137,8 +138,22 @@ def call_ids_of(job_id: Any) -> list[str]:
     ]
 
 
+def response_digest(output: Mapping[str, Any]) -> str:
+    """Canonical JSON digest, without storing response text in the ledger."""
+    return hashlib.sha256(
+        json.dumps(
+            output, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
+
+
 def require_successful_calls(
-    job_id: Any, prompt: Prompt, *, schema: str, model_call_ids: list[str]
+    job_id: Any,
+    prompt: Prompt,
+    *,
+    schema: str,
+    model_call_ids: list[str],
+    response_hash: str,
 ) -> None:
     """Check authoritative provenance, using the same key as the completer.
 
@@ -166,8 +181,8 @@ def require_successful_calls(
         response_format=format_,
     )
     matching = {
-        str(ident)
-        for ident in ModelCall.objects.filter(
+        str(ident): digest
+        for ident, digest in ModelCall.objects.filter(
             pk__in=model_call_ids,
             job_id=job_id,
             operation=prompt.operation,
@@ -176,13 +191,20 @@ def require_successful_calls(
             config_version=limits.config_version,
             request_fingerprint=fingerprint,
             status=Status.SUCCEEDED,
-        ).values_list("pk", flat=True)
+        ).values_list("pk", "response_digest")
     }
     for position, ident in enumerate(model_call_ids):
         if ident not in matching:
             raise unprocessable(
                 "invalid_call_provenance",
                 "The call is not a successful attempt of this job's pinned gateway request.",
+                {"model_call_ids": [position]},
+            )
+    for position, ident in enumerate(model_call_ids):
+        if not matching[ident] or matching[ident] != response_hash:
+            raise unprocessable(
+                "invalid_response_digest",
+                "The checkpoint document is not the gateway's accepted answer.",
                 {"model_call_ids": [position]},
             )
 
@@ -321,6 +343,7 @@ __all__ = [
     "fixture_completer",
     "mode",
     "require_successful_calls",
+    "response_digest",
     "stage",
     "stage_caps",
     "text_budget",
