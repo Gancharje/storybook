@@ -201,6 +201,29 @@ def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
         )
 
 
+def matches_l1_checkpoint(
+    job_id, trip_id, asset_ref, content_hash, prompt, model, schema, format_, call_id, data
+) -> bool:
+    """Authenticate an unpaid checkpoint against its own successful attempt.
+
+    Legacy successful rows lack a response digest; their server-owned
+    checkpoint is still recoverable with the exact request and job binding.
+    """
+    from travelbook.gateway.completer import logical_key
+
+    fingerprint = logical_key(
+        prompt, schema=schema, model=model, bound=config.output_bound("l1"),
+        response_format=format_,
+    )
+    row = _photo_calls(trip_id, asset_ref, content_hash).filter(
+        pk=call_id, job_id=job_id, status="succeeded", model=model,
+        prompt_version=prompt.prompt_version, request_fingerprint=fingerprint,
+    ).first()
+    return row is not None and (
+        not row.response_digest or row.response_digest == response_digest(data)
+    )
+
+
 def call_rows_of(job_id: Any) -> dict[str, Any]:
     """The record of the paid attempts of one job, as a document prints it:
     every row with its attempt, its status, the category of an error, its

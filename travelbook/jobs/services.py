@@ -707,7 +707,7 @@ def retry(trip, job_id) -> Job:
         if job.status not in TO_RETRY:
             raise _refusal(NOT_RETRIABLE_MESSAGE, job, {"status": job.status})
         _in_force(state, job)
-        registry.admission_scope(job)
+        registry.admission_scope(job, recover=True)
         _queued(job, clock.now())
     return Job.objects.get(pk=job.pk)
 
@@ -802,7 +802,7 @@ def resume(trip, job_id) -> Job:
         if job.status != Status.PAUSED:
             raise _refusal(NOT_PAUSED_MESSAGE, job, {"status": job.status})
         _in_force(state, job)
-        registry.admission_scope(job)
+        registry.admission_scope(job, recover=True)
         _queued(job, clock.now())
     return Job.objects.get(pk=job.pk)
 

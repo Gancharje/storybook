@@ -131,6 +131,9 @@ class ModelCall(models.Model):
     # RS2: digest of trip, uploaded photo reference and original SHA-256.
     # Unlike a logical call fingerprint this does not vary with configuration.
     photo_identity = models.CharField(max_length=64, blank=True, default="")
+    # The invalid first attempt owns the logical call until its repair is
+    # admitted, abandoned or expires. Settlement transfers the slot atomically.
+    repair_until = models.DateTimeField(null=True, blank=True)
     # The version of the prompt is the hash of its text; the configuration is
     # versioned by its snapshot.
     prompt_version = models.CharField(max_length=VERSION_MAX_LENGTH)
@@ -252,9 +255,23 @@ class ModelCall(models.Model):
                 ),
                 name="gateway_photo_identity",
             ),
+            models.CheckConstraint(
+                condition=models.Q(repair_until__isnull=True)
+                | (
+                    ~models.Q(photo_identity="")
+                    & models.Q(
+                        status=Status.FAILED, error_category=ErrorCategory.INVALID_OUTPUT,
+                        started_at__isnull=False, finished_at__isnull=False,
+                        repair_until__gte=models.F("finished_at"),
+                    )
+                ),
+                name="gateway_photo_repair_shape",
+            ),
             models.UniqueConstraint(
                 fields=["photo_identity"],
-                condition=models.Q(status=Status.PREPARED) & ~models.Q(photo_identity=""),
+                condition=(
+                    models.Q(status=Status.PREPARED) | models.Q(repair_until__isnull=False)
+                ) & ~models.Q(photo_identity=""),
                 name="gateway_photo_one_prepared",
             ),
             models.CheckConstraint(

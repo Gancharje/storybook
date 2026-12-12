@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 from django.db import IntegrityError, transaction
 from django.db.models import CharField, JSONField, TextField
+from django.utils import timezone
 
 from travelbook.gateway import runtime
 from travelbook.gateway.models import ErrorCategory, ModelCall, Status
@@ -47,6 +48,7 @@ THE_COLUMNS = {
     # PR-16: a hash of the accepted JSON response, never the response itself.
     "response_digest",
     "photo_identity",
+    "repair_until",
 }
 
 # What may hold text: fixed vocabularies, ids, digests, versions -- and one
@@ -343,3 +345,27 @@ def test_photo_identity_binds_trip_upload_and_original_not_versions():
     assert digest != runtime.photo_identity(uuid4(), f"asset:{asset}", "a" * 64)
     assert digest != runtime.photo_identity(trip, f"asset:{uuid4()}", "a" * 64)
     assert digest != runtime.photo_identity(trip, f"asset:{asset}", "b" * 64)
+
+
+@pytest.mark.django_db
+def test_pending_photo_repair_retains_database_admission_slot(trip):
+    first = Job.objects.create(
+        trip=trip, revision=trip.current_revision, operation="l1",
+        input_hash="1" * 64, max_attempts=1,
+    )
+    second = Job.objects.create(
+        trip=trip, revision=trip.current_revision, operation="l1",
+        input_hash="2" * 64, max_attempts=1,
+    )
+    values = fields() | {"operation": "l1", "photo_identity": "a" * 64}
+    row = ModelCall.objects.create(**values, job=first)
+    now = timezone.now()
+    ModelCall.objects.filter(pk=row.pk).update(
+        status="failed", error_category="invalid_output", started_at=now,
+        finished_at=now, repair_until=now,
+    )
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        ModelCall.objects.create(**values, job=second)
+    assert caught.value.__cause__.diag.constraint_name == "gateway_photo_one_prepared"
+    ModelCall.objects.filter(pk=row.pk).update(repair_until=None)
+    assert ModelCall.objects.create(**values, job=second).pk

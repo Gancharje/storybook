@@ -3,6 +3,7 @@
 import json
 from contextlib import contextmanager
 from datetime import timedelta
+from decimal import Decimal
 from threading import Event
 
 import pytest
@@ -13,12 +14,13 @@ from tests.test_gateway_completer import NOT_JSON, SNAPSHOT, Guard
 from tests.test_gateway_transport import Scripted, answer
 from tests.test_jobs_support import in_background
 from travelbook.core.errors import ApiError
+from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import ModelCall
-from travelbook.gateway.transport import TransportError
+from travelbook.gateway.transport import TransportError, Usage
 from travelbook.jobs import reconcile, registry, runner, tasks
 from travelbook.jobs import services as jobs
-from travelbook.jobs.models import Status
+from travelbook.jobs.models import Job, Status
 from travelbook.knowledge import analysis, l1, l1_job
 from travelbook.knowledge.models import PhotoAnalysis
 
@@ -234,11 +236,17 @@ def test_refusal_is_local_to_this_photo_and_legacy_settlement_is_honored(trip, p
     assert result["asset_ref"] == added["ref"] and len(script.requests) == 1
 
 
-def test_unpaid_checkpoint_recovery_is_not_a_refusal(trip, photo, monkeypatch):
+@pytest.mark.parametrize("recovery", ["redelivery", "retry", "resume"])
+def test_unpaid_checkpoint_recovery_is_not_a_refusal(trip, photo, monkeypatch, recovery):
     job = enqueue(trip, photo, "first")
+    competitor = enqueue(trip, photo, "competing")
     output = for_photo(handoff.example("l1"), photo)
-    script = Scripted(answer(json.dumps(output)))
-    handler = l1_job.make_handler(make_completer(transport=script, guard=Guard()))
+    script = Scripted(answer(json.dumps(output), usage=Usage(100, 50)))
+    guard = budget.BudgetGuard(caps=budget.Caps(
+        project_usd=Decimal("1"), development_usd=None,
+        max_calls=None, max_tokens=None, stage_usd=None,
+    ))
+    handler = l1_job.make_handler(make_completer(transport=script, guard=guard))
     real_accept = analysis.accept
 
     def crash(*args, **kwargs):
@@ -251,11 +259,36 @@ def test_unpaid_checkpoint_recovery_is_not_a_refusal(trip, photo, monkeypatch):
     assert l1_job.ANSWER_KEY in job.result
     assert not PhotoAnalysis.objects.filter(trip=trip).exists()
     monkeypatch.setattr(analysis, "accept", real_accept)
+    competing_script = Scripted(TransportError("refused"))
+    competing_handler = l1_job.make_handler(
+        make_completer(transport=competing_script, guard=Guard())
+    )
+    refusal(lambda: competing_handler(competitor))
+    assert len(competing_script.requests) == 1
+    assert not PhotoAnalysis.objects.filter(trip=trip, status="accepted").exists()
     with registry.handed("l1", handler):
-        reconcile.reconcile(now=job.lease_expires_at + timedelta(seconds=1))
+        if recovery == "redelivery":
+            reconcile.reconcile(now=job.lease_expires_at + timedelta(seconds=1))
+        elif recovery == "retry":
+            jobs.cancel(trip, job.pk)
+            # Even a structurally valid but altered answer cannot authorize
+            # recovery under this successful call's original response digest.
+            checkpoint = job.result[l1_job.ANSWER_KEY]
+            changed = dict(checkpoint["answer"], description="A different synthetic description.")
+            Job.objects.filter(pk=job.pk).update(
+                result={l1_job.ANSWER_KEY: dict(checkpoint, answer=changed)}
+            )
+            refusal(lambda: jobs.retry(trip, job.pk))
+            Job.objects.filter(pk=job.pk).update(result=job.result)
+            jobs.retry(trip, job.pk)
+        else:
+            jobs.pause(trip, job.pk, "Synthetic pause")
+            jobs.resume(trip, job.pk)
         assert runner.execute(str(job.pk)) == Status.SUCCEEDED
+    assert len(competing_script.requests) == 1
     assert len(script.requests) == 1
     assert ModelCall.objects.filter(job=job, status="succeeded").count() == 1
+    assert budget.current().paid_attempts == 1
     assert PhotoAnalysis.objects.filter(trip=trip, status="accepted").count() == 1
 
 
@@ -277,3 +310,81 @@ def test_refusal_settled_after_revision_advance_does_not_need_failure_record(tri
     refusal(lambda: enqueue(trip, photo, "new-revision"))
     assert analysis.coverage(trip, l1.Versions.current()).outstanding == ()
     assert len(script.requests) == 1
+
+
+def test_competitor_cannot_enter_between_settlement_and_repair(trip, photo):
+    first = enqueue(trip, photo, "first")
+    second = enqueue(trip, photo, "second")
+    entered, release = Event(), Event()
+
+    class BetweenAttempts:
+        def __init__(self):
+            self.entries = 0
+
+        @contextmanager
+        def place(self, *args, **kwargs):
+            self.entries += 1
+            if self.entries == 2:
+                entered.set()
+                assert release.wait(10)
+            yield
+
+    script = Scripted(answer(NOT_JSON), TransportError("refused"))
+    handler = l1_job.make_handler(
+        make_completer(transport=script, guard=Guard(), limiter=BetweenAttempts())
+    )
+    other_script = Scripted(answer(json.dumps(for_photo(handoff.example("l1"), photo))))
+    other_guard = Guard()
+    other = l1_job.make_handler(make_completer(transport=other_script, guard=other_guard))
+    thread = in_background(lambda: handler(first))
+    try:
+        assert entered.wait(10)
+        assert ModelCall.objects.get(job=first).error_category == "invalid_output"
+        assert not ModelCall.objects.filter(status="prepared", job__trip=trip).exists()
+        with pytest.raises(ApiError) as caught:
+            other(second)
+        assert caught.value.code == "attempt_underway"
+        assert not other_script.requests and not other_guard.events
+        assert not ModelCall.objects.filter(job=second).exists()
+    finally:
+        release.set()
+        thread.join(10)
+    assert not thread.is_alive()
+    assert isinstance(thread.outcome, ApiError) and thread.outcome.code == "provider_refused"
+    assert len(script.requests) == 2
+    refusal(lambda: other(second))
+
+
+def test_unresolved_ambiguous_photo_requires_budget_resolution(trip, photo):
+    first = enqueue(trip, photo, "first")
+    second = enqueue(trip, photo, "second")
+    caps = budget.Caps(
+        project_usd=Decimal("1"), development_usd=None,
+        max_calls=None, max_tokens=None, stage_usd=None,
+    )
+    guard = budget.BudgetGuard(caps=caps)
+    script = Scripted(TransportError("timeout"))
+    handler = l1_job.make_handler(make_completer(transport=script, guard=guard))
+    with pytest.raises(ApiError) as caught:
+        handler(first)
+    assert caught.value.code == "outcome_unknown"
+    unknown = ModelCall.objects.get(job=first)
+    assert unknown.status == "unknown" and unknown.reserved_at is not None
+    assert budget.current().unknown_usd > 0
+    other_script = Scripted(answer(
+        json.dumps(for_photo(handoff.example("l1"), photo)), usage=Usage(100, 50)
+    ))
+    other = l1_job.make_handler(make_completer(transport=other_script, guard=guard))
+    with pytest.raises(ApiError) as caught:
+        other(second)
+    assert caught.value.code == "outcome_unknown"
+    assert caught.value.details["model_call_id"] == str(unknown.pk)
+    assert not caught.value.retryable
+    assert not other_script.requests
+    assert not ModelCall.objects.filter(job=second).exists()
+    assert budget.current().paid_attempts == 1
+    budget.resolve(unknown.pk, actual_usd=None, reason="Synthetic uncharged outcome", actor="test")
+    assert budget.current().unknown_usd == 0
+    assert other(second)["asset_ref"] == photo
+    assert len(other_script.requests) == 1
+    assert budget.current().paid_attempts == 2

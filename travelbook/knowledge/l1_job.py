@@ -294,6 +294,39 @@ def _checkpointed_answer(
     return dict(answer), call
 
 
+def recoverable_checkpoint(job, asset) -> bool:
+    """Read-only admission for unpaid recovery, using the worker's exact input.
+
+    Only server-owned successful checkpoints of this job qualify. A malformed
+    or stale checkpoint cannot convert a refused photo into a paid retry.
+    The worker independently repeats the input and validator checks.
+    """
+    if not isinstance(job.result, Mapping) or ANSWER_KEY not in job.result:
+        return False
+    trip = job.trip
+    asset_ref = _asset_ref(job)
+    try:
+        versions = l1.Versions.current()
+        image = proxy_image(trip, asset)
+        width, height = dimensions(image)
+        prompt = l1.build_prompt(
+            asset_ref=asset_ref, language=trip.language, width=width, height=height, image=image
+        )
+        kept = _checkpointed_answer(job, asset_ref, l1.input_hash(prompt), versions)
+        if kept is None:
+            return False
+        data, call = kept
+        return (
+            not make_validator(trip, job.revision, asset_ref)(data)
+            and runtime.matches_l1_checkpoint(
+                job.pk, trip.pk, asset_ref, analysis.content_hash_of(asset),
+                prompt, versions.model_id, l1.SCHEMA, JSON_OUTPUT, UUID(call), data,
+            )
+        )
+    except (OSError, InvalidKey, ValueError, TypeError):
+        return False
+
+
 def make_handler(completer: Completer, *, model_id: str | None = None) -> Handler:
     """The handler of the job that analyses one photo.
 
@@ -382,6 +415,19 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
             if kept is not None:
                 data, call = kept
                 if not make_validator(trip, revision.number, asset_ref)(data):
+                    # On the unpaid path, a competing refusal does not erase
+                    # this job's prior successful response. Authenticate that
+                    # response again before accepting it despite the refusal.
+                    try:
+                        runtime.require_photo_admission(
+                            trip.pk, asset_ref, content_hash, job_id=job.id
+                        )
+                    except ApiError as error:
+                        if error.code != "provider_refused" or not runtime.matches_l1_checkpoint(
+                            job.id, trip.pk, asset_ref, content_hash, prompt,
+                            versions.model_id, l1.SCHEMA, JSON_OUTPUT, UUID(call), data,
+                        ):
+                            raise
                     applied = analysis.accept(
                         trip,
                         data,

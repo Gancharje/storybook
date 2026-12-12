@@ -87,10 +87,10 @@ def register_admission(operation: str, check: Callable) -> None:
     _admissions[operation] = check
 
 
-def admission_scope(job):
+def admission_scope(job, *, recover=False):
     """Check a locked job's domain admission and return its optional stable scope."""
     check = _admissions.get(job.operation)
-    return None if check is None else check(job)
+    return None if check is None else check(job, recover=recover)
 
 
 def handler_for(operation: str) -> Handler:

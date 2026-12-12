@@ -123,7 +123,7 @@ def active_asset(trip, asset_ref: str) -> object:
     )
 
 
-def admission_scope(job):
+def admission_scope(job, *, recover=False):
     """The photo identity a job may spend against, read by the jobs registry.
 
     Jobs without a ready photo retain their existing handling of missing or
@@ -140,7 +140,18 @@ def admission_scope(job):
     for asset in active_assets(trip):
         if asset_ref_of(asset) == str(ref):
             digest = content_hash_of(asset)
-            runtime.require_photo_admission(trip.pk, str(ref), digest, job_id=job.pk)
+            try:
+                runtime.require_photo_admission(trip.pk, str(ref), digest, job_id=job.pk)
+            except ApiError as error:
+                # A manual requeue can recover a previously accepted checkpoint
+                # without spending. The gateway never opts into this exception.
+                from travelbook.knowledge import l1_job
+
+                if not (
+                    recover and error.code == "provider_refused"
+                    and l1_job.recoverable_checkpoint(job, asset)
+                ):
+                    raise
             return str(ref), digest
     return None
 
