@@ -14,10 +14,12 @@ from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_tr
 from tests.l2 import runs_the_handler
 from tests.test_catalog_lifecycle import (
     finish,
-    isolated_evidence_boundary as isolated_evidence_boundary,
     production_inputs,
     queue,
     request_of,
+)
+from tests.test_catalog_lifecycle import (
+    isolated_evidence_boundary as isolated_evidence_boundary,
 )
 from tests.test_editorial_snapshot import merge
 from tests.test_gateway_completer import Guard, Scripted
@@ -649,7 +651,9 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     assert restored.pk != kept.pk
 
 
-def test_catalog_migration_preserves_populated_manuscript_links(writing_job, isolated_evidence_boundary):
+def test_catalog_migration_preserves_populated_manuscript_links(
+    writing_job, isolated_evidence_boundary
+):
     job, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(job, identity)
     block = manuscript.blocks.get()

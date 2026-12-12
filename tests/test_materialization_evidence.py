@@ -7,10 +7,10 @@ import pytest
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
+from tests.test_catalog_lifecycle import png
 from tests.test_editorial_corrections import apply, flag
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
-from tests.test_catalog_lifecycle import png
 from travelbook.catalog import lifecycle
 from travelbook.catalog.models import Component, ComponentRequest, ProductionRecord
 from travelbook.core.errors import ApiError
@@ -42,8 +42,10 @@ def item(kind, role, subject, scope, sources, payload, **changes):
 
 def make(book, kind, role, subject, scope, sources, payload, **options):
     return services.create_request(
-        book.trip, item(kind, role, subject, scope, sources, payload),
-        producer="host", **options,
+        book.trip,
+        item(kind, role, subject, scope, sources, payload),
+        producer="host",
+        **options,
     )
 
 
@@ -62,8 +64,13 @@ def unavailable(book, request, origin="diagram"):
 
 def claim(book, answer, subject, scope, predicate, value):
     return services.record_claim(
-        book.trip, subject_ref=subject, scope_ref=scope, predicate=predicate,
-        value=value, certainty="stated", source_refs=[answer],
+        book.trip,
+        subject_ref=subject,
+        scope_ref=scope,
+        predicate=predicate,
+        value=value,
+        certainty="stated",
+        source_refs=[answer],
         provenance_value={"producer": "L4"},
     )
 
@@ -74,34 +81,62 @@ def facts(book):
     return book, memory.original_answer_refs[0], ref("topic", book.topics[0])
 
 
-def verified_measurement(book, answer, record, *, label, unit="min", period="morning",
-                         basis="duration", **changes):
+def verified_measurement(
+    book, answer, record, *, label, unit="min", period="morning", basis="duration", **changes
+):
     return services.append_evidence(
-        book.trip, source_ref=answer, target_ref=ref("claim", record),
+        book.trip,
+        source_ref=answer,
+        target_ref=ref("claim", record),
         original_text="A first measurement, then a second measurement.",
         original_data={
-            "kind": "measurement", "predicate": record.predicate, "value": record.value,
-            "label": label, "unit": unit, "period": period, "basis": basis,
-        } | changes,
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+            "kind": "measurement",
+            "predicate": record.predicate,
+            "value": record.value,
+            "label": label,
+            "unit": unit,
+            "period": period,
+            "basis": basis,
+        }
+        | changes,
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
 
 
-@pytest.mark.parametrize("change", ["none", "predicate", "unit", "period", "basis", "label",
-                                    "metadata_value", "scope", "subject", "missing"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "none",
+        "predicate",
+        "unit",
+        "period",
+        "basis",
+        "label",
+        "metadata_value",
+        "scope",
+        "subject",
+        "missing",
+    ],
+)
 def test_chart_binds_each_nested_measurement(facts, change):
     book, answer, scope = facts
     other = ref("topic", book.topics[1])
     first = claim(book, answer, scope, scope, "duration", 3)
     second = claim(
-        book, answer, other if change == "subject" else scope,
+        book,
+        answer,
+        other if change == "subject" else scope,
         other if change == "scope" else scope,
-        "distance" if change == "predicate" else "duration", 5,
+        "distance" if change == "predicate" else "duration",
+        5,
     )
     verified_measurement(book, answer, first, label="first")
     if change != "missing":
         verified_measurement(
-            book, answer, second,
+            book,
+            answer,
+            second,
             label="invented" if change == "label" else "second",
             unit="km" if change == "unit" else "min",
             period="evening" if change == "period" else "morning",
@@ -109,7 +144,8 @@ def test_chart_binds_each_nested_measurement(facts, change):
             **({"value": 7} if change == "metadata_value" else {}),
         )
     payload = {
-        "unit": "min", "period": "morning",
+        "unit": "min",
+        "period": "morning",
         "items": [
             {"claim_ref": ref("claim", first), "label": "first", "value": 3},
             {"claim_ref": ref("claim", second), "label": "second", "value": 5},
@@ -132,27 +168,50 @@ def test_missing_period_and_identity_consent_are_unavailable(facts):
     book, answer, scope = facts
     record = claim(book, answer, scope, scope, "duration", 3)
     verified_measurement(book, answer, record, label="first")
-    request = make(book, "I04", "number", scope, scope, [answer], {
-        "claim_ref": ref("claim", record), "value": 3, "unit": "min", "label": "first",
-    })
+    request = make(
+        book,
+        "I04",
+        "number",
+        scope,
+        scope,
+        [answer],
+        {
+            "claim_ref": ref("claim", record),
+            "value": 3,
+            "unit": "min",
+            "label": "first",
+        },
+    )
     unavailable(book, request)
-    request = make(book, "V05", "character", scope, scope, [answer], {
-        "subject_ref": scope, "reference_asset_ids": [], "description": "A person",
-        "identity_known": True,
-    })
+    request = make(
+        book,
+        "V05",
+        "character",
+        scope,
+        scope,
+        [answer],
+        {
+            "subject_ref": scope,
+            "reference_asset_ids": [],
+            "description": "A person",
+            "identity_known": True,
+        },
+    )
     unavailable(book, request, "generated")
 
 
 def test_process_order_requires_confirmed_order_not_payload_order(facts):
     book, answer, scope = facts
     steps = [claim(book, answer, scope, scope, "action", name) for name in ("first", "second")]
-    payload = {"steps": [
-        {"claim_ref": ref("claim", record), "label": record.value} for record in steps
-    ]}
+    payload = {
+        "steps": [{"claim_ref": ref("claim", record), "label": record.value} for record in steps]
+    }
     request = make(book, "I08", "process", scope, scope, [answer], payload)
     unavailable(book, request)
     ordering = claim(book, answer, scope, scope, "process_steps", ["first", "second"])
-    ComponentRequest.objects.filter(pk=request.pk).update(source_refs=[answer, ref("claim", ordering)])
+    ComponentRequest.objects.filter(pk=request.pk).update(
+        source_refs=[answer, ref("claim", ordering)]
+    )
     assert evidence(book, request)
     ComponentRequest.objects.filter(pk=request.pk).update(payload={"steps": payload["steps"][::-1]})
     unavailable(book, request)
@@ -173,13 +232,18 @@ def test_schematic_requires_confirmed_nodes_and_supported_relation(facts):
     request = make(book, "V11", "map", scope, scope, [answer], payload)
     unavailable(book, request)
     services.append_evidence(
-        book.trip, source_ref=answer, target_ref=ref("request", request),
+        book.trip,
+        source_ref=answer,
+        target_ref=ref("request", request),
         original_text="A first measurement, then a second measurement.",
         original_data={
-            "kind": "schematic_relation", "a": ref("claim", one), "b": ref("claim", two),
+            "kind": "schematic_relation",
+            "a": ref("claim", one),
+            "b": ref("claim", two),
             "relation": "route",
         },
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
     assert evidence(book, request)
     ComponentRequest.objects.filter(pk=request.pk).update(
@@ -187,8 +251,8 @@ def test_schematic_requires_confirmed_nodes_and_supported_relation(facts):
     )
     unavailable(book, request)
     ComponentRequest.objects.filter(pk=request.pk).update(
-        payload=payload | {"edges": [{"a": "a", "b": "missing", "relation": "route",
-                                      "source_refs": [answer]}]}
+        payload=payload
+        | {"edges": [{"a": "a", "b": "missing", "relation": "route", "source_refs": [answer]}]}
     )
     unavailable(book, request)
 
@@ -197,50 +261,88 @@ def test_cutout_bbox_is_not_verified_mask(book):
     asset = book.uploads[0]
     obj = ObjectCandidate.objects.filter(trip=book.trip, asset_ref=asset).first()
     assert obj.bbox_xmin is not None
-    request = make(book, "V02", "detail", ref("object", obj), asset, [asset], {
-        "asset_id": asset, "object_ref": ref("object", obj),
-    })
+    request = make(
+        book,
+        "V02",
+        "detail",
+        ref("object", obj),
+        asset,
+        [asset],
+        {
+            "asset_id": asset,
+            "object_ref": ref("object", obj),
+        },
+    )
     unavailable(book, request, "photo_crop")
     # Verified evidence must identify the actual mask bytes, not just its box.
     data = png(alpha=True)
     services.append_evidence(
-        book.trip, source_ref=asset, target_ref=ref("request", request),
+        book.trip,
+        source_ref=asset,
+        target_ref=ref("request", request),
         original_data={
-            "kind": "verified_cutout", "asset_ref": asset, "object_ref": ref("object", obj),
+            "kind": "verified_cutout",
+            "asset_ref": asset,
+            "object_ref": ref("object", obj),
             "content_hash": hashlib.sha256(data).hexdigest(),
         },
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
     hashes = evidence(book, request, "photo_crop")
     assert ref("object", obj) in hashes
     rev = book.trip.current_revision
     lifecycle.transition(book.trip, request.pk, "approved", expected_revision=rev)
     inputs = {
-        "origin": "photo_crop", "production_version": "fixture-v1",
-        "configuration_hash": "d" * 64, "evidence_hashes": hashes,
+        "origin": "photo_crop",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": hashes,
     }
     attempt = lifecycle.transition(
         book.trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
     )
     with pytest.raises(ApiError):
         lifecycle.complete(
-            book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-            data=png(), provenance_value={"producer": "host"}, **inputs,
+            book.trip,
+            request.pk,
+            attempt_id=attempt.pk,
+            expected_revision=rev,
+            data=png(),
+            provenance_value={"producer": "host"},
+            **inputs,
         )
     assert not Component.objects.filter(request=request).exists()
     assert lifecycle.complete(
-        book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-        data=data, provenance_value={"producer": "host"}, **inputs,
+        book.trip,
+        request.pk,
+        attempt_id=attempt.pk,
+        expected_revision=rev,
+        data=data,
+        provenance_value={"producer": "host"},
+        **inputs,
     ).geometry["alpha"]
 
 
 def test_conditional_placeholder_is_storable_not_materializable(book):
     subject = ref("topic", book.topics[0])
-    draft = item("I02", "sensory", subject, subject, [], {
-        "claim_ref": "claim:option0", "icon_key": "spicy", "label": "Spicy",
-    })
+    draft = item(
+        "I02",
+        "sensory",
+        subject,
+        subject,
+        [],
+        {
+            "claim_ref": "claim:option0",
+            "icon_key": "spicy",
+            "label": "Spicy",
+        },
+    )
     request = services.create_request(
-        book.trip, draft, producer="L3", draft=True,
+        book.trip,
+        draft,
+        producer="L3",
+        draft=True,
         activation={"funnel": "funnel:" + str(uuid4()), "option": "o1"},
     )
     assert request.payload["claim_ref"] == "claim:option0"
@@ -259,12 +361,17 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
     rev = book.trip.current_revision
     lifecycle.transition(book.trip, request.pk, "approved", expected_revision=rev)
     inputs = {
-        "origin": "document", "production_version": "fixture-v1",
-        "configuration_hash": "d" * 64, "evidence_hashes": hashes,
+        "origin": "document",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": hashes,
     }
     with pytest.raises(ApiError):
         lifecycle.transition(
-            book.trip, request.pk, "queued", expected_revision=rev,
+            book.trip,
+            request.pk,
+            "queued",
+            expected_revision=rev,
             production_inputs=inputs | {"evidence_hashes": {asset_ref: "a" * 64}},
         )
     attempt = lifecycle.transition(
@@ -272,14 +379,24 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
     )
     with pytest.raises(ApiError):
         lifecycle.complete(
-            book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-            data=png(), provenance_value={"producer": "host"}, **inputs,
+            book.trip,
+            request.pk,
+            attempt_id=attempt.pk,
+            expected_revision=rev,
+            data=png(),
+            provenance_value={"producer": "host"},
+            **inputs,
         )
     with LocalStorage(private_media).open(asset.original_key) as original:
         data = original.read()
     result = lifecycle.complete(
-        book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-        data=data, provenance_value={"producer": "host"}, **inputs,
+        book.trip,
+        request.pk,
+        attempt_id=attempt.pk,
+        expected_revision=rev,
+        data=data,
+        provenance_value={"producer": "host"},
+        **inputs,
     )
     assert result.content_hash == asset.content_hash
     assert result.review_status == "pending"
@@ -288,21 +405,48 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
 def test_retracted_transitive_claim_and_legacy_component_not_evidence(facts):
     book, answer, scope = facts
     record = claim(book, answer, scope, scope, "rating", "Good")
-    request = make(book, "I01", "rating", scope, scope, [answer], {
-        "claim_ref": ref("claim", record), "label": "Good", "numeric_value": None,
-        "scale_min": None, "scale_max": None, "unit": None,
-    })
+    request = make(
+        book,
+        "I01",
+        "rating",
+        scope,
+        scope,
+        [answer],
+        {
+            "claim_ref": ref("claim", record),
+            "label": "Good",
+            "numeric_value": None,
+            "scale_min": None,
+            "scale_max": None,
+            "unit": None,
+        },
+    )
     assert evidence(book, request)
     Claim.objects.filter(pk=record.pk).update(status="retracted")
     unavailable(book, request)
     asset = book.uploads[0]
     legacy = make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset})
     component = Component.objects.create(
-        request=legacy, type="V01", role="hero", subject_ref=asset, origin="document",
-        file_key="legacy.png", content_hash="a" * 64, provenance={}, review_status="pending",
+        request=legacy,
+        type="V01",
+        role="hero",
+        subject_ref=asset,
+        origin="document",
+        file_key="legacy.png",
+        content_hash="a" * 64,
+        provenance={},
+        review_status="pending",
     )
-    other = make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset},
-                 dependencies=(ref("component", component),))
+    other = make(
+        book,
+        "V01",
+        "hero",
+        asset,
+        asset,
+        [asset],
+        {"asset_id": asset},
+        dependencies=(ref("component", component),),
+    )
     unavailable(book, other, "document")
 
 
@@ -322,14 +466,28 @@ def test_dangling_nested_reference_and_dependency_cycle_refused(book):
 def test_evidence_change_between_queue_and_publication(facts):
     book, answer, scope = facts
     record = claim(book, answer, scope, scope, "rating", "Good")
-    request = make(book, "I01", "rating", scope, scope, [answer], {
-        "claim_ref": ref("claim", record), "label": "Good", "numeric_value": None,
-        "scale_min": None, "scale_max": None, "unit": None,
-    })
+    request = make(
+        book,
+        "I01",
+        "rating",
+        scope,
+        scope,
+        [answer],
+        {
+            "claim_ref": ref("claim", record),
+            "label": "Good",
+            "numeric_value": None,
+            "scale_min": None,
+            "scale_max": None,
+            "unit": None,
+        },
+    )
     rev = book.trip.current_revision
     inputs = {
-        "origin": "diagram", "production_version": "fixture-v1",
-        "configuration_hash": "d" * 64, "evidence_hashes": evidence(book, request),
+        "origin": "diagram",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": evidence(book, request),
     }
     lifecycle.transition(book.trip, request.pk, "approved", expected_revision=rev)
     attempt = lifecycle.transition(
@@ -338,15 +496,23 @@ def test_evidence_change_between_queue_and_publication(facts):
     # A new current source edge changes the authenticated closure without
     # editing the request or changing the trip's revision.
     services.append_evidence(
-        book.trip, source_ref=answer, target_ref=ref("claim", record),
+        book.trip,
+        source_ref=answer,
+        target_ref=ref("claim", record),
         original_text="A first measurement, then a second measurement.",
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
     assert evidence(book, request) != inputs["evidence_hashes"]
     with pytest.raises(ApiError, match="admitted"):
         lifecycle.complete(
-            book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
-            data=png(), provenance_value={"producer": "host"}, **inputs,
+            book.trip,
+            request.pk,
+            attempt_id=attempt.pk,
+            expected_revision=rev,
+            data=png(),
+            provenance_value={"producer": "host"},
+            **inputs,
         )
     request.refresh_from_db()
     assert request.status == "queued"
@@ -361,12 +527,17 @@ def test_protected_hero_cannot_be_substituted_or_cropped(book):
     assert evidence(book, request, "document")
     data = png()
     services.append_evidence(
-        book.trip, source_ref=asset, target_ref=ref("request", request),
+        book.trip,
+        source_ref=asset,
+        target_ref=ref("request", request),
         original_data={
-            "kind": "verified_crop", "asset_ref": asset, "object_ref": None,
+            "kind": "verified_crop",
+            "asset_ref": asset,
+            "object_ref": None,
             "content_hash": hashlib.sha256(data).hexdigest(),
         },
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
     unavailable(book, request, "photo_crop")
     ComponentRequest.objects.filter(pk=request.pk).update(payload={"asset_id": other})

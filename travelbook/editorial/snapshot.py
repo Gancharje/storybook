@@ -362,7 +362,7 @@ def project(trip) -> dict:
     rows, issues = graph["rows"], graph["issues"]
     protected, current_evidence = graph["protected"], graph["current_evidence"]
     kept, photos = graph["kept"], graph["photos"]
-    answers, expected, history = graph["answers"], graph["expected"], graph["history"]
+    expected, history = graph["expected"], graph["history"]
     accepted = kept["accepted"]
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]

@@ -38,7 +38,8 @@ def isolated_evidence_boundary(monkeypatch):
     registered knowledge owner, including rejection of forged inputs.
     """
     monkeypatch.setattr(
-        lifecycle, "_authenticate_evidence",
+        lifecycle,
+        "_authenticate_evidence",
         lambda trip, request, origin, supplied_hashes, *, data=None: None,
     )
 
@@ -46,6 +47,7 @@ def isolated_evidence_boundary(monkeypatch):
 @pytest.fixture(autouse=True)
 def _lifecycle_only(isolated_evidence_boundary):
     pass
+
 
 STATES = ("candidate", "approved", "queued", "ready", "failed", "excluded")
 PERMITTED = {

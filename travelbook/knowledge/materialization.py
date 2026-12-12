@@ -22,7 +22,13 @@ from travelbook.catalog.models import Component, ComponentRequest, ProductionRec
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import RESERVED, Ref, resolve
 from travelbook.knowledge import services
-from travelbook.knowledge.models import Certainty, Claim, ObjectCandidate, Observation, PhotoAnalysis
+from travelbook.knowledge.models import (
+    Certainty,
+    Claim,
+    ObjectCandidate,
+    Observation,
+    PhotoAnalysis,
+)
 from travelbook.trips.models import Asset
 
 _graph_reader = None
@@ -70,8 +76,11 @@ def _artifact_digest(data):
 
 def _request_refs(request):
     return [
-        request.subject_ref, request.scope_ref, *request.source_refs,
-        *request.dependencies, *payload_refs(request.payload),
+        request.subject_ref,
+        request.scope_ref,
+        *request.source_refs,
+        *request.dependencies,
+        *payload_refs(request.payload),
     ]
 
 
@@ -79,8 +88,15 @@ def _specification(request):
     return {
         name: getattr(request, name)
         for name in (
-            "type", "role", "subject_ref", "scope_ref", "source_refs", "payload",
-            "description", "visual_constraints", "priority",
+            "type",
+            "role",
+            "subject_ref",
+            "scope_ref",
+            "source_refs",
+            "payload",
+            "description",
+            "visual_constraints",
+            "priority",
         )
     }
 
@@ -118,8 +134,10 @@ class _Evidence:
         latest = request.events.order_by("-sequence").first()
         _require(
             request.status == RequestStatus.READY
-            and component.active and component.review_status != "rejected"
-            and latest is not None and latest.after == RequestStatus.READY,
+            and component.active
+            and component.review_status != "rejected"
+            and latest is not None
+            and latest.after == RequestStatus.READY,
             "A referenced component has no current validated production.",
         )
         record = ProductionRecord.objects.filter(
@@ -140,7 +158,9 @@ class _Evidence:
         ident = _ref(value)
         if Ref.parse(ident) in RESERVED:
             return
-        _require(ident not in self.visiting, "Materialization evidence contains a dependency cycle.")
+        _require(
+            ident not in self.visiting, "Materialization evidence contains a dependency cycle."
+        )
         if ident in self.hashes:
             return
         record = self.record(ident)
@@ -159,8 +179,11 @@ class _Evidence:
                 _require(record.certainty == Certainty.VISIBLE, "The visual evidence is uncertain.")
             if isinstance(record, Asset):
                 _require(
-                    record.active and record.status == "ready" and record.width > 0
-                    and record.height > 0 and _SHA.fullmatch(record.content_hash),
+                    record.active
+                    and record.status == "ready"
+                    and record.width > 0
+                    and record.height > 0
+                    and _SHA.fullmatch(record.content_hash),
                     "The original photo is unavailable.",
                 )
                 # The accepted analysis has an intentional back-reference to
@@ -207,7 +230,8 @@ class _Evidence:
             if (
                 edge["status"] == "verified"
                 and edge["provenance"].get("producer") == "host"
-                and isinstance(data, dict) and data.get("kind") == kind
+                and isinstance(data, dict)
+                and data.get("kind") == kind
                 and (selector is None or all(data.get(k) == v for k, v in selector.items()))
             ):
                 candidates.append(edge)
@@ -230,11 +254,13 @@ class _Evidence:
             return False
         held = self.rows.get(memory, {})
         linked = self.rows.get(member, {})
-        return (
-            member in {*held.get("claim_refs", []), *held.get("original_answer_refs", [])}
-            and memory in (
-                linked.get("scope_ref"), linked.get("subject_ref"), linked.get("memory_ref")
-            )
+        return member in {
+            *held.get("claim_refs", []),
+            *held.get("original_answer_refs", []),
+        } and memory in (
+            linked.get("scope_ref"),
+            linked.get("subject_ref"),
+            linked.get("memory_ref"),
         )
 
     def scope_member(self, subject, scope):
@@ -257,7 +283,8 @@ class _Evidence:
             # its explicit memory association, never from mere proximity.
             if subject.startswith("answer:"):
                 return any(
-                    ident.startswith("memory:") and ident not in self.issues
+                    ident.startswith("memory:")
+                    and ident not in self.issues
                     and scope in memory.get("topic_refs", [])
                     and subject in memory.get("original_answer_refs", [])
                     for ident, memory in self.rows.items()
@@ -265,11 +292,17 @@ class _Evidence:
             return False
         if scope.startswith("memory:"):
             return subject in {
-                *row.get("event_asset_ids", []), *row.get("context_asset_ids", []),
-                *row.get("claim_refs", []), *row.get("original_answer_refs", []),
+                *row.get("event_asset_ids", []),
+                *row.get("context_asset_ids", []),
+                *row.get("claim_refs", []),
+                *row.get("original_answer_refs", []),
             }
         if scope.startswith("asset:"):
-            return scope in (member.get("asset_ref"), member.get("hero_ref"), member.get("context_ref"))
+            return scope in (
+                member.get("asset_ref"),
+                member.get("hero_ref"),
+                member.get("context_ref"),
+            )
         return False
 
     def claim(self, ident, *, predicate=None, multiple_subjects=False, confirmed=False):
@@ -278,10 +311,14 @@ class _Evidence:
         record = self.record(ident)
         _require(isinstance(record, Claim), "A typed claim is required.")
         _require(
-            record.scope_ref == self.request.scope_ref and (
+            record.scope_ref == self.request.scope_ref
+            and (
                 record.subject_ref == self.request.subject_ref
-                or (multiple_subjects and self.request.subject_ref == self.request.scope_ref
-                    and self.scope_member(record.subject_ref, record.scope_ref))
+                or (
+                    multiple_subjects
+                    and self.request.subject_ref == self.request.scope_ref
+                    and self.scope_member(record.subject_ref, record.scope_ref)
+                )
             ),
             "The claim's subject or scope is incompatible with the request.",
         )
@@ -325,8 +362,10 @@ class _Evidence:
         # source identity. A bbox or a nonempty alpha channel is not a mask
         # verification. No file path or caller assertion can substitute.
         candidates = [
-            edge["original_data"] for edge in self.edges(self.root)
-            if edge["status"] == "verified" and edge["provenance"].get("producer") == "host"
+            edge["original_data"]
+            for edge in self.edges(self.root)
+            if edge["status"] == "verified"
+            and edge["provenance"].get("producer") == "host"
             and isinstance(edge["original_data"], dict)
             and edge["original_data"].get("kind") == kind
         ]
@@ -334,11 +373,15 @@ class _Evidence:
         digest = candidates[0].get("content_hash")
         _require(isinstance(digest, str) and _SHA.fullmatch(digest), "Invalid artifact digest.")
         self.proof(
-            self.root, kind, {"kind": kind, **facts, "content_hash": digest},
+            self.root,
+            kind,
+            {"kind": kind, **facts, "content_hash": digest},
             source_refs=sources,
         )
         if data is not None:
-            _require(_artifact_digest(data) == digest, "Actual bytes differ from the verified artifact.")
+            _require(
+                _artifact_digest(data) == digest, "Actual bytes differ from the verified artifact."
+            )
 
     def visual(self, origin, data):
         request, payload = self.request, self.request.payload
@@ -363,19 +406,24 @@ class _Evidence:
                 )
             if kind == "V02":
                 self.artifact(
-                    "verified_cutout", {"asset_ref": photo, "object_ref": obj}, data,
+                    "verified_cutout",
+                    {"asset_ref": photo, "object_ref": obj},
+                    data,
                     sources={photo},
                 )
-            elif kind == "V10" or origin == "photo_crop" and kind != "V12":
+            elif kind == "V10" or (origin == "photo_crop" and kind != "V12"):
                 self.artifact(
-                    "verified_crop", {"asset_ref": photo, "object_ref": obj}, data,
+                    "verified_crop",
+                    {"asset_ref": photo, "object_ref": obj},
+                    data,
                     sources={photo},
                 )
             elif kind == "V12":
                 self.artifact(
                     "verified_artifact",
                     {"asset_ref": photo, "object_ref": obj, "rights_confirmed": True},
-                    data, sources={photo},
+                    data,
+                    sources={photo},
                 )
             elif data is not None:
                 _require(
@@ -385,7 +433,9 @@ class _Evidence:
         elif kind in ("V03", "V04"):
             _require(payload["subject_ref"] == request.subject_ref, "The visual subject differs.")
             obj = self.object(request.subject_ref)
-            _require(self.scope_member(obj.asset_ref, request.scope_ref), "The object is out of scope.")
+            _require(
+                self.scope_member(obj.asset_ref, request.scope_ref), "The object is out of scope."
+            )
             references = payload["reference_asset_ids"]
             _require(
                 (references and all(ref == obj.asset_ref for ref in references))
@@ -395,9 +445,11 @@ class _Evidence:
             for ref in references:
                 self.asset(ref)
             self.proof(
-                self.root, "verified_illustration",
+                self.root,
+                "verified_illustration",
                 {
-                    "kind": "verified_illustration", "payload": payload,
+                    "kind": "verified_illustration",
+                    "payload": payload,
                     "description": request.description,
                     "visual_constraints": request.visual_constraints,
                     "allowed_representation": request.allowed_representation,
@@ -405,7 +457,9 @@ class _Evidence:
                 source_refs=set(request.source_refs),
             )
         elif kind == "V05":
-            _unavailable("The frozen payload cannot establish face consent or an approved silhouette.")
+            _unavailable(
+                "The frozen payload cannot establish face consent or an approved silhouette."
+            )
         elif kind == "V06":
             _require(
                 payload["topic_ref"] == request.subject_ref == request.scope_ref,
@@ -413,17 +467,24 @@ class _Evidence:
             )
             for ref in payload["asset_ids"]:
                 self.asset(ref)
-            _require(origin == "photo_crop", "An interpretive header has no verified production input.")
+            _require(
+                origin == "photo_crop", "An interpretive header has no verified production input."
+            )
             self.artifact(
-                "verified_montage", {"asset_ids": payload["asset_ids"]}, data,
+                "verified_montage",
+                {"asset_ids": payload["asset_ids"]},
+                data,
                 sources=set(payload["asset_ids"]),
             )
         elif kind in ("V08", "V09"):
             memory = payload["memory_ref"]
-            _require(memory == request.subject_ref == request.scope_ref, "The episode scope differs.")
+            _require(
+                memory == request.subject_ref == request.scope_ref, "The episode scope differs."
+            )
             row = self.rows[memory]
             actions = (
-                payload["action_claim_refs"] if kind == "V09"
+                payload["action_claim_refs"]
+                if kind == "V09"
                 else [ref for ref in request.source_refs if ref.startswith("claim:")]
             )
             _require(actions and set(actions) <= set(row["claim_refs"]), "No confirmed actions.")
@@ -436,9 +497,11 @@ class _Evidence:
             # No invented appearance, dialogue or event can be authorized by
             # the description alone. The producer must supply a verified brief.
             self.proof(
-                self.root, "verified_scene",
+                self.root,
+                "verified_scene",
                 {
-                    "kind": "verified_scene", "payload": payload,
+                    "kind": "verified_scene",
+                    "payload": payload,
                     "description": request.description,
                     "visual_constraints": request.visual_constraints,
                     "allowed_representation": request.allowed_representation,
@@ -459,7 +522,9 @@ class _Evidence:
             for source in node["source_refs"]:
                 if source.startswith("claim:"):
                     claim = self.claim(source, multiple_subjects=True, confirmed=True)
-                    if claim.predicate == "place" and services._same_value(claim.value, node["label"]):
+                    if claim.predicate == "place" and services._same_value(
+                        claim.value, node["label"]
+                    ):
                         places.append((source, claim.subject_ref))
             _require(len(places) == 1, "The schematic node is not a confirmed place.")
             nodes[node["id"]] = places[0]
@@ -472,9 +537,11 @@ class _Evidence:
             # is not one. Alternatively a host verified an explicit schematic
             # relation between the two confirmed place claims.
             links = [
-                link for link in self.graph["kept"]["links"]
+                link
+                for link in self.graph["kept"]["links"]
                 if link["_issue"] is None
-                and link["left_ref"] == left[1] and link["right_ref"] == right[1]
+                and link["left_ref"] == left[1]
+                and link["right_ref"] == right[1]
                 and link["kind"] == edge["relation"]
                 and set(link["source_refs"]) == set(edge["source_refs"])
             ]
@@ -485,9 +552,14 @@ class _Evidence:
                     self.proofs.append(link)
             else:
                 self.proof(
-                    self.root, "schematic_relation",
-                    {"kind": "schematic_relation", "a": left[0], "b": right[0],
-                     "relation": edge["relation"]},
+                    self.root,
+                    "schematic_relation",
+                    {
+                        "kind": "schematic_relation",
+                        "a": left[0],
+                        "b": right[0],
+                        "relation": edge["relation"],
+                    },
                     selector={"a": left[0], "b": right[0]},
                     source_refs=set(edge["source_refs"]),
                 )
@@ -508,14 +580,26 @@ class _Evidence:
                 self.value(claim, value)
                 low, high, unit = payload["scale_min"], payload["scale_max"], payload["unit"]
                 _require(
-                    low is not None and high is not None and low < high and low <= value <= high
-                    and isinstance(unit, str) and unit.strip(),
+                    low is not None
+                    and high is not None
+                    and low < high
+                    and low <= value <= high
+                    and isinstance(unit, str)
+                    and unit.strip(),
                     "The exact confirmed scale and unit are required.",
                 )
                 self.proof(
-                    payload["claim_ref"], "rating",
-                    {"kind": "rating", "predicate": claim.predicate, "value": claim.value,
-                     "label": payload["label"], "scale_min": low, "scale_max": high, "unit": unit},
+                    payload["claim_ref"],
+                    "rating",
+                    {
+                        "kind": "rating",
+                        "predicate": claim.predicate,
+                        "value": claim.value,
+                        "label": payload["label"],
+                        "scale_min": low,
+                        "scale_max": high,
+                        "unit": unit,
+                    },
                     source_refs=set(claim.source_refs),
                 )
         elif kind == "I02":
@@ -526,9 +610,15 @@ class _Evidence:
                 "There is no vetted icon for this confirmed predicate and value.",
             )
             self.proof(
-                payload["claim_ref"], "pictogram",
-                {"kind": "pictogram", "predicate": claim.predicate, "value": claim.value,
-                 "icon_key": payload["icon_key"], "label": payload["label"]},
+                payload["claim_ref"],
+                "pictogram",
+                {
+                    "kind": "pictogram",
+                    "predicate": claim.predicate,
+                    "value": claim.value,
+                    "icon_key": payload["icon_key"],
+                    "label": payload["label"],
+                },
                 source_refs=set(claim.source_refs),
             )
         elif kind == "I03":
@@ -539,9 +629,14 @@ class _Evidence:
                 "A favorite requires an explicit preference, not photo selection.",
             )
             self.proof(
-                payload["claim_ref"], "favorite",
-                {"kind": "favorite", "predicate": claim.predicate, "value": claim.value,
-                 "label": payload["label"]},
+                payload["claim_ref"],
+                "favorite",
+                {
+                    "kind": "favorite",
+                    "predicate": claim.predicate,
+                    "value": claim.value,
+                    "label": payload["label"],
+                },
                 source_refs=set(claim.source_refs),
             )
         elif kind == "I04":
@@ -557,21 +652,26 @@ class _Evidence:
             for asset in payload["asset_ids"]:
                 self.asset(asset)
             candidates = [
-                edge["original_data"] for edge in self.edges(self.root)
-                if edge["status"] == "verified" and edge["provenance"].get("producer") == "host"
+                edge["original_data"]
+                for edge in self.edges(self.root)
+                if edge["status"] == "verified"
+                and edge["provenance"].get("producer") == "host"
                 and isinstance(edge["original_data"], dict)
                 and edge["original_data"].get("kind") == "measured_palette"
             ]
             _require(candidates, "Measured swatches are unavailable.")
             swatches = candidates[0].get("swatches")
             _require(
-                isinstance(swatches, list) and len(swatches) == payload["count"]
+                isinstance(swatches, list)
+                and len(swatches) == payload["count"]
                 and all(isinstance(s, str) and _HEX_COLOUR.fullmatch(s) for s in swatches),
                 "Measured swatches do not satisfy the palette request.",
             )
             self.artifact(
-                "measured_palette", {"asset_ids": payload["asset_ids"], "swatches": swatches},
-                data, sources=set(payload["asset_ids"]),
+                "measured_palette",
+                {"asset_ids": payload["asset_ids"], "swatches": swatches},
+                data,
+                sources=set(payload["asset_ids"]),
             )
         elif kind == "I07":
             self.measurements()
@@ -610,16 +710,25 @@ class _Evidence:
                 _require(claim.subject_ref not in subjects, "Comparison subjects must be distinct.")
                 subjects.add(claim.subject_ref)
                 self.proof(
-                    entry["claim_ref"], "comparison",
-                    {"kind": "comparison", "predicate": claim.predicate, "value": claim.value,
-                     "label": entry["label"], "basis": payload["basis"], "unit": None},
+                    entry["claim_ref"],
+                    "comparison",
+                    {
+                        "kind": "comparison",
+                        "predicate": claim.predicate,
+                        "value": claim.value,
+                        "label": entry["label"],
+                        "basis": payload["basis"],
+                        "unit": None,
+                    },
                     source_refs=set(claim.source_refs),
                 )
 
     def measurements(self):
         payload = self.request.payload
         predicates, bases, seen = set(), set(), set()
-        _require(payload["unit"].strip() and payload["period"].strip(), "Unit and period are required.")
+        _require(
+            payload["unit"].strip() and payload["period"].strip(), "Unit and period are required."
+        )
         for entry in payload["items"]:
             ident = entry["claim_ref"]
             _require(ident not in seen, "A chart cannot count the same claim twice.")
@@ -628,8 +737,10 @@ class _Evidence:
             self.value(claim, entry["value"])
             predicates.add(claim.predicate)
             candidates = [
-                edge["original_data"] for edge in self.edges(ident)
-                if edge["status"] == "verified" and edge["provenance"].get("producer") == "host"
+                edge["original_data"]
+                for edge in self.edges(ident)
+                if edge["status"] == "verified"
+                and edge["provenance"].get("producer") == "host"
                 and isinstance(edge["original_data"], dict)
                 and edge["original_data"].get("kind") == "measurement"
             ]
@@ -638,13 +749,22 @@ class _Evidence:
             _require(isinstance(basis, str) and basis.strip(), "A comparison basis is required.")
             bases.add(basis)
             self.proof(
-                ident, "measurement",
-                {"kind": "measurement", "predicate": claim.predicate, "value": claim.value,
-                 "label": entry["label"], "unit": payload["unit"], "period": payload["period"],
-                 "basis": basis},
+                ident,
+                "measurement",
+                {
+                    "kind": "measurement",
+                    "predicate": claim.predicate,
+                    "value": claim.value,
+                    "label": entry["label"],
+                    "unit": payload["unit"],
+                    "period": payload["period"],
+                    "basis": basis,
+                },
                 source_refs=set(claim.source_refs),
             )
-        _require(len(predicates) == len(bases) == 1, "Measurements lack a common predicate and basis.")
+        _require(
+            len(predicates) == len(bases) == 1, "Measurements lack a common predicate and basis."
+        )
 
     def finish(self):
         # Every current request evidence edge (including verification) binds
@@ -657,10 +777,13 @@ class _Evidence:
             anchor = _ref(self.request.subject_ref)
             if anchor not in self.hashes:
                 anchor = min(self.hashes)
-            self.hashes[anchor] = _hash({
-                "source": self.hashes[anchor], "request_evidence": edges,
-                "predicate_proofs": self.proofs,
-            })
+            self.hashes[anchor] = _hash(
+                {
+                    "source": self.hashes[anchor],
+                    "request_evidence": edges,
+                    "predicate_proofs": self.proofs,
+                }
+            )
         return dict(sorted(self.hashes.items()))
 
 
@@ -671,15 +794,17 @@ def checked_hashes(trip, request, origin, *, data=None):
         request.status != RequestStatus.EXCLUDED and request.activation is None,
         "An excluded or conditional request is not materializable.",
     )
-    _require(
-        capabilities.allows_origin(request.type, origin), "The origin is not permitted."
-    )
+    _require(capabilities.allows_origin(request.type, origin), "The origin is not permitted.")
     _require(not request.type.startswith("D"), "Decorations are owned by the template.")
     revision = trip.current_revision
     _require(
         not services.request_problems(
-            trip, revision, _specification(request), producer=request.producer,
-            dependencies=tuple(request.dependencies), draft=False,
+            trip,
+            revision,
+            _specification(request),
+            producer=request.producer,
+            dependencies=tuple(request.dependencies),
+            draft=False,
         ),
         "The persisted request does not satisfy its evidence contract.",
     )
@@ -711,10 +836,7 @@ def checked_hashes(trip, request, origin, *, data=None):
     if request.producer != "L5":
         _require(
             evidence.scope_member(request.subject_ref, request.scope_ref)
-            and all(
-                evidence.scope_member(ref, request.scope_ref)
-                for ref in request.source_refs
-            ),
+            and all(evidence.scope_member(ref, request.scope_ref) for ref in request.source_refs),
             "The request subject or its cited sources are outside the factual scope.",
         )
     if request.type.startswith("V"):
