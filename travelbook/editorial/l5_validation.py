@@ -22,9 +22,9 @@ ACCEPTANCE_LIMIT = (
 )
 CONTEXT = str(TRIP_CONTEXT)
 STORY_TYPES = frozenset({"T05", "T06", "T07", "T08"})
-# R1: these kinds have a substantive representation in the frozen plan.
-# Observation, topic and object protections still forbid explicit exclusion.
-REQUIRED_KINDS = frozenset({"asset", "answer", "memory", "claim", "request", "component"})
+# R1: only representable protection is mandatory. Other protections
+# remain in the snapshot and still forbid explicit exclusion.
+STORY_KINDS = ("memory:", "claim:")
 
 
 def _has_words(row):
@@ -34,6 +34,10 @@ def _has_words(row):
         return True
     # A photo-choice label is not a textual recollection.
     return bool(row.get("option_labels")) and not (row.get("hero_ref") or row.get("context_ref"))
+
+
+def _is_visual(row):
+    return row.get("type", "").startswith(("V", "I"))
 
 
 def _text_problems(value, path, found):
@@ -101,16 +105,23 @@ class _PlanCheck:
                 ident = member.get("object_ref") or member.get("asset_ref")
                 if ident in scopes:
                     scopes[ident].add(topic["ref"])
-        for photo in context["photo_descriptions"]:
-            for detail in (*photo["observations"], *photo["objects"]):
-                scopes[detail["ref"]].update(scopes[photo["ref"]])
         for memory in context["memories"]:
             ident = memory["ref"]
             scopes[ident].update(memory.get("topic_refs", ()))
             scopes[ident].update(memory.get("event_asset_ids", ()))
-            for source in (*memory.get("original_answer_refs", ()), *memory.get("claim_refs", ())):
+            # Event photos can support text about this memory; context
+            # photos cannot be promoted to event evidence by proximity.
+            sources = (
+                *memory.get("original_answer_refs", ()),
+                *memory.get("claim_refs", ()),
+                *memory.get("event_asset_ids", ()),
+            )
+            for source in sources:
                 if source in scopes:
                     scopes[source].add(ident)
+        for photo in context["photo_descriptions"]:
+            for detail in (*photo["observations"], *photo["objects"]):
+                scopes[detail["ref"]].update(scopes[photo["ref"]])
         return scopes
 
     def _compatible_scope(self, scope, sources):
@@ -150,7 +161,7 @@ class _PlanCheck:
         if not self.ref(ident, path):
             return None
         row = self.requests.get(ident)
-        if row is None or not row["type"].startswith(("V", "I")):
+        if row is None or not _is_visual(row):
             self.found.add(path, "visual_request", "Select an available visual request.")
             return None
         self.selected.add(ident)
@@ -188,11 +199,40 @@ class _PlanCheck:
             self.found.add(
                 f"{path}.scope_ref", "scope_mismatch", "The scope must relate to the cited sources."
             )
+        if text["type"] in STORY_TYPES:
+            for number, ref in enumerate(text["source_refs"]):
+                # Declined answers supply no story. R1 permits leaving them
+                # unused; it does not make them substantive protected sources.
+                if (
+                    ref in self.protected
+                    and ref.startswith("answer:")
+                    and self.rows.get(ref, {}).get("status", "answered") != "answered"
+                ):
+                    self.found.add(
+                        f"{path}.source_refs[{number}]",
+                        "ineligible_story_source",
+                        f"{ref} is a declined answer, not protected story evidence.",
+                    )
         allowed = self.capabilities.get(text["type"], {}).get("slot_roles", ())
         if text["role"] not in allowed:
             self.found.add(f"{path}.role", "text_role", "Use a role allowed by the pinned type.")
         if text["word_band"] not in self.bands:
             self.found.add(f"{path}.word_band", "word_band", "Use a pinned text capacity band.")
+
+    def _story_source(self, ref):
+        return ref.startswith(STORY_KINDS) or (
+            ref.startswith("answer:") and _has_words(self.rows.get(ref, {}))
+        )
+
+    def _requires_coverage(self, ref):
+        if ref.startswith(("asset:", *STORY_KINDS)):
+            return True
+        row = self.rows.get(ref, {})
+        if ref.startswith("answer:"):
+            return _has_words(row) or (
+                row.get("status", "answered") == "answered" and bool(row.get("hero_ref"))
+            )
+        return ref.startswith("request:") and _is_visual(row)
 
     def coverage(self, unit, visuals):
         sources = set(unit["source_refs"])
@@ -206,12 +246,7 @@ class _PlanCheck:
         heroes = sources & photos
         self.covered.update(heroes)
         self.covered.update(row["ref"] for row in visuals)
-        self.covered.update(
-            ref
-            for ref in sources & story_sources
-            if ref.startswith(("memory:", "claim:"))
-            or (ref.startswith("answer:") and _has_words(self.rows.get(ref, {})))
-        )
+        self.covered.update(ref for ref in sources & story_sources if self._story_source(ref))
         # An answer that chose a hero without words may be used through
         # that exact photograph; a textual story needs actual text sources.
         for ident in sources:
@@ -226,7 +261,14 @@ class _PlanCheck:
         for ident in self.protected:
             row = self.rows.get(ident, {})
             if ident.startswith("memory:"):
-                originals = {ident, *row.get("original_answer_refs", ())}
+                originals = {
+                    ident,
+                    *(
+                        ref
+                        for ref in row.get("original_answer_refs", ())
+                        if self._story_source(ref)
+                    ),
+                }
                 # A memory may be developed elsewhere than its triggering topic.
                 anchored = ident in sources or unit["scope_ref"] == ident
                 if any(
@@ -235,14 +277,6 @@ class _PlanCheck:
                     for text in stories
                 ):
                     self.covered.add(ident)
-            elif ident.startswith("topic:"):
-                if unit["scope_ref"] == ident and (visuals or unit["texts"]):
-                    self.covered.add(ident)
-            elif ident.startswith("object:") and (
-                any(text["subject_ref"] == ident for text in unit["texts"])
-                or any(visual["subject_ref"] == ident for visual in visuals)
-            ):
-                self.covered.add(ident)
 
     def unit(self, unit, path):
         self.select(unit["scope_ref"], f"{path}.scope_ref", local=True)
@@ -276,7 +310,7 @@ class _PlanCheck:
             self.ref(ident, path, exclusion=True)
 
     def finish(self):
-        required = {ref for ref in self.protected if ref.partition(":")[0] in REQUIRED_KINDS}
+        required = {ref for ref in self.protected if self._requires_coverage(ref)}
         for ident in sorted(required - self.covered):
             self.found.add(
                 "$.units",

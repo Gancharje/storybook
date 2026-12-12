@@ -437,10 +437,19 @@ def test_wordless_or_declined_answer_is_not_story_coverage(rich, status, hero, l
     story["source_refs"].append("answer:choice")
     story["texts"][0]["source_refs"].append("answer:choice")
     found = validate(kept, plan)
-    assert any(p.code == "missing_protected" and "answer:choice" in p.message for p in found)
     if hero:
+        assert any(p.code == "missing_protected" and "answer:choice" in p.message for p in found)
         # The actual selected photograph, not a story citation, satisfies this answer.
         plan["units"][1]["source_refs"].append("answer:choice")
+        assert validate(kept, plan) == []
+    else:
+        # R1: omission of an unrepresentable answer is legal, but offering
+        # a declined answer as protected story coverage is still refused.
+        assert any(
+            p.code == "ineligible_story_source" and "answer:choice" in p.message for p in found
+        )
+        story["source_refs"].remove("answer:choice")
+        story["texts"][0]["source_refs"].remove("answer:choice")
         assert validate(kept, plan) == []
 
 
@@ -480,4 +489,91 @@ def test_pinned_capabilities_not_live_registry_decide_text_roles(rich):
     assert_problem(kept, plan, "text_role", "$.units[1].texts[0].role")
     plan["units"][1]["texts"][0]["role"] = "detail"
     assert not registry.allows("T04", "detail")
+    assert validate(kept, plan) == []
+
+
+@pytest.mark.parametrize("kind", ("request", "answer"))
+def test_r1_unrepresentable_protection_allows_omission_not_exclusion(rich, kind):
+    kept, plan = rich
+    if kind == "request":
+        ident = "request:nonvisual"
+        add(
+            kept,
+            "available_component_requests",
+            {
+                "ref": ident,
+                "type": "T07",
+                "role": "story",
+                "subject_ref": "memory:journey",
+                "scope_ref": "memory:journey",
+                "source_refs": ["answer:story"],
+                "dependencies": [],
+                "payload": {},
+            },
+        )
+    else:
+        ident = "answer:context"
+        add(
+            kept,
+            "raw_answers",
+            {
+                "ref": ident,
+                "selectable": True,
+                "status": "answered",
+                "scope_ref": "topic:food",
+                "original_text": None,
+                "option_labels": ["Context photograph"],
+                "hero_ref": None,
+                "context_ref": "asset:p0",
+            },
+        )
+    kept.document["protected_refs"].append(ident)
+    original = deepcopy(kept.document)
+    assert validate(kept, plan) == []
+    assert kept.document == original
+    plan["exclusions"].append({"ref": ident, "reason": "Omit."})
+    assert_problem(kept, plan, "protected_exclusion", "$.exclusions[1].ref")
+
+
+@pytest.mark.parametrize("ident", ("asset:p0", "answer:story", "memory:journey", "request:photo"))
+def test_r1_representable_protection_still_requires_specific_coverage(rich, ident):
+    kept, plan = rich
+    if ident == "request:photo":
+        kept.document["protected_refs"].append(ident)
+    assert validate(kept, plan) == []
+    if ident in ("asset:p0", "request:photo"):
+        plan["units"][1]["visual_request_refs"].clear()
+    else:
+        plan["units"][0]["texts"].clear()
+    assert any(p.code == "missing_protected" and ident in p.message for p in validate(kept, plan))
+
+
+@pytest.mark.parametrize("source", ("asset:p0", "observation:o0"))
+def test_memory_scope_admits_event_photo_but_not_context_photo(rich, source):
+    kept, plan = rich
+    memory = kept.document["memories"][0]
+    memory["event_asset_ids"] = ["asset:p0"]
+    memory["context_asset_ids"] = ["asset:p1"]
+    story = plan["units"][0]
+    story["source_refs"].append(source)
+    story["texts"][0]["scope_ref"] = "memory:journey"
+    story["texts"][0]["source_refs"].append(source)
+    assert validate(kept, plan) == []
+    # The same source stays selectable but becomes context-only evidence.
+    memory["event_asset_ids"] = ["asset:p1"]
+    memory["context_asset_ids"] = ["asset:p0"]
+    assert_problem(kept, plan, "scope_mismatch", "$.units[0].texts[0].scope_ref")
+
+
+def test_memory_coverage_requires_substantive_original_answer(rich):
+    kept, plan = rich
+    # Keep the original answer as the only textual source of the memory.
+    # Neither the memory ID in unit metadata nor the hero elsewhere suffices.
+    kept.document["protected_refs"].remove("answer:story")
+    assert validate(kept, plan) == []
+    answer = kept.document["raw_answers"][1]
+    answer.update(original_text=None, option_labels=["Photo choice"], hero_ref="asset:p0")
+    found = validate(kept, plan)
+    assert any(p.code == "missing_protected" and "memory:journey" in p.message for p in found)
+    answer.update(original_text="I waited by the water.", option_labels=[], hero_ref=None)
     assert validate(kept, plan) == []
