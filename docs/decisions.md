@@ -3990,9 +3990,10 @@ quality; these tests cannot establish them.
 
 **Consequences and evidence.** The confirmed A1–A7 amendments and R1
 coverage ruling are recorded in PROGRESS.md; the code and test reviewers
-closed A–D. The Lead reported 248 selected L5/gateway cases passed and,
-after the cross-layer admission conflict correction, 463 passed across
-the nine files named in PROGRESS.md, with both Ruff checks clean.
+closed A–D. The Lead reported 248 selected L5/gateway cases passed on
+`7bceef2c` and, after the cross-layer admission conflict correction,
+463 passed on `b0669a06` across the nine files named in PROGRESS.md,
+with both Ruff checks clean.
 CI run 48938293910 on `7bceef2c` found four L1/L3 conflict-payload
 regressions; `b0669a06` corrected the payload without changing the locks
 or regression assertions. Run 48939901383 on `b0669a06` is verified
@@ -4000,7 +4001,16 @@ green in all six jobs. No live calls, frozen baseline modifications or
 new historical-data backfill. The full suite was not rerun locally for
 batch E.
 
-**Gate.** PR #53 remains draft, on the same branch and base. The final
-records review and CI on the records head, followed by the Lead's
-merge decision, are still required; an implementation-head run cannot
-certify a subsequent commit.
+**Gate.** PR #53 remains draft, on the same branch and base. The batch E
+records head `db11f4f8` passed all six jobs of CI run 48947309873:
+engineering-kit, security, test, secret-scan, lint and docker (verified).
+The review requested four records-only corrections, which have their own
+CI and rereview before the Lead's merge decision. No local test rerun is
+required for the documentation-only correction.
+
+**Amended (2026-12-12, records review).** ADR-0047 … ADR-0051 remain
+assigned to PR-16. The former reservations of ADR-0050 (graphics, PR-21)
+and ADR-0051 (art provider, PR-22) are explicitly reassigned to ADR-0054
+and ADR-0055 respectively. ADR-0053 remains reserved for topic templates.
+The PROGRESS.md index uses the same numbering; the later lanes must use
+these assignments at integration.
