@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from tests.test_l5_plan_evaluation import memory
 from tests.test_l5_plan_prompt import HIDDEN
 from tests.test_l5_plan_validation import add
 from tests.test_l5_write_validation import block, output, protected_plan
@@ -243,3 +244,101 @@ def test_review_can_cite_counterevidence_outside_the_criticized_block(quote_plan
     record = review.validate(plan, [written], response(finding)).acceptance_record()
     assert record["blocked"]
     assert record["issues"][0]["source_refs"] == finding["source_refs"]
+
+
+@pytest.mark.parametrize("source", ["answer:story", "memory:story", "claim:waiting"])
+def test_missing_protected_target_direct_and_indirect(source):
+    plan = protected_plan()
+    kept = plan.snapshot
+    # The memory and claim are NOT protected. Only their original is.
+    kept.document["protected_refs"] = ["answer:story"]
+    add(
+        kept,
+        "claims",
+        {
+            "ref": "claim:waiting",
+            "scope_ref": "topic:water",
+            "subject_ref": "topic:water",
+            "source_refs": ["answer:story"],
+        },
+    )
+    written = [output("z_story", block("story", "I waited.", ["answer:story"])), output("a_hero")]
+    assert not writing.validate_manuscript(plan, written).problems
+    assert not review.validate(plan, written, response()).acceptance_record()["blocked"]
+    finding = issue("missing_protected", unit="unit:z_story", spec="story", sources=[source])
+    assert not review.problems(plan, written, response(finding))
+    record = review.validate(plan, written, response(finding)).acceptance_record()
+    assert record["blocked"]
+    assert record["deterministic_findings"] == []
+    assert record["issues"][0]["source_refs"] == [source]
+
+
+@pytest.mark.parametrize("source", ["answer:optional", "memory:optional", "claim:optional", None])
+def test_missing_protected_rejects_unrelated_or_unidentified_target(source):
+    plan = protected_plan()
+    kept = plan.snapshot
+    memory(kept, "memory:optional", "topic:water", "answer:optional", "A stone.")
+    add(
+        kept,
+        "claims",
+        {
+            "ref": "claim:optional",
+            "scope_ref": "topic:water",
+            "subject_ref": "topic:water",
+            "source_refs": ["memory:optional"],
+        },
+    )
+    written = [output("z_story", block("story", "I waited.", ["answer:story"])), output("a_hero")]
+    assert not writing.validate_manuscript(plan, written).problems
+    finding = issue(
+        "missing_protected",
+        unit="unit:z_story",
+        spec="story",
+        sources=[] if source is None else [source],
+    )
+    result = review.validate(plan, written, response(finding))
+    assert {p.code for p in result.problems} == {"unanchored_protection"}
+    assert result.record is None
+
+
+def test_missing_protected_names_absent_id_without_fabricated_citation():
+    plan = protected_plan()
+    written = [output("z_story"), output("a_hero")]
+    finding = issue("missing_protected", unit="unit:z_story", spec=None)
+    finding["explanation"] = "The recollection answer:story is missing from this draft."
+    result = review.validate(plan, written, response(finding)).acceptance_record()
+    assert result["blocked"]
+    assert result["issues"][0]["source_refs"] == []
+    assert result["issues"][0]["text_spec_local_id"] is None
+    for wrong in ("answer:story_extra", "answer:invented"):
+        finding["explanation"] = f"The recollection {wrong} is missing from this draft."
+        assert {p.code for p in review.problems(plan, written, response(finding))} == {
+            "unanchored_protection"
+        }
+
+
+@pytest.mark.parametrize(
+    ("text", "sources"),
+    [
+        ("the water was still.", ["answer:water"]),
+        ("the water  was still. I said", ["answer:water", "answer:other"]),
+        ("I heard thunder.", ["answer:water"]),
+    ],
+)
+def test_false_clear_blocks_nonverbatim_quote_with_complete_protection(quote_plan, text, sources):
+    plan, written = quote_plan
+    # Nonempty protected coverage remains complete through the selected photo;
+    # neither the quote nor its citations supply that protection.
+    plan.snapshot.document["protected_refs"] = ["asset:p0"]
+    assert not l5_validation.problems(plan.snapshot, plan.document)
+    assert not writing.validate_manuscript(plan, [written]).problems
+    assert not review.validate(plan, [written], response()).acceptance_record()["blocked"]
+    written["blocks"][0].update(text=text, source_refs=sources)
+    record = review.validate(plan, [written], response()).acceptance_record()
+    assert record["blocked"]
+    assert record["issues"] == []
+    assert {row["code"] for row in record["deterministic_findings"]} == {"invented_quote"}
+    assert record["deterministic_findings"][0]["text_spec_local_id"] == "quote"
+    finding = issue("invented_quote", sources=sources)
+    result = review.validate(plan, [written], response(finding)).acceptance_record()
+    assert result["blocked"] and result["issues"][0]["blocking"]

@@ -10,6 +10,7 @@ acceptance units). Synthetic invalid drafts can exercise this pure validator
 without creating or weakening a persisted manuscript.
 """
 
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -211,6 +212,39 @@ def _verified_quote(check, unit, block):
     )
 
 
+def _protected_target(check, issue):
+    """Anchor a protection allegation without deciding its literary merit.
+
+    Only selectable, explicit evidence dependencies count. Sharing a topic,
+    editorial unit or contextual photograph does not establish a connection.
+    A named protected ID in the explanation is also an explicit target,
+    including an absent block or a kind the review citation schema cannot
+    express. Structural coverage never disproves an allegation of semantic
+    omission, so do not require the target to be structurally uncovered.
+    """
+    pending = list(issue["source_refs"])
+    seen = set()
+    while pending:
+        ref = pending.pop()
+        if ref in seen or check.index.get(ref) != "material":
+            continue
+        seen.add(ref)
+        if ref in check.protected:
+            return True
+        row = check.rows[ref]
+        if ref.startswith("memory:"):
+            pending.extend(row.get("original_answer_refs", ()))
+            pending.extend(row.get("claim_refs", ()))
+        elif ref.startswith("claim:"):
+            pending.extend(row.get("source_refs", ()))
+        elif ref.startswith("answer:") and row.get("status") == "answered":
+            if hero := row.get("hero_ref"):
+                pending.append(hero)
+    # Match entire typed IDs, never a substring of a different reference.
+    named = set(re.findall(r"[A-Za-z0-9_-]+:[A-Za-z0-9_-]+", issue["explanation"]))
+    return bool(named & check.protected)
+
+
 def _review_issue(check, actual, issue, path, found):
     unit_ref = issue["unit_ref"]
     unit = check.units.get(unit_ref)
@@ -233,8 +267,17 @@ def _review_issue(check, actual, issue, path, found):
     # corpus. Never require a fabricated citation, nor force counterevidence
     # to be among the cited sources of the criticized block. An absent
     # protected story can be named directly even if no block uses it.
-    if issue["code"] == "missing_protected" and not check.protected:
-        found.add(f"{path}.code", "no_protection", "The pinned input has no protected material.")
+    if issue["code"] == "missing_protected":
+        if not check.protected:
+            found.add(
+                f"{path}.code", "no_protection", "The pinned input has no protected material."
+            )
+        elif not _protected_target(check, issue):
+            found.add(
+                f"{path}.source_refs",
+                "unanchored_protection",
+                "Identify the protected target by an eligible citation or its exact ID.",
+            )
     if (
         issue["code"] == "invented_quote"
         and unit is not None
