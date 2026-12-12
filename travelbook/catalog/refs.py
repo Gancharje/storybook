@@ -12,7 +12,6 @@ from travelbook.catalog.models import Component, ComponentRequest, RequestStatus
 from travelbook.core import refs
 from travelbook.core.refs import Ref, Target
 
-
 # Catalog owns the reference types; editorial owns current manuscript eligibility.
 # Registration avoids a dependency from catalog back into the editorial layer.
 _manuscript_eligibility = None

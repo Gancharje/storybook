@@ -217,9 +217,10 @@ def component_is_current(trip, *, request_id):
         manuscript = current(trip)
     except ApiError:
         return False
-    return manuscript is not None and manuscript.blocks.filter(
-        component__request_id=request_id
-    ).exists()
+    return (
+        manuscript is not None
+        and manuscript.blocks.filter(component__request_id=request_id).exists()
+    )
 
 
 @transaction.atomic

@@ -262,6 +262,9 @@ class Manuscript(models.Model):
             ),
         ]
 
+    def __str__(self):
+        return f"Manuscript {self.version} of {self.plan_id}"
+
     def save(self, *args, **kwargs):
         if not self._state.adding:
             raise RuntimeError("A manuscript is written once.")
@@ -289,6 +292,9 @@ class ManuscriptBlock(models.Model):
                 fields=["manuscript", "spec_local_id"], name="editorial_block_spec"
             ),
         ]
+
+    def __str__(self):
+        return f"Manuscript block {self.position} of {self.manuscript_id}"
 
     def save(self, *args, **kwargs):
         if not self._state.adding:
