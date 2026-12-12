@@ -514,9 +514,7 @@ def test_legacy_queued_recovery_without_fabricated_admission(trip):
     with pytest.raises(ApiError):
         lifecycle.transition(trip, request.pk, "ready", expected_revision=1)
     with pytest.raises(ApiError):
-        lifecycle.transition(
-            trip, request.pk, "excluded", expected_revision=1, attempt_id=uuid4()
-        )
+        lifecycle.transition(trip, request.pk, "excluded", expected_revision=1, attempt_id=uuid4())
     assert not request.events.exists()
     event = lifecycle.transition(trip, request.pk, "excluded", expected_revision=1)
     request.refresh_from_db()
