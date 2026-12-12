@@ -8,6 +8,7 @@ scope is allowed only as a subject or scope. No live resolver or ORM read
 can enlarge that set. Ordering and meaning remain the editor's decisions.
 """
 
+from travelbook.catalog.corpus import payload_refs
 from travelbook.contracts import loader
 from travelbook.contracts.checks import local_id_problems, reference_problems
 from travelbook.contracts.problems import Problems
@@ -21,6 +22,18 @@ ACCEPTANCE_LIMIT = (
 )
 CONTEXT = str(TRIP_CONTEXT)
 STORY_TYPES = frozenset({"T05", "T06", "T07", "T08"})
+# R1: these kinds have a substantive representation in the frozen plan.
+# Observation, topic and object protections still forbid explicit exclusion.
+REQUIRED_KINDS = frozenset({"asset", "answer", "memory", "claim", "request", "component"})
+
+
+def _has_words(row):
+    if row.get("status", "answered") != "answered":
+        return False
+    if row.get("corrected_text") or row.get("original_text"):
+        return True
+    # A photo-choice label is not a textual recollection.
+    return bool(row.get("option_labels")) and not (row.get("hero_ref") or row.get("context_ref"))
 
 
 def _text_problems(value, path, found):
@@ -50,7 +63,8 @@ class _PlanCheck:
         self.found = found
         self.rows = {row["ref"]: row for row in _indexed_rows(context)}
         self.index = context["manifest"]["sources"]
-        self.units = {f"unit:{unit['local_id']}" for unit in output["units"]}
+        self.units = {f"unit:{unit['local_id']}": unit for unit in output["units"]}
+        self.source_scopes = self._source_scopes(context)
         self.requests = {row["ref"]: row for row in context["available_component_requests"]}
         self.capabilities = context["component_capabilities"]
         self.bands = context["text_capacity_bands"]
@@ -58,6 +72,55 @@ class _PlanCheck:
         self.excluded = set(context["excluded_refs"])
         self.selected = set(self.units)
         self.covered = set()
+
+    def _source_scopes(self, context):
+        """Explicit evidence relationships, without following editorial placement.
+
+        A photo and its details inherit its topic memberships. An answer or
+        claim keeps its own scope, and may also be used in a memory that
+        explicitly cites it. Do not spread scope through arbitrary links.
+        """
+        scopes = {ident: {ident} for ident in self.rows}
+        for ident, row in self.rows.items():
+            scopes[ident].update(
+                ref
+                for ref in (row.get("scope_ref"), row.get("topic_ref"), row.get("memory_ref"))
+                if ref
+            )
+            subject = row.get("subject_ref", "")
+            if subject.startswith(("asset:", "memory:", "topic:")):
+                scopes[ident].add(subject)
+        for topic in context["topics"]:
+            for asset in topic.get("asset_refs", ()):
+                if asset in scopes:
+                    scopes[asset].add(topic["ref"])
+            for obj in topic.get("object_refs", ()):
+                if obj in scopes:
+                    scopes[obj].add(topic["ref"])
+            for member in topic.get("memberships", ()):
+                ident = member.get("object_ref") or member.get("asset_ref")
+                if ident in scopes:
+                    scopes[ident].add(topic["ref"])
+        for photo in context["photo_descriptions"]:
+            for detail in (*photo["observations"], *photo["objects"]):
+                scopes[detail["ref"]].update(scopes[photo["ref"]])
+        for memory in context["memories"]:
+            ident = memory["ref"]
+            scopes[ident].update(memory.get("topic_refs", ()))
+            scopes[ident].update(memory.get("event_asset_ids", ()))
+            for source in (*memory.get("original_answer_refs", ()), *memory.get("claim_refs", ())):
+                if source in scopes:
+                    scopes[source].add(ident)
+        return scopes
+
+    def _compatible_scope(self, scope, sources):
+        if scope == CONTEXT:
+            # The reserved global scope may synthesize material across topics.
+            return True
+        if scope in self.units:
+            # Local units are editorial containers, not new factual scopes.
+            return set(sources) <= set(self.units[scope]["source_refs"])
+        return all(scope in self.source_scopes.get(ref, ()) for ref in sources)
 
     def ref(self, ident, path, *, local=False, exclusion=False):
         if local and (ident in self.units or ident == CONTEXT):
@@ -106,6 +169,7 @@ class _PlanCheck:
                 request["scope_ref"],
                 *request["source_refs"],
                 *request["dependencies"],
+                *payload_refs(request["payload"]),
             }
             self.selected.update(dependencies)
             pending.extend(ref for ref in dependencies if ref in self.requests)
@@ -115,6 +179,15 @@ class _PlanCheck:
         self.select(text["subject_ref"], f"{path}.subject_ref", local=True)
         self.select(text["scope_ref"], f"{path}.scope_ref", local=True)
         self.selects(text["source_refs"], f"{path}.source_refs")
+        scope = text["scope_ref"]
+        if (
+            (scope in self.units or scope == CONTEXT or self.index.get(scope) == "material")
+            and all(self.index.get(ref) == "material" for ref in text["source_refs"])
+            and not self._compatible_scope(scope, text["source_refs"])
+        ):
+            self.found.add(
+                f"{path}.scope_ref", "scope_mismatch", "The scope must relate to the cited sources."
+            )
         allowed = self.capabilities.get(text["type"], {}).get("slot_roles", ())
         if text["role"] not in allowed:
             self.found.add(f"{path}.role", "text_role", "Use a role allowed by the pinned type.")
@@ -136,15 +209,19 @@ class _PlanCheck:
         self.covered.update(
             ref
             for ref in sources & story_sources
-            if ref.startswith(("answer:", "memory:", "claim:"))
+            if ref.startswith(("memory:", "claim:"))
+            or (ref.startswith("answer:") and _has_words(self.rows.get(ref, {})))
         )
         # An answer that chose a hero without words may be used through
         # that exact photograph; a textual story needs actual text sources.
         for ident in sources:
             row = self.rows.get(ident, {})
-            words = row.get("original_text") or row.get("option_labels")
-            words = words or row.get("corrected_text")
-            if ident.startswith("answer:") and not words and row.get("hero_ref") in heroes:
+            if (
+                ident.startswith("answer:")
+                and row.get("status", "answered") == "answered"
+                and not _has_words(row)
+                and row.get("hero_ref") in heroes
+            ):
                 self.covered.add(ident)
         for ident in self.protected:
             row = self.rows.get(ident, {})
@@ -185,6 +262,10 @@ class _PlanCheck:
         for number, item in enumerate(exclusions):
             ident = item["ref"]
             path = f"$.exclusions[{number}].ref"
+            if not item["reason"].strip():
+                self.found.add(
+                    f"$.exclusions[{number}].reason", "empty_reason", "Give a reason for omission."
+                )
             if ident in seen:
                 self.found.add(path, "duplicate", "An exclusion is recorded only once.")
             seen.add(ident)
@@ -195,7 +276,8 @@ class _PlanCheck:
             self.ref(ident, path, exclusion=True)
 
     def finish(self):
-        for ident in sorted(self.protected - self.covered):
+        required = {ref for ref in self.protected if ref.partition(":")[0] in REQUIRED_KINDS}
+        for ident in sorted(required - self.covered):
             self.found.add(
                 "$.units",
                 "missing_protected",

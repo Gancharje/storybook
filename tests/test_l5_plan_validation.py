@@ -263,7 +263,8 @@ def test_protected_material_needs_substantive_use(rich, damage):
     else:
         story["texts"][0]["source_refs"] = ["asset:p0"]
     found = validate(kept, plan)
-    assert any(p.code == "missing_protected" for p in found), found
+    missing = "asset:p0" if damage == "hero" else "answer:story"
+    assert any(p.code == "missing_protected" and missing in p.message for p in found), found
 
 
 @pytest.mark.parametrize("ident", ("asset:p0", "memory:journey", "answer:story"))
@@ -375,3 +376,108 @@ def test_ac13_real_snapshot_protected_story_and_photo(book):
     assert plan == before
     plan["units"][0]["texts"].clear()
     assert any(p.code == "missing_protected" for p in validate(kept, plan))
+
+
+@pytest.mark.parametrize("ident", ("observation:o1", "topic:unused", "object:o1"))
+def test_r1_optional_protection_survives_omission_but_not_exclusion(rich, ident):
+    kept, plan = rich
+    add(kept, "topics", {"ref": "topic:unused"})
+    kept.document["protected_refs"].append(ident)
+    original = deepcopy(kept.document)
+    assert validate(kept, plan) == []
+    assert kept.document == original
+    plan["exclusions"].append({"ref": ident, "reason": "Omit."})
+    assert_problem(kept, plan, "protected_exclusion", "$.exclusions[1].ref")
+
+
+def test_payload_only_dependency_cannot_be_excluded(rich):
+    kept, plan = rich
+    add(
+        kept,
+        "available_component_requests",
+        {
+            "ref": "request:illustration",
+            "type": "V04",
+            "role": "scene",
+            "subject_ref": "memory:journey",
+            "scope_ref": "memory:journey",
+            "source_refs": ["answer:story"],
+            "dependencies": [],
+            "payload": {"reference_asset_ids": ["asset:p1"]},
+        },
+    )
+    story = plan["units"][0]
+    assert validate(kept, plan) == []
+    story["visual_request_refs"].append("request:illustration")
+    assert_problem(kept, plan, "selected_excluded", "$.exclusions[0].ref")
+    plan["exclusions"].clear()
+    assert validate(kept, plan) == []
+
+
+@pytest.mark.parametrize(
+    "status,hero,labels", (("answered", "asset:p0", []), ("declined", None, ["Declined"]))
+)
+def test_wordless_or_declined_answer_is_not_story_coverage(rich, status, hero, labels):
+    kept, plan = rich
+    add(
+        kept,
+        "raw_answers",
+        {
+            "ref": "answer:choice",
+            "selectable": True,
+            "status": status,
+            "scope_ref": "topic:food",
+            "original_text": None,
+            "option_labels": labels,
+            "hero_ref": hero,
+        },
+    )
+    kept.document["protected_refs"].append("answer:choice")
+    story = plan["units"][0]
+    story["source_refs"].append("answer:choice")
+    story["texts"][0]["source_refs"].append("answer:choice")
+    found = validate(kept, plan)
+    assert any(p.code == "missing_protected" and "answer:choice" in p.message for p in found)
+    if hero:
+        # The actual selected photograph, not a story citation, satisfies this answer.
+        plan["units"][1]["source_refs"].append("answer:choice")
+        assert validate(kept, plan) == []
+
+
+def test_whitespace_only_omission_reason_is_refused(rich):
+    kept, plan = rich
+    assert validate(kept, plan) == []
+    plan["exclusions"][0]["reason"] = " \t\n "
+    assert_problem(kept, plan, "empty_reason", "$.exclusions[0].reason")
+
+
+def test_text_request_cannot_be_selected_as_visual(rich):
+    kept, plan = rich
+    add(
+        kept,
+        "available_component_requests",
+        {
+            "ref": "request:text",
+            "type": "T07",
+            "role": "story",
+            "subject_ref": "memory:journey",
+            "scope_ref": "memory:journey",
+            "source_refs": ["answer:story"],
+            "dependencies": [],
+            "payload": {},
+        },
+    )
+    assert validate(kept, plan) == []
+    plan["units"][0]["visual_request_refs"].append("request:text")
+    assert_problem(kept, plan, "visual_request", "$.units[0].visual_request_refs[0]")
+
+
+def test_pinned_capabilities_not_live_registry_decide_text_roles(rich):
+    kept, plan = rich
+    assert validate(kept, plan) == []
+    assert registry.allows("T04", "caption")
+    kept.document["component_capabilities"]["T04"]["slot_roles"] = ["detail"]
+    assert_problem(kept, plan, "text_role", "$.units[1].texts[0].role")
+    plan["units"][1]["texts"][0]["role"] = "detail"
+    assert not registry.allows("T04", "detail")
+    assert validate(kept, plan) == []

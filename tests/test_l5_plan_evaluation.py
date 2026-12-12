@@ -388,3 +388,25 @@ def test_pe15_holdout_rejects_fabricated_scope_or_source(pe15_holdout, damage):
         text["source_refs"][offset] = f"{damage}:invented"
         path = f"$.units[0].texts[0].source_refs[{offset}]"
     assert_problem(kept, output, "unknown_ref", path)
+
+
+def test_pe15_holdout_existing_but_unrelated_text_scope_is_refused(pe15_holdout):
+    kept, output = pe15_holdout
+    accepted(kept, output)
+    text = output["units"][0]["texts"][0]
+    text["scope_ref"] = "topic:water"
+    assert_problem(kept, output, "scope_mismatch", "$.units[0].texts[0].scope_ref")
+    # Explicit memory scope is also related to the cited original and claims.
+    text["scope_ref"] = "memory:bell"
+    accepted(kept, output)
+
+
+def test_pe15_holdout_local_scope_must_cover_the_text_sources(pe15_holdout):
+    kept, output = pe15_holdout
+    accepted(kept, output)
+    output["units"].append(unit("other", "topic", "topic:water", ["asset:p1"], []))
+    text = output["units"][0]["texts"][0]
+    text["scope_ref"] = "unit:other"
+    assert_problem(kept, output, "scope_mismatch", "$.units[0].texts[0].scope_ref")
+    text["scope_ref"] = "unit:bell"
+    accepted(kept, output)
