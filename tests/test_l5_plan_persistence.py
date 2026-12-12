@@ -27,8 +27,9 @@ from travelbook.editorial import l5_plan, l5_validation, plans, snapshot
 from travelbook.editorial.models import EditorialPlan, EditorialUnit, KnowledgeSnapshot
 from travelbook.gateway import runtime
 from travelbook.gateway.completer import make_completer
+from travelbook.gateway.interface import response_format
 from travelbook.gateway.models import ModelCall
-from travelbook.jobs import runner
+from travelbook.jobs import clock, runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
 from travelbook.trips import corpus as trip_corpus
@@ -94,12 +95,26 @@ def acquisition(trip, identity, *, token="worker-one"):
     return claimed
 
 
-def ready(prepared):
+def answered(prepared, *, repair=False):
     trip, kept, output = prepared
     identity = plans.identity_of(kept)
     job = acquisition(trip, identity)
-    calls = [str(uuid4())]
-    plans.checkpoint(job, identity, output, calls)
+    script = [answer(json.dumps(output))]
+    if repair:
+        script.insert(0, answer("not JSON"))
+    result = make_completer(transport=Scripted(*script), guard=Guard())(
+        l5_plan.build_prompt(kept),
+        trip=trip,
+        job=job,
+        schema="l5_plan",
+        validate=lambda output: l5_validation.problems(kept, output),
+    )
+    return job, identity, [str(result.model_call_id)]
+
+
+def ready(prepared):
+    job, identity, calls = answered(prepared)
+    plans.checkpoint(job, identity, prepared[2], calls)
     return job, identity, calls
 
 
@@ -160,15 +175,36 @@ def test_duplicate_accepted_identity_reuses_without_payment(prepared):
         EditorialPlan.objects.create(**row)
 
 
-def test_unit_positions_and_local_ids_are_unique(prepared):
+@pytest.mark.parametrize(
+    "position,local_id,constraint",
+    (
+        (0, "other", "editorial_unit_position"),
+        (2, "z_story", "editorial_unit_local_id"),
+    ),
+)
+def test_unit_uniqueness_constraints_independently(prepared, position, local_id, constraint):
     job, identity, _ = ready(prepared)
     plan = plans.apply_checkpoint(job, identity)
-    first = plan.units.first()
-    for position, local in ((first.position, "other"), (2, first.local_id)):
-        with pytest.raises(IntegrityError), transaction.atomic():
-            EditorialUnit.objects.create(
-                plan=plan, position=position, local_id=local, document=first.document
+    document = deepcopy(plan.units.first().document)
+    document["local_id"] = local_id
+    # Isolate the unique indexes from the position/content trigger. The
+    # failing transaction also rolls back the test-only trigger disable.
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "ALTER TABLE editorial_editorialunit DISABLE TRIGGER editorial_unit_written_once"
             )
+        EditorialUnit.objects.create(
+            plan=plan, position=position, local_id=local_id, document=document
+        )
+    assert caught.value.__cause__.sqlstate == "23505"
+    assert caught.value.__cause__.diag.constraint_name == constraint
+    assert plan.units.count() == 2
+    # The production trigger still rejects an append outside the document.
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        EditorialUnit.objects.create(plan=plan, position=2, local_id="other", document=document)
+    assert caught.value.__cause__.sqlstate == "23514"
+    assert "match the accepted position" in str(caught.value)
 
 
 def test_database_plan_and_units_are_written_once_and_leave_with_trip(prepared):
@@ -269,12 +305,11 @@ def test_checkpoint_application_revalidates_both_fences_and_output(prepared, dam
 
 
 def test_checkpoint_is_validated_before_it_is_kept(prepared):
-    trip, kept, output = prepared
-    identity = plans.identity_of(kept)
-    job = acquisition(trip, identity)
+    job, identity, calls = answered(prepared)
+    output = deepcopy(prepared[2])
     output["units"][0]["source_refs"] = ["answer:invented"]
     with pytest.raises(ApiError) as caught:
-        plans.checkpoint(job, identity, output, [str(uuid4())])
+        plans.checkpoint(job, identity, output, calls)
     assert caught.value.code == "invalid_contract"
     job.refresh_from_db()
     assert not job.result
@@ -304,7 +339,7 @@ def test_populated_editorial_migration_round_trip(prepared):
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
 
 
-def test_database_refuses_partial_units_and_cross_namespace_collision(prepared):
+def test_database_refuses_partial_units(prepared):
     job, identity, _ = ready(prepared)
     plan = plans.apply_checkpoint(job, identity)
     row = EditorialPlan.objects.values().get(pk=plan.pk)
@@ -314,6 +349,15 @@ def test_database_refuses_partial_units_and_cross_namespace_collision(prepared):
         EditorialPlan.objects.create(**row)
     assert caught.value.__cause__.sqlstate == "23514"
     assert "every unit" in str(caught.value)
+    assert EditorialPlan.objects.count() == 1
+
+
+def test_database_refuses_cross_namespace_collision(prepared):
+    job, identity, _ = ready(prepared)
+    plan = plans.apply_checkpoint(job, identity)
+    row = EditorialPlan.objects.values().get(pk=plan.pk)
+    row["id"] = uuid4()
+    row["input_hash"] = "e" * 64
     row["document"]["units"][0]["texts"][0]["local_id"] = "a_photo"
     with pytest.raises(IntegrityError) as caught, transaction.atomic():
         EditorialPlan.objects.create(**row)
@@ -355,3 +399,122 @@ def test_publication_holds_both_locks_during_validation_and_unit_write(prepared,
     plan = plans.apply_checkpoint(job, identity)
     assert observed == ["validation", "units"]
     assert plan.units.count() == 2
+
+
+@pytest.mark.parametrize("stage", ("checkpoint", "application"))
+@pytest.mark.parametrize(
+    "damage", ("missing", "foreign", "operation", "fingerprint", "failed", "model", "version")
+)
+def test_gateway_provenance_is_required_at_both_boundaries(prepared, stage, damage):
+    job, identity, calls = answered(prepared)
+    output = prepared[2]
+    if stage == "application":
+        plans.checkpoint(job, identity, output, calls)
+    if damage == "missing":
+        calls = [*calls, str(uuid4())]
+    elif damage == "foreign":
+        other = Job.objects.create(
+            trip=job.trip,
+            revision=job.revision,
+            operation=job.operation,
+            input_hash="e" * 64,
+            max_attempts=1,
+        )
+        ModelCall.objects.filter(pk=calls[0]).update(job=other)
+    else:
+        changes = {
+            "operation": {"operation": "l5_review"},
+            "fingerprint": {"request_fingerprint": "f" * 64},
+            "failed": {"status": "failed", "error_category": "invalid_output"},
+            "model": {"model": "fixture:other"},
+            "version": {"config_version": "f" * 64},
+        }[damage]
+        ModelCall.objects.filter(pk=calls[0]).update(**changes)
+    if stage == "application":
+        result = deepcopy(job.result)
+        result[plans.CHECKPOINT]["model_call_ids"] = calls
+        Job.objects.filter(pk=job.pk).update(result=result)
+    with pytest.raises(ApiError) as caught:
+        if stage == "checkpoint":
+            plans.checkpoint(job, identity, output, calls)
+        else:
+            plans.apply_checkpoint(job, identity)
+    assert caught.value.code == "invalid_call_provenance"
+    assert not EditorialPlan.objects.exists()
+    assert not EditorialUnit.objects.exists()
+    job.refresh_from_db()
+    if stage == "checkpoint":
+        assert not job.result
+    else:
+        assert job.result[plans.CHECKPOINT]["model_call_ids"] == calls
+
+
+def test_only_successful_repair_call_can_back_the_plan(prepared):
+    job, identity, calls = answered(prepared, repair=True)
+    failed = ModelCall.objects.get(job=job, status="failed")
+    successful = ModelCall.objects.get(job=job, status="succeeded")
+    assert calls == [str(successful.pk)]
+    assert failed.request_fingerprint == successful.request_fingerprint
+    with pytest.raises(ApiError) as caught:
+        plans.checkpoint(job, identity, prepared[2], [str(failed.pk), *calls])
+    assert caught.value.code == "invalid_call_provenance"
+    plans.checkpoint(job, identity, prepared[2], calls)
+    assert plans.apply_checkpoint(job, identity).model_call_ids == calls
+
+
+def test_lease_expiring_during_unit_write_rolls_back_publication(prepared, monkeypatch):
+    job, identity, _ = ready(prepared)
+    original = deepcopy(job.result)
+    write = plans._write_units
+    now = clock.now
+    expired = job.lease_expires_at + timedelta(seconds=1)
+
+    def expire_during_write(rows):
+        write(rows)
+        assert EditorialPlan.objects.count() == 1
+        assert EditorialUnit.objects.count() == 2
+        assert jobs.lease_is_ours(job)
+        monkeypatch.setattr(clock, "now", lambda: expired)
+
+    monkeypatch.setattr(plans, "_write_units", expire_during_write)
+    with pytest.raises(ApiError, match="acquisition"):
+        plans.apply_checkpoint(job, identity)
+    assert not EditorialPlan.objects.exists()
+    assert not EditorialUnit.objects.exists()
+    job.refresh_from_db()
+    assert job.result == original
+    monkeypatch.setattr(clock, "now", now)
+
+
+@pytest.mark.parametrize("changed", ("response_format", "execution_mode", "output_tokens"))
+def test_execution_identity_changes_make_plan_historical(prepared, monkeypatch, changed):
+    trip, kept, output = prepared
+    job, identity, _ = ready(prepared)
+    plan = plans.apply_checkpoint(job, identity)
+
+    def assert_historical():
+        changed_identity = plans.identity_of(kept)
+        assert {key for key in identity if identity[key] != changed_identity[key]} == {changed}
+        assert plans.current(trip) is None
+        with pytest.raises(ApiError) as caught, plans.consumption_guard(trip, plan.pk):
+            pytest.fail("Changed execution identity was accepted.")
+        assert caught.value.status == 409
+        plan.refresh_from_db()
+        assert plan.document == output
+        assert plan.units.count() == 2
+
+    if changed == "response_format":
+        with response_format({"type": "json_object"}):
+            assert_historical()
+    elif changed == "execution_mode":
+        monkeypatch.setattr(runtime, "mode", lambda: "live")
+        assert_historical()
+    else:
+        original = runtime.text_budget
+
+        def changed_budget(operation):
+            limits = original(operation)
+            return replace(limits, output_tokens=limits.output_tokens + 1)
+
+        monkeypatch.setattr(runtime, "text_budget", changed_budget)
+        assert_historical()

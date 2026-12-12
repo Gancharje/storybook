@@ -137,6 +137,56 @@ def call_ids_of(job_id: Any) -> list[str]:
     ]
 
 
+def require_successful_calls(
+    job_id: Any, prompt: Prompt, *, schema: str, model_call_ids: list[str]
+) -> None:
+    """Check authoritative provenance, using the same key as the completer.
+
+    The caller holds its job and input fences. This is a read of the gateway
+    ledger, never a transport or a reservation. Only successful attempts of
+    this exact logical request qualify; unsuccessful repair predecessors
+    remain in the ledger, not in the accepted result's provenance.
+    """
+    from travelbook.gateway.completer import logical_key
+    from travelbook.gateway.interface import asked_response_format
+    from travelbook.gateway.models import ModelCall, Status
+
+    limits = prompt.text_budget
+    if limits is None:
+        raise unprocessable("invalid_call_provenance", "The gateway request identity is missing.")
+    if not model_call_ids or len(model_call_ids) != len(set(model_call_ids)):
+        raise unprocessable("invalid_call_provenance", "Supply distinct successful call IDs.")
+    format_ = asked_response_format()
+    verify_text_request(prompt, response_format=format_)
+    fingerprint = logical_key(
+        prompt,
+        schema=schema,
+        model=limits.model,
+        bound=limits.output_tokens,
+        response_format=format_,
+    )
+    matching = {
+        str(ident)
+        for ident in ModelCall.objects.filter(
+            pk__in=model_call_ids,
+            job_id=job_id,
+            operation=prompt.operation,
+            model=limits.model,
+            prompt_version=prompt.prompt_version,
+            config_version=limits.config_version,
+            request_fingerprint=fingerprint,
+            status=Status.SUCCEEDED,
+        ).values_list("pk", flat=True)
+    }
+    for position, ident in enumerate(model_call_ids):
+        if ident not in matching:
+            raise unprocessable(
+                "invalid_call_provenance",
+                "The call is not a successful attempt of this job's pinned gateway request.",
+                {"model_call_ids": [position]},
+            )
+
+
 def stage(label: str) -> Any:
     """The development stage the calls of the block are made under (the
     budget's own frame): the stage cap of the guard, and the label on the
@@ -270,6 +320,7 @@ __all__ = [
     "documented_context",
     "fixture_completer",
     "mode",
+    "require_successful_calls",
     "stage",
     "stage_caps",
     "text_budget",

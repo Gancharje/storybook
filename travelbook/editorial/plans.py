@@ -17,7 +17,7 @@ from django.db import transaction
 
 from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
-from travelbook.core.errors import ApiError, conflict
+from travelbook.core.errors import ApiError, conflict, unprocessable
 from travelbook.editorial import l5_plan, l5_validation, snapshot
 from travelbook.editorial.models import EditorialPlan, EditorialUnit
 from travelbook.gateway import runtime
@@ -99,18 +99,23 @@ def reuse(job, identity):
         return _find(job.trip, identity)
 
 
-def _validated(kept, output, model_call_ids):
+def _validated(job, kept, output, model_call_ids):
     found = l5_validation.problems(kept, output)
     if found:
         raise refusal(found)
     if not isinstance(model_call_ids, (list, tuple)) or not model_call_ids:
-        raise conflict("The editorial answer has no gateway call identity.")
+        raise unprocessable("invalid_call_provenance", "The editorial answer has no call identity.")
     try:
         calls = [str(UUID(str(ident))) for ident in model_call_ids]
     except (ValueError, TypeError, AttributeError):
-        raise conflict("The editorial answer has an invalid gateway call identity.") from None
+        raise unprocessable(
+            "invalid_call_provenance", "The editorial answer has an invalid call identity."
+        ) from None
     if len(calls) != len(set(calls)):
-        raise conflict("The editorial answer repeats a gateway call identity.")
+        raise unprocessable("invalid_call_provenance", "The editorial answer repeats a call ID.")
+    runtime.require_successful_calls(
+        job.pk, l5_plan.build_prompt(kept), schema="l5_plan", model_call_ids=calls
+    )
     return calls
 
 
@@ -122,7 +127,7 @@ def checkpoint(job, identity, output, model_call_ids):
     transaction. A later write failure cannot erase this checkpoint.
     """
     with _fences(job, identity) as (kept, row):
-        calls = _validated(kept, output, model_call_ids)
+        calls = _validated(row, kept, output, model_call_ids)
         answer = {"identity": identity, "output": deepcopy(output), "model_call_ids": calls}
         previous = row.result.get(CHECKPOINT)
         if previous is not None and previous != answer:
@@ -150,7 +155,7 @@ def apply_checkpoint(job, identity):
         if not isinstance(answer, dict) or answer.get("identity") != identity:
             raise conflict("The job has no matching checkpointed editorial answer.")
         output = answer.get("output")
-        calls = _validated(kept, output, answer.get("model_call_ids"))
+        calls = _validated(row, kept, output, answer.get("model_call_ids"))
         plan = EditorialPlan.objects.create(
             trip=job.trip,
             snapshot=kept,
