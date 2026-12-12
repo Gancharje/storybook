@@ -296,9 +296,7 @@ def test_l5_plan_two_hundred_photos_are_not_truncated(budget):
 @pytest.mark.django_db
 def test_l5_plan_gateway_refuses_oversize_before_row_reservation_or_transport(budget):
     built = plan_module().build_prompt(frozen(), budget=budget)
-    oversized = replace(
-        built, text_budget=replace(budget, context_tokens=request_size(built) - 1)
-    )
+    oversized = replace(built, text_budget=replace(budget, context_tokens=request_size(built) - 1))
     events = []
     scripted = Scripted(events=events)
     guard = Guard(events)
