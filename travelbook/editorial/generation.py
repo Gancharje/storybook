@@ -326,7 +326,10 @@ def _review_completed(flow, row, *, retry_boundary=False):
                     _move(flow, "rewrite", successor=successor)
             else:
                 _move(
-                    flow, flow.stage, review=accepted, blocker=BOUNDARY + reason,
+                    flow,
+                    flow.stage,
+                    review=accepted,
+                    blocker=BOUNDARY + reason,
                     message=(
                         "The replacement review cannot fit. "
                         "Retry allocation after capacity is restored."
@@ -390,8 +393,11 @@ def advance(generation_id, *, retry_boundary=False):
             # Keep the completed predecessor and its link. A retry rechecks
             # every fence, never restarts the job or resets the round.
             _move(
-                flow, flow.stage, review=flow.review,
-                blocker=BOUNDARY + error.code, message=error.message,
+                flow,
+                flow.stage,
+                review=flow.review,
+                blocker=BOUNDARY + error.code,
+                message=error.message,
             )
         elif error.status == 422:
             _move(flow, "blocked", review=flow.review, blocker=error.code, message=error.message)
@@ -527,7 +533,10 @@ def publication(user, trip_id):
                 job = _stage_job(flow)
                 body["job"] = jobs.job_payload(job)
                 if not _boundary_failed(flow) and job.status in (
-                    "paused", "failed", "canceled", "stale"
+                    "paused",
+                    "failed",
+                    "canceled",
+                    "stale",
                 ):
                     body["state"] = job.status
                     body["message"] = job.reason or job.error

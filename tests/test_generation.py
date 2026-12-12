@@ -437,9 +437,11 @@ def test_generation_retries_exact_successor_boundary(prepared, monkeypatch, fail
     with monkeypatch.context() as limited:
         if failure == "capacity":
             limited.setattr(
-                runtime, "text_budget",
-                lambda op: replace(original(op), context_tokens=1)
-                if op == "l5_review" else original(op),
+                runtime,
+                "text_budget",
+                lambda op: (
+                    replace(original(op), context_tokens=1) if op == "l5_review" else original(op)
+                ),
             )
         else:
             Component.objects.filter(pk=component.pk).update(active=False)
@@ -447,9 +449,7 @@ def test_generation_retries_exact_successor_boundary(prepared, monkeypatch, fail
         flow.refresh_from_db()
         assert flow.stage == "writing" and flow.links == before
         assert publication(trip)["state"] == "boundary_retry"
-        assert publication(trip)["blocker"] == (
-            "no_fit" if failure == "capacity" else "conflict"
-        )
+        assert publication(trip)["blocker"] == ("no_fit" if failure == "capacity" else "conflict")
         reconcile.reconcile()
         assert Job.objects.filter(operation="l5_review").count() == 0
     if failure == "lifecycle":
@@ -487,9 +487,13 @@ def test_generation_retries_review_capacity_without_rebuying_accepted_review(pre
     )
     with monkeypatch.context() as limited:
         limited.setattr(
-            runtime, "text_budget",
-            lambda op: replace(original(op), context_tokens=size + 1024)
-            if op == "l5_review" else original(op),
+            runtime,
+            "text_budget",
+            lambda op: (
+                replace(original(op), context_tokens=size + 1024)
+                if op == "l5_review"
+                else original(op)
+            ),
         )
         assert runner.execute(flow.links["review"]) == "succeeded"
         generation.advance(flow.pk)
@@ -530,6 +534,7 @@ def test_generation_reconciliation_survives_concurrent_deletion(prepared, monkey
 
     def lock(candidate, **kwargs):
         if candidate.pk == trip.pk and not deleted:
+
             def delete():
                 type(trip).objects.filter(pk=trip.pk).update(
                     active=False, deleted_at=timezone.now()

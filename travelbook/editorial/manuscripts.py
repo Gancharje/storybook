@@ -613,9 +613,7 @@ def preview_units(manuscript):
     blocks = _lifecycle_blocks(manuscript)
     eligible = {block.spec_local_id for block in blocks if _block_eligible(block)}
     for unit in units:
-        unit["blocks"] = [
-            block for block in unit["blocks"] if block["spec_local_id"] in eligible
-        ]
+        unit["blocks"] = [block for block in unit["blocks"] if block["spec_local_id"] in eligible]
     return units, len(eligible) == len(blocks)
 
 

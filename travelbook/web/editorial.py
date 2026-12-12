@@ -121,7 +121,11 @@ def generate(request, trip_id):
     status = generation.publication(request.user, trip_id)
     active = status["stage"] in generation.STAGES
     poll = active and status["state"] not in (
-        "canceled", "paused", "stale", "blocked", "boundary_retry"
+        "canceled",
+        "paused",
+        "stale",
+        "blocked",
+        "boundary_retry",
     )
     job = status["job"] or {}
     preview = status["preview"] or {}
