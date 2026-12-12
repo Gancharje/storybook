@@ -3832,3 +3832,175 @@ The first decision is unchanged in direction, but no guarantee of
 currency, exhaustive coverage or correct invalidation is claimed
 until these tests and the independent review pass. No spending or
 live execution is authorized by this design.
+
+## ADR-0047 — PR-16: one pinned global literary plan job
+
+*Status: accepted design; implemented and verified on `b0669a06`; merge gate pending.*
+
+**Context.** PR-15 is merged at `3bf8f707` (ADR-0045/0046).
+The L5 global plan needs the whole eligible corpus and its editorial
+preferences, not a fresh live query during generation or a template choice.
+PR #53 on `tb/pr-16-l5-plan` is the implementation; draft #8 is ignored.
+
+**Decision.** Register `l5_plan` through editorial's app configuration.
+Materialize the snapshot under the expected revision at enqueue, and
+pin its ID, version, digest, corpus generation, schema version and revision.
+The canonical job payload also pins the effective model, prompt, schema,
+configuration, assembly and request identity, execution mode, output bound
+and response format. Use a fixed JSON-object frame at enqueue, worker and
+consumer, not the caller's ambient frame. Current consumption revalidates
+the pin and effective execution identity. A worker cannot silently switch
+to a later snapshot.
+
+Snapshot schema version 2 accounts independently for evidence targets;
+the prompt manifest accounts for all corpus refs, evidence and topic links,
+with explicit reasons for omitted auxiliary records. Only pinned selectable
+material is usable; diagnostic IDs are not sources. A historical v1
+snapshot remains readable but is refused by the new assembly; rematerialize
+instead of modifying it. Preserve frozen prompts and contracts. Admission
+checks the complete serialized request, output bound and repair allowance;
+a no-fit refusal precedes payment, not a silently reduced corpus.
+
+Hold the trip-before-job acquisition and publication fences together for
+validation and persistence. Take the limiter place before the short
+payment-admission transaction; recheck acquisition, revision, corpus and
+execution identity, accepted-result eligibility and attempt count, then
+reserve with the fences retained. Recheck before committing L5 admission;
+release database locks before transport. Recheck acceptance after counting
+so settlement by a predecessor cannot create an unauthorized new attempt.
+For different L5 identities on the same trip, use the existing
+`running_before` retryable wait. The established revision conflict uses
+`expected_revision` at payment admission, not `job_revision`.
+
+**Consequences.** A stale snapshot or changed effective configuration
+makes the result historical. The conservative byte bound is not a
+provider-measured context limit. Serialization is lease-scoped and does
+not cancel an already dispatched provider request. No new semantic role,
+writing or layout is introduced.
+
+## ADR-0048 — PR-16: immutable accepted input identity and reuse
+
+*Status: accepted design; implemented on `b0669a06`; merge gate pending.*
+
+**Context.** An accepted plan is a structural editorial result of exactly
+one pinned input. It must remain readable after subsequent changes, without
+becoming eligible for the new input or causing duplicate expenditure.
+
+**Decision.** Persist `EditorialPlan` and ordered `EditorialUnit` rows
+atomically. The plan holds the snapshot FK and complete pin, effective
+execution identity, canonical input hash, accepted output and gateway call
+IDs. The unique input hash enforces the logical result identity in the
+database. Unit positions and local IDs are unique; unit and text local
+IDs share the batch B collision check. The database checks the unit set
+against the accepted document and rejects partial publication.
+Written-once triggers forbid updates and standalone deletion of accepted
+plans/units; project deletion is permitted. Check the existing accepted
+identity before a paid attempt; reuse it for duplicate delivery.
+Currentness is an eligibility check, not an update to historical rows.
+
+**Consequences.** The committed checkpoint can survive a failed publication;
+a later acquisition can apply it without another call. Competing deliveries
+of one logical job share its job key; the database uniqueness constraint
+also protects the result. The guarantee is not exactly-once provider spend
+across a crash before the checkpoint. Migration
+`editorial/0003_editorial_plan.py` adds the tables without a backfill.
+The populated reversal test preserves the preceding snapshot records,
+not the removed plan tables.
+
+## ADR-0049 — PR-16: bind the checkpoint to the validated gateway response
+
+*Status: accepted design; implemented on `b0669a06`; merge gate pending.*
+
+**Context.** A successful call's UUID and fingerprint identify the request,
+not the response document. Structural validation alone cannot distinguish
+a substituted but valid answer from what the gateway accepted.
+
+**Decision.** At successful L5 settlement the gateway records a SHA-256
+digest of the actual validated JSON answer, canonicalized with sorted
+object keys, compact UTF-8 serialization and preserved array order.
+The ledger keeps the digest, not response text. A separately committed
+job checkpoint holds the identity, document, successful call IDs and
+canonical response digest. At both checkpoint and application, validate
+the structure under the publication and acquisition fences and verify
+the gateway's authoritative call provenance (job ownership, operation,
+effective request fingerprint/versions and successful status) and digest.
+At application also recheck the checkpoint's stored digest.
+Changing both checkpoint text and its own hash does not suffice.
+
+**Consequences.** Reclaim after checkpoint or publication reuses the result
+without another payment. A successful response lost before the checkpoint
+cannot be reconstructed from its digest; the existing `result_accepted`
+pause refuses automatic repayment. Only explicit `budget_accept`
+authorization followed by resume permits another paid attempt within the
+existing cap. Migration `gateway/0003_response_digest.py` adds the digest
+column without historical backfill; old blank digests cannot authenticate
+an L5 checkpoint. The populated down/up test preserves call metadata
+but does not recreate a removed digest.
+
+## ADR-0050 — PR-16: protection remains; representability decides coverage
+
+*Status: accepted R1 ruling; implemented on `b0669a06`; merge gate pending.*
+
+**Context.** ADR-0046 protects real user selections and explicit flags.
+The frozen L5 plan contract cannot substantively express every protected
+kind or every instance of a kind. Forcing an invented unit, request or
+story to satisfy a flag would violate the contract and the evidence.
+
+**Decision.** Keep every protection in the snapshot; an explicit exclusion
+of any protected ref is forbidden. Mandatory output coverage applies only
+to representable protected material. Assets need an actual selected photo
+request and unit source, not a metadata mention; a wordless answered
+hero choice is covered through its actual hero. Substantive original or
+corrected story words can supply story coverage; context-photo labels and
+declined or wordless non-hero answers do not become recollections. A
+protected visual request must be selected; a text request which the plan
+cannot express as a selectable visual need not appear. Protected memories
+and claims need substantive story use, not metadata alone. Optional
+observation, object and topic protections remain in force without requiring
+output presence. A protected memory can use substantive original answers
+or the memory itself, but not a wordless original answer as story proof.
+Event-photo membership is reciprocal evidence; context photos do not
+become event evidence. Cross-topic editorial arrangement is legal.
+
+**Consequences.** Omission of unrepresentable protected material is not
+withdrawal of protection, and never authorizes its exclusion. The frozen
+schema is unchanged. The deterministic validator distinguishes selected
+dependencies and explicit omissions, checks only pinned selectable refs
+and capability roles, and preserves meaningful unit order and photoless
+stories. No layout or invented evidence is required to meet coverage.
+
+## ADR-0051 — PR-16: structural acceptance is not a factual or literary verdict
+
+*Status: accepted design; implemented on `b0669a06`; merge gate pending.*
+
+**Context.** Schema validation, referential integrity, scoped evidence,
+protected coverage and provenance are machine-checkable structural facts.
+A valid plan can still contain an inaccurate statement or poor prose.
+
+**Decision.** Persist `structural_status` and `acceptance_limit`, not a
+claim of factual verification or literary merit. The batch B
+`ACCEPTANCE_LIMIT` is carried through persistence and the runner result:
+an empty problem list only establishes structural acceptance. The offline
+PE-13 and PE-14 development cases and PE-15 holdout pin the deterministic
+parts of the evaluation: protected hero and photoless story, sparse input
+and omission reasons with capacity bands, and cross-topic memory with
+contradictory uncertain evidence and no forced event. Separate semantic
+review must assess the factual accuracy, meaningful prose and literary
+quality; these tests cannot establish them.
+
+**Consequences and evidence.** The confirmed A1–A7 amendments and R1
+coverage ruling are recorded in PROGRESS.md; the code and test reviewers
+closed A–D. The Lead reported 248 selected L5/gateway cases passed and,
+after the cross-layer admission conflict correction, 463 passed across
+the nine files named in PROGRESS.md, with both Ruff checks clean.
+CI run 48938293910 on `7bceef2c` found four L1/L3 conflict-payload
+regressions; `b0669a06` corrected the payload without changing the locks
+or regression assertions. Run 48939901383 on `b0669a06` is verified
+green in all six jobs. No live calls, frozen baseline modifications or
+new historical-data backfill. The full suite was not rerun locally for
+batch E.
+
+**Gate.** PR #53 remains draft, on the same branch and base. The final
+records review and CI on the records head, followed by the Lead's
+merge decision, are still required; an implementation-head run cannot
+certify a subsequent commit.
