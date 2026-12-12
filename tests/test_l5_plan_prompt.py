@@ -17,15 +17,17 @@ from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_tr
 from tests.l2 import runs_the_handler
 from tests.test_editorial_corpus import INPUT_FIELDS, expected_refs, selectable_document_refs
 from tests.test_editorial_corrections import apply, flag, original_answer, ref
-from tests.test_gateway_completer import SNAPSHOT, Guard, Scripted
+from tests.test_gateway_completer import SNAPSHOT, Guard, Scripted, a_job
 from tests.test_gateway_transport import answer
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from travelbook.contracts import loader
+from travelbook.contracts.problems import Problem
 from travelbook.core.errors import ApiError
 from travelbook.editorial import snapshot
 from travelbook.gateway import runtime
-from travelbook.gateway.completer import make_completer
+from travelbook.gateway.completer import make_completer, repair_note
+from travelbook.gateway.interface import response_format
 from travelbook.gateway.models import ModelCall
 from travelbook.knowledge.models import Evidence, Relation
 
@@ -78,10 +80,12 @@ def frozen(count=1):
         "component_capabilities": {},
         "component_registry_version": "registry",
         "contract_version": "v1",
+        "knowledge_versions": {"L1": {}, "L2": {}},
         "text_capacity_version": loader.digest("l5_plan"),
         "topic_links": [],
         "topic_link_hashes": {"relation:old": "a" * 64},
         "evidence_content_hashes": {"old": "b" * 64},
+        "evidence_targets": {"old": "answer:old"},
     }
     index = {
         "answer:old": {"status": "diagnostic"},
@@ -154,6 +158,10 @@ def test_l5_plan_manifest_accounts_for_every_id_without_audit_words(budget):
     }
     assert manifest["evidence"] == {"old": "diagnostic"}
     assert manifest["topic_links"] == {"relation:old": "diagnostic"}
+    assert manifest["omissions"] == {
+        "evidence": {"old": "target_not_selectable"},
+        "topic_links": {"relation:old": "retired_topic_link"},
+    }
     assert manifest["snapshot"] == {
         "id": "snapshot-1",
         "version": 1,
@@ -226,7 +234,7 @@ def test_l5_plan_refuses_incomplete_or_blocked_snapshot(budget, damage):
     assert HIDDEN not in str(caught.value)
 
 
-def request_size(built):
+def request_size(built, *, format_=None):
     """Measure the complete escaped request and all reserved overhead independently."""
     budget = built.text_budget
     body = {
@@ -238,6 +246,8 @@ def request_size(built):
         "stream": False,
         "max_completion_tokens": budget.output_tokens,
     }
+    if format_ is not None:
+        body["response_format"] = format_
     return (
         len(json.dumps(body, ensure_ascii=True, allow_nan=False).encode("ascii"))
         + 48
@@ -347,3 +357,212 @@ def test_l5_plan_gateway_allows_repair_within_complete_budget(budget):
     for request in scripted.requests:
         size = len(json.dumps(request.body(), ensure_ascii=True).encode("ascii"))
         assert size + 48 + budget.output_tokens <= exact.context_tokens
+
+
+@pytest.mark.parametrize(
+    "field",
+    (
+        "language",
+        "trip_context",
+        "protected_refs",
+        "excluded_refs",
+        "text_capacity_bands",
+        "editorial_preferences",
+        "component_capabilities",
+        "component_registry_version",
+        "contract_version",
+        "text_capacity_version",
+        "knowledge_versions",
+        "raw_answers",
+        "topic_links",
+        "evidence_targets",
+    ),
+)
+def test_missing_context_field_is_a_blocker(budget, field):
+    kept = frozen()
+    del kept.document[field]
+    with pytest.raises(ApiError) as caught:
+        plan_module().build_prompt(kept, budget=budget)
+    assert caught.value.status == 409 and caught.value.retryable is False
+
+
+@pytest.mark.parametrize("damage", ("evidence", "duplicate_evidence", "topic_link", "old_link"))
+def test_auxiliary_coverage_requires_a_real_omission_reason(budget, damage):
+    kept = frozen()
+    document = kept.document
+    edge = {"evidence_id": "current", "source_ref": "asset:p0"}
+    document["raw_answers"][1]["evidence"].append(edge)
+    document["evidence_content_hashes"]["current"] = "e" * 64
+    document["evidence_targets"]["current"] = "answer:story"
+    link = {
+        "ref": "relation:current",
+        "left_ref": "asset:p0",
+        "right_ref": "answer:story",
+        "source_refs": ["asset:p0"],
+    }
+    document["topic_links"].append(link)
+    document["topic_link_hashes"][link["ref"]] = "f" * 64
+    plan = plan_module()
+    manifest = json.loads(plan.build_prompt(kept, budget=budget).user)["manifest"]
+    assert manifest["evidence"]["current"] == "material"
+    assert manifest["topic_links"][link["ref"]] == "material"
+    if damage == "evidence":
+        document["raw_answers"][1]["evidence"].clear()
+    elif damage == "duplicate_evidence":
+        document["raw_answers"][1]["evidence"].append(deepcopy(edge))
+    elif damage == "topic_link":
+        document["topic_links"].clear()
+    else:
+        kept.diagnostics.pop()
+    with pytest.raises(ApiError) as caught:
+        plan.build_prompt(kept, budget=budget)
+    assert caught.value.status == 409
+
+
+@pytest.mark.django_db(transaction=True)
+@runs_the_handler
+def test_selectable_topic_link_and_evidence_from_real_snapshot(book, budget):
+    trip = book.trip
+    memory = book.remember(INJECTION)
+    left, right = book.topics
+    link = Relation.objects.create(
+        trip=trip,
+        revision=memory.revision,
+        grouping=left.grouping,
+        kind="shared_subject",
+        left_ref=ref("topic", left),
+        right_ref=ref("topic", right),
+        source_refs=[book.uploads[1]],
+        description="A synthetic shared subject.",
+    )
+    kept = snapshot.materialize(trip)
+    plan = plan_module()
+    context = json.loads(plan.build_prompt(kept, budget=budget).user)
+    ident = ref("relation", link)
+    assert context["manifest"]["topic_links"][ident] == "material"
+    assert [row for row in context["topic_links"] if row["ref"] == ident]
+    edges = list(Evidence.objects.filter(trip=trip, target_ref=ref("memory", memory)))
+    assert edges
+    assert all(context["manifest"]["evidence"][str(edge.pk)] == "material" for edge in edges)
+    original = deepcopy(kept.document)
+    kept.document["topic_links"] = [
+        row for row in original["topic_links"] if row["ref"] != ident
+    ]
+    with pytest.raises(ApiError, match="incomplete"):
+        plan.build_prompt(kept, budget=budget)
+    kept.document = original
+    row = next(row for row in original["memories"] if row["ref"] == ref("memory", memory))
+    row["evidence"].clear()
+    with pytest.raises(ApiError, match="incomplete"):
+        plan.build_prompt(kept, budget=budget)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("damage", ("unbudgeted", "configuration", "output", "model"))
+def test_gateway_mandatory_admission_and_configuration(budget, damage):
+    built = plan_module().build_prompt(frozen(), budget=budget)
+    limits = {
+        "unbudgeted": None,
+        "configuration": replace(budget, config_version="0" * 64),
+        "output": replace(budget, output_tokens=budget.output_tokens + 1),
+        "model": replace(budget, model="other"),
+    }[damage]
+    events = []
+    scripted = Scripted(answer(json.dumps(handoff.example("l5_plan"))), events=events)
+    with pytest.raises(ApiError) as caught:
+        make_completer(transport=scripted, guard=Guard(events))(
+            replace(built, text_budget=limits), trip=None, schema="l5_plan"
+        )
+    assert caught.value.code == ("no_fit" if limits is None else "conflict")
+    assert events == [] and scripted.requests == []
+    assert not ModelCall.objects.exists()
+
+
+@pytest.mark.django_db
+def test_budget_changes_do_not_reset_paid_attempt_identity(budget, trip):
+    job = a_job(trip, operation="l5_plan")
+    built = plan_module().build_prompt(frozen(), budget=budget)
+    events = []
+    scripted = Scripted(answer("not JSON"), answer("not JSON"), events=events)
+    with pytest.raises(ApiError):
+        make_completer(transport=scripted, guard=Guard(events))(
+            built, trip=trip, job=job, schema="l5_plan"
+        )
+    rows = ModelCall.objects.filter(job=job)
+    assert rows.count() == 2
+    assert len(set(rows.values_list("request_fingerprint", flat=True))) == 1
+    assert len(scripted.requests) == 2
+    changed = replace(
+        built,
+        text_budget=replace(
+            budget, context_tokens=budget.context_tokens - 1, repair_bytes=budget.repair_bytes - 1
+        ),
+    )
+    again = Scripted(events=events)
+    before = list(events)
+    with pytest.raises(ApiError) as caught:
+        make_completer(transport=again, guard=Guard(events))(
+            changed, trip=trip, job=job, schema="l5_plan"
+        )
+    assert caught.value.code == "attempts_exhausted"
+    assert rows.count() == 2 and events == before and not again.requests
+
+
+@pytest.mark.django_db
+def test_response_format_counts_at_assembly_and_gateway_boundary(budget):
+    plan = plan_module()
+    kept = frozen()
+    format_ = {"type": "json_object"}
+    built = plan.build_prompt(kept, budget=budget)
+    required = request_size(built, format_=format_)
+    assert required > request_size(built)
+    exact = replace(budget, context_tokens=required)
+    with response_format(format_):
+        at_limit = plan.build_prompt(kept, budget=exact)
+        assert runtime.check_text_request(at_limit, response_format=format_) == required
+        below = replace(exact, context_tokens=required - 1)
+        with pytest.raises(ApiError, match="fit"):
+            plan.build_prompt(kept, budget=below)
+        events = []
+        scripted = Scripted(events=events)
+        with pytest.raises(ApiError, match="fit"):
+            make_completer(transport=scripted, guard=Guard(events))(
+                replace(at_limit, text_budget=below), trip=None, schema="l5_plan"
+            )
+        assert not events and not scripted.requests and not ModelCall.objects.exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("delta", (0, -1))
+def test_repair_exact_escaped_byte_allowance(budget, delta):
+    problem = Problem("$.title", "test", 'Кириллица 😀 "quoted"')
+    note = repair_note([problem])
+    required = len(json.dumps(note, ensure_ascii=True).encode("ascii")) - 2
+    limits = replace(budget, repair_bytes=required + delta)
+    plan = plan_module()
+    kept = frozen()
+    built = plan.build_prompt(kept, budget=limits)
+    exact = replace(limits, context_tokens=request_size(built))
+    built = plan.build_prompt(kept, budget=exact)
+    output = handoff.example("l5_plan")
+    events = []
+    scripted = Scripted(answer(json.dumps(output)), answer(json.dumps(output)), events=events)
+    checks = iter(([problem], []))
+
+    def validate(_data):
+        return next(checks)
+
+    complete = make_completer(transport=scripted, guard=Guard(events))
+    if delta:
+        with pytest.raises(ApiError) as caught:
+            complete(built, trip=None, schema="l5_plan", validate=validate)
+        assert caught.value.code == "no_fit"
+        assert caught.value.details["required"] == required
+        assert len(scripted.requests) == ModelCall.objects.count() == 1
+        assert events == ["reserve 1 prepared", "ask", "settle 1 failed"]
+    else:
+        assert complete(built, trip=None, schema="l5_plan", validate=validate).data == output
+        assert len(scripted.requests) == ModelCall.objects.count() == 2
+        repaired = scripted.requests[1].body()
+        size = len(json.dumps(repaired, ensure_ascii=True).encode("ascii"))
+        assert size + 48 + budget.output_tokens == exact.context_tokens

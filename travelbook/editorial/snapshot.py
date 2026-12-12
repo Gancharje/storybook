@@ -360,6 +360,12 @@ def project(trip) -> dict:
     doc["evidence_content_hashes"] = {
         ident: _digest(edge) for ident, edge in sorted(kept["evidence_manifest"].items())
     }
+    # Keep the owning reader's edge targets independently of the material
+    # lists. A hidden target can justify omission without exposing its words;
+    # a lost edge of a selectable target must not masquerade as an omission.
+    doc["evidence_targets"] = {
+        ident: edge["target_ref"] for ident, edge in sorted(kept["evidence_manifest"].items())
+    }
     doc["knowledge_versions"] = kept["versions"]
     doc["topic_link_hashes"] = {link["ref"]: _digest(link) for link in kept["links"]}
     evidence = _usable_evidence(found, evidence, expected, issues, current_evidence)

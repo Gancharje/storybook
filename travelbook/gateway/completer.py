@@ -89,7 +89,6 @@ import re
 import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
-from dataclasses import asdict
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -328,7 +327,11 @@ def logical_key(
         "response_format": response_format,
     }
     if prompt.text_budget is not None:
-        extra["text_budget"] = asdict(prompt.text_budget)
+        # Admission ceilings are not request parameters. A stricter local
+        # context or repair allowance cannot buy a new attempt of this call.
+        # The effective configuration and schema still identify the input.
+        extra["config_version"] = prompt.text_budget.config_version
+        extra["schema_digest"] = loader.digest(schema)
     return fingerprint(
         prompt.operation,
         model,

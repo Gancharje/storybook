@@ -233,13 +233,16 @@ def verify_text_request(prompt: Prompt, *, response_format: Mapping[str, Any] | 
     """Recheck the planned limits against the actual gateway configuration."""
     planned = prompt.text_budget
     if planned is None:
+        if prompt.operation == "l5_plan":
+            raise unprocessable("no_fit", "The literary plan requires a bounded text request.")
         return
-    current = text_budget(prompt.operation, repair_bytes=planned.repair_bytes)
+    current = text_budget(prompt.operation)
     if (
         planned.model != current.model
         or planned.config_version != current.config_version
         or planned.output_tokens != current.output_tokens
         or planned.context_tokens > current.context_tokens
+        or planned.repair_bytes > current.repair_bytes
     ):
         raise conflict("The model configuration changed since the text request was planned.")
     check_text_request(prompt, response_format=response_format)

@@ -14,10 +14,10 @@ from travelbook.contracts import loader
 from travelbook.core.errors import conflict
 from travelbook.core.refs import TRIP_CONTEXT
 from travelbook.gateway import runtime
-from travelbook.gateway.interface import Prompt, TextBudget
+from travelbook.gateway.interface import Prompt, TextBudget, asked_response_format
 
 OPERATION = SCHEMA = "l5_plan"
-ASSEMBLY_VERSION = "1"
+ASSEMBLY_VERSION = "2"
 
 # The spec's global context fields, plus the capabilities and versions that
 # PR-15 supplies. Only explicit sections enter the request, never arbitrary
@@ -59,8 +59,9 @@ def system_prompt() -> str:
 class _Material:
     """Use the frozen index, never a live resolver, to admit every source."""
 
-    def __init__(self, source_index):
+    def __init__(self, source_index, evidence_targets):
         self.index = source_index
+        self.evidence_targets = evidence_targets
         _require(
             all(entry["status"] in ("material", "diagnostic") for entry in source_index.values())
         )
@@ -82,7 +83,9 @@ class _Material:
             _require(
                 edge["source_ref"] in self.selectable or edge["source_ref"] == str(TRIP_CONTEXT)
             )
-            self.evidence.add(edge["evidence_id"])
+            ident = edge["evidence_id"]
+            _require(ident not in self.evidence and self.evidence_targets.get(ident) == ref)
+            self.evidence.add(ident)
         return deepcopy(row)
 
     def photos(self, document):
@@ -116,10 +119,31 @@ class _Material:
         return kept
 
 
-def _account(all_ids, material):
-    """An ID is accounted for once, including those omitted from the prompt."""
-    _require(material <= all_ids.keys())
+def _account(all_ids, material, omissions):
+    """Require independent, explicit grounds for every omitted auxiliary ID."""
+    _require(not (material & omissions.keys()))
+    _require(material | omissions.keys() == all_ids.keys())
     return {ref: "material" if ref in material else "diagnostic" for ref in sorted(all_ids)}
+
+
+def _auxiliary_omissions(document, index, diagnostics):
+    targets = document["evidence_targets"]
+    _require(targets.keys() == document["evidence_content_hashes"].keys())
+    evidence = {}
+    links = {}
+    for item in diagnostics:
+        code = item["code"]
+        if code == "retired_evidence" and "evidence_id" in item:
+            ident = item["evidence_id"]
+            _require(ident in targets and item["ref"] == targets[ident])
+            evidence[ident] = code
+        elif code == "retired_topic_link":
+            links[item["ref"]] = code
+    for ident, target in targets.items():
+        _require(target in index)
+        if index[target]["status"] == "diagnostic":
+            evidence[ident] = "target_not_selectable"
+    return evidence, links
 
 
 def context_of(snapshot) -> dict:
@@ -132,9 +156,21 @@ def context_of(snapshot) -> dict:
     """
     document, index = snapshot.document, snapshot.source_index
     _require(not any(item["severity"] == "blocker" for item in snapshot.diagnostics))
+    required = {
+        *CONTEXT_FIELDS,
+        *ROW_SECTIONS,
+        "photo_descriptions",
+        "topic_links",
+        "corpus_content_hashes",
+        "evidence_content_hashes",
+        "evidence_targets",
+        "topic_link_hashes",
+    }
+    _require(required <= document.keys())
     _require(document["corpus_content_hashes"].keys() == index.keys())
-    material = _Material(index)
-    context = {key: deepcopy(document[key]) for key in CONTEXT_FIELDS if key in document}
+    evidence_omissions, link_omissions = _auxiliary_omissions(document, index, snapshot.diagnostics)
+    material = _Material(index, document["evidence_targets"])
+    context = {key: deepcopy(document[key]) for key in CONTEXT_FIELDS}
     context["photo_descriptions"] = material.photos(document)
     for section in ROW_SECTIONS:
         context[section] = material.section(document, section)
@@ -163,8 +199,11 @@ def context_of(snapshot) -> dict:
         "assembly_version": ASSEMBLY_VERSION,
         "schema_digest": loader.digest(SCHEMA),
         "sources": {ref: index[ref]["status"] for ref in sorted(index)},
-        "evidence": _account(document["evidence_content_hashes"], material.evidence),
-        "topic_links": _account(document["topic_link_hashes"], links),
+        "evidence": _account(
+            document["evidence_content_hashes"], material.evidence, evidence_omissions
+        ),
+        "topic_links": _account(document["topic_link_hashes"], links, link_omissions),
+        "omissions": {"evidence": evidence_omissions, "topic_links": link_omissions},
         # Diagnostic messages, remedies, original words and private metadata
         # are not context. IDs, severity and codes describe coverage only.
         "diagnostics": [
@@ -194,5 +233,5 @@ def build_prompt(snapshot, *, budget: TextBudget | None = None) -> Prompt:
         selector="plan",
         text_budget=budget if budget is not None else runtime.text_budget(OPERATION),
     )
-    runtime.check_text_request(built)
+    runtime.check_text_request(built, response_format=asked_response_format())
     return built
