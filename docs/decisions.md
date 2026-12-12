@@ -4041,6 +4041,12 @@ trip-before-job locks, current-plan consumption and acquisition fences,
 and the existing admission transaction after the limiter. Keep each
 validated unit checkpoint separately, bound to unit identity, request
 fingerprint, canonical response digest and successful gateway call ID.
+The Lead's local batch C tests exposed a production defect:
+`gateway/completer.py` previously recorded canonical response digests
+only for `l5_plan`; successful `l5_write` settlements had no digest,
+making writing checkpoint authentication impossible. Batch C fix
+`802a45c4` extended the same settlement digest recording to `l5_write`
+without weakening gateway verification.
 Authenticate the ordered prefix before skipping payment or rebuilding
 motif history. The pending request identity binds the prefix before
 purchase. Refuse out-of-order or substituted checkpoints; never derive
@@ -4175,6 +4181,11 @@ literary results, comparative quality scores or human judgments.
 Separate factual and literary review remains necessary.
 The Lead reports 96 write-side cases passed locally at `1df09702`;
 both independent reviewers closed A–D. See PROGRESS.md for the test
-files and CI observations. The records-only head has its own CI and
-final review before the Lead's merge decision. No live calls, frozen
-baseline edits or new spending authority.
+files. CI run 48968200957 on `1df09702` concluded CANCELLED,
+superseded by the records push: five jobs succeeded and the test job
+was cancelled mid-run. Run 48968995041 on records head `81a9f8cd`
+was IN PROGRESS at the writing of these corrections. The records
+corrections commit runs its own CI, whose conclusion the Lead records
+at the gate. No final-head green is claimed. Final records review
+precedes the Lead's merge decision. No live calls, frozen baseline
+edits or new spending authority.
