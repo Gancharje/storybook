@@ -146,8 +146,10 @@ def _photo_calls(trip_id, asset_ref, content_hash):
 
 # These are the same predicates used by the paid admission boundary.
 _REFUSAL_ROWS = Q(
-    status="failed", error_category__in=_PHOTO_REFUSALS,
-    started_at__isnull=False, finished_at__isnull=False,
+    status="failed",
+    error_category__in=_PHOTO_REFUSALS,
+    started_at__isnull=False,
+    finished_at__isnull=False,
 )
 _UNRESOLVED_ROWS = Q(status="unknown", reserved_at__isnull=False)
 
@@ -164,13 +166,22 @@ def _photo_observations(trip_id, assets, condition):
     }
     rows = (
         ModelCall.objects.filter(
-            job__trip_id=trip_id, job__operation="l1", operation="l1",
+            job__trip_id=trip_id,
+            job__operation="l1",
+            operation="l1",
         )
         .filter(Q(photo_identity__in=identities) | Q(photo_identity=""), condition)
         .order_by("finished_at", "pk")
         .values(
-            "id", "photo_identity", "job__payload", "status", "error_category",
-            "started_at", "finished_at", "reserved_at", "repair_until",
+            "id",
+            "photo_identity",
+            "job__payload",
+            "status",
+            "error_category",
+            "started_at",
+            "finished_at",
+            "reserved_at",
+            "repair_until",
         )
     )
     for row in rows:

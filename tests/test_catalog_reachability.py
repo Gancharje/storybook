@@ -24,9 +24,9 @@ from travelbook.gateway import budget
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.transport import TransportError, Usage
-from travelbook.jobs import services as jobs
 from travelbook.jobs import registry as job_registry
 from travelbook.jobs import runner, tasks
+from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Status
 from travelbook.knowledge import analysis, l1_job
 
@@ -244,9 +244,7 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
         budget.resolve(
             ambiguous.pk, actual_usd=None, reason="Synthetic uncharged outcome", actor="test"
         )
-        observed = {
-            row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]
-        }
+        observed = {row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]}
         assert observed[underway]["admission_blocks"] == ["attempt_underway"]
         assert observed[unknown]["admission_blocks"] == []
         assert observed[unknown]["analysis_status"] == "failed"
@@ -266,9 +264,9 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
     both = extra["ref"]
     paid = allocate(both, "checkpoint")
     competitor = allocate(both, "competitor")
-    script = Scripted(answer(
-        json.dumps(for_photo(handoff.example("l1"), both)), usage=Usage(100, 50)
-    ))
+    script = Scripted(
+        answer(json.dumps(for_photo(handoff.example("l1"), both)), usage=Usage(100, 50))
+    )
     recover = handler(script, guard)
     real_accept = analysis.accept
 
@@ -290,9 +288,7 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
         assert runner.execute(str(paid.pk)) == Status.SUCCEEDED
     assert len(script.requests) == 1
     assert analysis.accept is real_accept
-    observed = {
-        row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]
-    }
+    observed = {row["asset_ref"]: row for row in read_without_writes(client, trip)["photos"]}
     assert observed[both]["analysis_status"] == "accepted"
     assert observed[both]["admission_blocks"] == ["provider_refused"]
     assert observed[underway]["analysis_status"] == "accepted"

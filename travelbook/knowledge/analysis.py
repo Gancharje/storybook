@@ -579,8 +579,7 @@ def coverage(trip, versions: l1.Versions, *, observed_refusals=None) -> Coverage
     # Reachability passes even an empty observation from its one settlement
     # census. Never substitute a later ledger view for that observation.
     refusals = (
-        runtime.photo_refusals(trip.pk, ready)
-        if observed_refusals is None else observed_refusals
+        runtime.photo_refusals(trip.pk, ready) if observed_refusals is None else observed_refusals
     )
     states = []
     for asset in trips.assets_active(trip):
