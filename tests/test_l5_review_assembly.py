@@ -198,9 +198,7 @@ def test_review_complete_budget_preflight_and_gateway_mandatory_admission(budget
     with l5_review.request_frame():
         for limits in (None, replace(exact, context_tokens=required - 1)):
             with pytest.raises(ApiError) as caught:
-                complete(
-                    replace(built, text_budget=limits), trip=trip, job=job, schema="l5_review"
-                )
+                complete(replace(built, text_budget=limits), trip=trip, job=job, schema="l5_review")
             assert caught.value.code == "no_fit"
     assert not script.requests and not ModelCall.objects.exists()
     assert not BudgetLedger.objects.filter(paid_attempts__gt=0).exists()
@@ -421,9 +419,7 @@ def test_review_assembly_from_persisted_manuscript(prepared, book, budget):
     }
     story_edges = Evidence.objects.filter(trip=trip, target_ref=memory_ref)
     assert story_edges.exists()
-    assert {
-        (edge.target_ref, str(edge.pk), edge.source_ref) for edge in story_edges
-    } <= evidence
+    assert {(edge.target_ref, str(edge.pk), edge.source_ref) for edge in story_edges} <= evidence
     links = {row["ref"]: row for row in kept.document["topic_links"]}
     assert ref("relation", link) in links
 
