@@ -4189,3 +4189,190 @@ corrections commit runs its own CI, whose conclusion the Lead records
 at the gate. No final-head green is claimed. Final records review
 precedes the Lead's merge decision. No live calls, frozen baseline
 edits or new spending authority.
+
+## ADR-0060 — PR-18: whole-manuscript consistency review, not certification
+
+*Status: accepted design; implemented at `6490154c`; merge gate pending.*
+
+**Context.** Per-unit writing acceptance cannot establish consistency
+across a book. Valid source IDs do not establish that the text says
+what the sources say, nor that it covers a protected story meaningfully.
+
+**Decision.** Run the frozen `l5_review` operation within L5, over the
+complete ordered manuscript, global plan and original selectable evidence
+from the pinned snapshot. Preserve the coverage manifest, exclude
+diagnostic content, and refuse an oversized complete request before
+payment. The request identity includes version, canonical manuscript
+and plan digests, snapshot/revision/corpus generation and effective
+execution configuration. Extend the existing gateway's text admission,
+post-reservation acquisition check and successful-response digest
+recording to this operation.
+
+Validate the schema first, then unit and nullable block locations,
+selectable citations and issue-specific evidence. A missing citation
+or absent passage may itself be the defect. A protected target must be
+anchored directly, through authorized dependencies, or by its exact
+ID in the allegation. Refute an invented-quote allegation only when
+the identified quote and factual scope can be verified against an
+eligible contiguous character-exact original; wording alone is not
+proof of attribution. Keep actual-source coverage checks independent
+of the model's issues. Deterministic critical defects block even an
+empty issue list. Preserve the reported severity, but unsupported_fact,
+invented_quote, scope_error, contradiction and missing_protected have
+critical effective severity. The remaining frozen codes are repetition,
+voice, visual_duplication and generic_filler; their critical findings
+also block, while exact repetition alone does not disprove an intentional
+motif.
+
+**Consequences.** A valid critical finding is not a malformed answer to
+repair away. The record distinguishes structural acceptance, effective
+blockers and human approval. PE-19/20 are development fixtures and
+PE-21 is holdout; scripted replies prove handling, not actual model
+detection of false chronology or literary faults. AC14 semantic
+detection and original-answer comparison remain real/manual QA;
+G4 remains human review of the complete book. No frozen contract
+change, extra semantic role, live call or quality certification.
+
+## ADR-0061 — PR-18: version-bound review and immutable repair lineage
+
+*Status: accepted design; implemented at `6490154c`; merge gate pending.*
+
+**Context.** A review of one manuscript cannot authorize another,
+and downstream production eligibility must not be required to read
+the draft that needs review.
+
+**Decision.** Keep immutable reviews bound to the exact manuscript's
+accepted-input identity, actual request fingerprint, canonical response
+digest and successful call UUID. Persist authenticated raw output and
+structural acceptance. A rewrite consumes the allocated allowance and
+pins the parent and accepted review identities; include their actual
+text and findings in its request. Under the trip lock publish a new
+monotonic immutable manuscript version, retaining earlier records and
+the accepted-input uniqueness constraint. Preserve unaffected protected
+text using actual-source and scope anchoring, and retain unresolved
+critical issues when their issue-relevant content did not change.
+Presentation metadata and citation order alone do not repair a fact.
+
+Separate current draft consumption from production eligibility:
+the latest current draft may enter review before clearance exists.
+Downstream catalog resolution requires an authenticated current clear
+review of that version and whole-manuscript component/request lifecycle
+eligibility. Review admission and publication recheck and lock that
+lifecycle under the trip fence. Exclusion, rejection or inactivity
+cannot be ignored merely because L5 output is outside the upstream
+corpus projection.
+
+**Consequences.** History is readable explicitly as archive, not as
+eligible production input. Ordinary preview hides ineligible blocks
+and retains stored review warnings without implying clearance.
+Migration `editorial/0005_review_lineage.py` adds review and allowance
+records, independent review-input and generation/round uniqueness,
+immutability and replacement-lineage constraints; no historical backfill.
+The populated reversal pin preserves manuscripts while removing the
+review lineage schema. Exact SQLSTATE and constraint-name pins exercise
+the independent constraints. Review-before-eligibility avoids a circular
+dependency.
+
+## ADR-0062 — PR-18: bounded revision and authenticated recovery
+
+*Status: accepted design; implemented at `6490154c`; merge gate pending.*
+
+**Context.** Repeated delivery, a lost acquisition or a rejected
+review must not expand the automatic revision budget or create new
+logical payments.
+
+**Decision.** One automatic rewrite round per generation lineage
+(RR1), with the existing default of two attempts per logical call
+including bounded repair. Reserve the unique generation/round allowance
+transactionally before enqueueing; its immutable writing identity is
+reused on retries. Preflight the complete writing batch and prospective
+replacement review before purchasing unpaid work. Re-review every
+replacement. Clear review, unchanged content, repeated unresolved issues
+or exhaustion end the loop; remaining critical findings are an explicit
+blocker. No automatic human or PDF approval.
+
+Use trip-before-job fences, oldest equivalent unfinished work and
+lease-scoped running-before serialization. Record pending request
+identity before payment. Commit the authenticated review checkpoint
+before publication; on recovery revalidate logical input, actual request
+fingerprint, response digest, successful call and acceptance under the
+historical admission limits. Admission-only ceilings are not payment
+identities. Hold the predecessor acquisition through the successor
+allocation and durable link commit. Recover committed links by
+authenticating the historical parent and allocated successor, including
+when the successor has published before the predecessor finishes.
+
+**Consequences.** A checkpoint survives expiry during publication;
+a former acquisition cannot allocate another paid-capable successor.
+An accepted settlement lost before its checkpoint pauses as
+`result_accepted`: a digest cannot reconstruct the answer, and explicit
+`budget_accept` plus resume is necessary to authorize another attempt
+within the cap. No automatic repayment or cancellation of dispatched
+transport. The conservative byte envelope is not a provider measurement.
+The scripted runner regressions exercise false settlement substitution,
+reclaim, races, lifecycle fences, shared protected coverage and bounded
+revision. Model detection ability and literary success are not proven.
+
+## ADR-0063 — PR-18: generation receipts and durable fenced transitions
+
+*Status: accepted design; implemented at `6490154c`; merge gate pending.*
+
+**Context.** Generation crosses several durable jobs; a worker death
+between stages or a repeated consent click must not duplicate accepted
+work or reset a spent round.
+
+**Decision.** One generation row per trip/revision/corpus generation.
+After owner checks, use the existing receipt-first `trips.answer_request`
+pattern for explicit consent and generation. Interview closure is
+explicit; check pending protected extraction and pin the snapshot in
+the same trip transaction as the first plan allocation and receipt.
+The reconciler advances the persisted plan, writing, review, rewrite,
+re-review and ready states; allocation and link commit together.
+Authenticate the accepted predecessor and the durable D successor
+link even before a predecessor's terminal result is recorded. Keep
+cancellation, budget pause and job retry on the existing stage.
+A retryable allocation boundary preserves the predecessor and the
+allowance; capacity restoration or a reversible fence failure is
+handled by explicit boundary retry, not restarting paid work.
+Permanent supersession by a distinct newer manuscript under the same
+fence is terminal stale; refuse same-fence generation and ineffective
+restart controls. Changed material permits a fresh pinned lineage.
+Reconciliation tolerates deletion racing the trip lock.
+
+**Consequences.** Migration `editorial/0006_generation.py` adds the
+generation row and version-bound acknowledgement fields, with a
+populated reverse/forward test and no backfill. POST generate and GET
+publication accept both URL forms without redirects; mutation receipts,
+owner authorization and CSRF are preserved. Status GET never allocates
+work. The owner UI offers consent, bounded-backoff progress, retry of
+only the failed step or allocation, and escaped current/archival
+preview. Tests exercise every successor boundary, concurrent keys,
+capacity recovery, permanent supersession, deletion and read-only
+status; the final-head results belong to the merge gate.
+
+## ADR-0064 — PR-18: acknowledgement is not proof approval
+
+*Status: accepted design; implemented at `6490154c`; merge gate pending.*
+
+**Context.** A structurally clear review allows a manuscript to be
+read and acknowledged, but does not establish factual truth or artistic
+quality, much less approve an unrendered proof.
+
+**Decision.** Store acknowledgement only after explicit owner action,
+current revision and exact clear reviewed manuscript/version identity
+checks under the generation fence. Bind it to the accepted review,
+not merely a trip or job. Use receipt-first idempotency, session
+authentication and CSRF for both URL forms. A replacement or stale
+input invalidates current acknowledgement; a replay of the historical
+receipt does not confer current approval. Distinguish manuscript readiness,
+warnings and ordered manuscript sections from PDF generation, page
+ordering, art/print checks and PDF-proof approval.
+
+**Consequences.** No model self-certification or PDF approval is
+created by manuscript review or acknowledgement. Independent owner/CSRF
+and stale-version tests pin the mutation. The actual book, rendered
+pages and proof approval belong to later PRs. AC14 real/manual
+semantic QA and the human G4 rubric remain separate gates; G1 live L5
+and G2 real-trip evidence are not run here. See PROGRESS.md for the
+separate targeted counts, exact-head CI evidence and outstanding
+verification. Reservations ADR-0053/0054/0055 remain untouched.
