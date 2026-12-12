@@ -6,21 +6,33 @@ Offline synthetic evidence tests, not a verdict on generated literary quality.
 import hashlib
 import json
 from copy import deepcopy
-from dataclasses import replace
+from dataclasses import asdict, replace
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
 from tests import handoff
+from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
+from tests.l2 import runs_the_handler
 from tests.test_gateway_completer import SNAPSHOT, Guard, Scripted
 from tests.test_gateway_transport import answer
-from tests.test_l5_plan_prompt import HIDDEN, INJECTION, frozen, request_size
+from tests.test_interview_kit import book as book
+from tests.test_interview_kit import models_in_settings as models_in_settings
+from tests.test_l5_plan_persistence import prepared as prepared
+from tests.test_l5_plan_persistence import ready
+from tests.test_l5_plan_prompt import HIDDEN, INJECTION, request_size
+from tests.test_l5_plan_prompt import frozen as plan_snapshot
+from travelbook.catalog import registry
 from travelbook.contracts import loader
 from travelbook.core.errors import ApiError
-from travelbook.editorial import l5_write
+from travelbook.editorial import l5_validation, l5_write, plans
 from travelbook.gateway import runtime
+from travelbook.gateway.budget import BudgetGuard, Caps
 from travelbook.gateway.completer import logical_key, make_completer
-from travelbook.gateway.models import ModelCall
+from travelbook.gateway.models import BudgetLedger, ModelCall
+from travelbook.gateway.transport import TransportError, Usage
+from travelbook.jobs.models import Job
 
 
 @pytest.fixture
@@ -28,6 +40,17 @@ def budget(settings):
     settings.MODEL_CONFIG_PATH = SNAPSHOT
     settings.RUNWARE_MODEL_L5 = "deepseek:v4@flash"
     return runtime.text_budget("l5_write")
+
+
+def frozen(count=1):
+    """Unprotected synthetic corpus for isolated assembly cases."""
+    kept = plan_snapshot(count)
+    kept.document["protected_refs"] = []
+    kept.document["component_capabilities"] = {
+        name: {**asdict(entry), "slot_roles": list(entry.slot_roles)}
+        for name, entry in registry.entries().items()
+    }
+    return kept
 
 
 def unit(local_id, source, *, empty=False):
@@ -44,8 +67,8 @@ def unit(local_id, source, *, empty=False):
         if empty
         else [
             {
-                "local_id": "prose",
-                "type": "T05",
+                "local_id": f"{local_id}_prose",
+                "type": "T07",
                 "role": "story",
                 "subject_ref": source,
                 "scope_ref": f"unit:{local_id}",
@@ -58,7 +81,7 @@ def unit(local_id, source, *, empty=False):
 
 
 def plan(kept, *units):
-    return SimpleNamespace(
+    accepted = SimpleNamespace(
         pk="plan-1",
         input_hash="e" * 64,
         snapshot=kept,
@@ -71,6 +94,8 @@ def plan(kept, *units):
             "exclusions": [],
         },
     )
+    assert l5_validation.problems(kept, accepted.document) == []
+    return accepted
 
 
 def add_row(kept, section, row):
@@ -117,7 +142,7 @@ def output(local_id, text="A stone.", source="asset:p0"):
         "unit_ref": f"unit:{local_id}",
         "blocks": [
             {
-                "spec_local_id": "prose",
+                "spec_local_id": f"{local_id}_prose",
                 "text": text,
                 "source_refs": [source],
                 "visual_links": [],
@@ -191,12 +216,121 @@ def test_relevant_originals_manifest_and_neighbors(budget):
     assert not prepared[1].ready
 
 
+@pytest.mark.parametrize(
+    "route,expected",
+    [
+        ("direct", {"answer:direct"}),
+        ("memory", {"memory:route", "answer:memory"}),
+        ("claim", {"claim:route", "answer:claim"}),
+        ("evidence", {"claim:edge", "answer:evidence"}),
+        ("topic_link", {"topic:left", "topic:right", "answer:direct", "answer:link"}),
+    ],
+)
+def test_independent_dependency_routes(budget, route, expected):
+    kept = frozen()
+    for name in ("direct", "memory", "claim", "evidence", "link", "unrelated"):
+        add_row(
+            kept,
+            "raw_answers",
+            {"ref": f"answer:{name}", "selectable": True, "original_text": f"Words of {name}."},
+        )
+    for name in ("left", "right", "other"):
+        add_row(kept, "topics", {"ref": f"topic:{name}"})
+    add_row(
+        kept,
+        "memories",
+        {"ref": "memory:route", "original_answer_refs": ["answer:memory"]},
+    )
+    add_row(
+        kept,
+        "claims",
+        {"ref": "claim:route", "source_refs": ["answer:claim"]},
+    )
+    add_row(
+        kept,
+        "claims",
+        {
+            "ref": "claim:edge",
+            "source_refs": [],
+            "evidence": [{"evidence_id": "edge", "source_ref": "answer:evidence"}],
+        },
+    )
+    kept.document["evidence_targets"]["edge"] = "claim:edge"
+    kept.document["evidence_content_hashes"]["edge"] = "b" * 64
+    for name, right, source in (
+        ("relevant", "right", "link"),
+        ("unrelated", "other", "unrelated"),
+    ):
+        link = {
+            "ref": f"relation:{name}",
+            "left_ref": "topic:left",
+            "right_ref": f"topic:{right}",
+            "source_refs": [f"answer:{source}"],
+        }
+        kept.document["topic_links"].append(link)
+        kept.document["topic_link_hashes"][link["ref"]] = "a" * 64
+    source = {
+        "direct": "answer:direct",
+        "memory": "memory:route",
+        "claim": "claim:route",
+        "evidence": "claim:edge",
+        "topic_link": "answer:direct",
+    }[route]
+    selected = unit("route", source)
+    if route == "topic_link":
+        selected["scope_ref"] = "topic:left"
+        selected["texts"][0]["subject_ref"] = "topic:right"
+    accepted = plan(kept, selected)
+    built = l5_write.preflight(accepted, budget=budget)[0].prompt
+    material = json.loads(built.user)
+    assert set(material["manifest"]["unit_sources"]) == expected
+    assert {row["ref"] for row in material["raw_answers"]} == {
+        ref for ref in expected if ref.startswith("answer:")
+    }
+    assert material["manifest"]["unit_evidence"] == (["edge"] if route == "evidence" else [])
+    assert [row["ref"] for row in material["topic_links"]] == (
+        ["relation:relevant"] if route == "topic_link" else []
+    )
+    assert material["manifest"]["unit_topic_links"] == (
+        ["relation:relevant"] if route == "topic_link" else []
+    )
+    assert HIDDEN not in built.user
+
+
+@pytest.mark.django_db(transaction=True)
+@runs_the_handler
+def test_assembly_from_persisted_accepted_plan(prepared, budget):
+    trip, kept, document = prepared
+    job, identity, _ = ready(prepared)
+    accepted = plans.apply_checkpoint(job, identity)
+    assert plans.current(trip).pk == accepted.pk
+    assert l5_validation.problems(kept, document) == []
+    with plans.consumption_guard(trip, accepted.pk) as pinned:
+        before = ModelCall.objects.count()
+        assembled = l5_write.preflight(pinned, budget=budget)
+        assert ModelCall.objects.count() == before
+    assert [item.unit_ref for item in assembled] == ["unit:z_story", "unit:a_photo"]
+    material = json.loads(assembled[0].prompt.user)
+    assert material["global_plan"] == accepted.document
+    assert material["request_identity"]["plan_id"] == str(accepted.pk)
+    assert material["request_identity"]["plan_input_hash"] == accepted.input_hash
+    assert material["manifest"]["snapshot"]["digest"] == kept.digest
+    assert material["unit"] == accepted.units.get(position=0).document
+    answer_ref = document["units"][0]["texts"][0]["source_refs"][0]
+    originals = {row["ref"]: row["original_text"] for row in material["raw_answers"]}
+    assert originals[answer_ref] == "A synthetic recollection of waiting."
+    assert assembled[1].empty_record["model_call_ids"] == []
+    assert assembled[1].prompt is None
+    assert assembled[1].position == accepted.units.get(position=1).position
+
+
 @pytest.mark.parametrize("source", ["answer:old", "answer:missing"])
 def test_required_original_cannot_disappear(budget, source):
     kept = original_chain()
+    accepted = plan(kept, unit("story", "memory:story"))
     kept.document["claims"][0]["source_refs"] = [source]
     with pytest.raises(ApiError) as caught:
-        l5_write.preflight(plan(kept, unit("story", "memory:story")), budget=budget)
+        l5_write.preflight(accepted, budget=budget)
     assert caught.value.status == 409
     assert HIDDEN not in str(caught.value)
 
@@ -225,6 +359,32 @@ def test_unit_motif_history_rebuilt_from_accepted_prefix(budget):
     assert request_size(unused[1].prompt, format_=l5_write.REQUEST_FORMAT) == request_size(
         before[1].prompt, format_=l5_write.REQUEST_FORMAT
     )
+
+
+def test_payment_ready_excludes_completed_and_unready_units(budget):
+    accepted = plan(
+        frozen(),
+        unit("first", "asset:p0"),
+        unit("empty", "asset:p0", empty=True),
+        unit("second", "asset:p0"),
+        unit("third", "asset:p0"),
+    )
+    before = l5_write.preflight(accepted, budget=budget)
+    assert [(item.ready, item.completed, item.payment_ready) for item in before] == [
+        (True, False, True),
+        (True, True, False),
+        (False, False, False),
+        (False, False, False),
+    ]
+    after = l5_write.preflight(
+        accepted, budget=budget, accepted_outputs={"unit:first": output("first")}
+    )
+    assert [(item.ready, item.completed, item.payment_ready) for item in after] == [
+        (True, True, False),
+        (True, True, False),
+        (True, False, True),
+        (False, False, False),
+    ]
 
 
 @pytest.mark.django_db
@@ -289,6 +449,70 @@ def test_distinct_unit_identity_in_actual_gateway_ledger(budget):
     assert ModelCall.objects.get(pk=a.model_call_id).request_fingerprint == key(first)
     assert ModelCall.objects.get(pk=b.model_call_id).request_fingerprint == key(second)
     assert [request.fingerprint for request in scripted.requests] == [key(first), key(second)]
+
+
+@pytest.mark.django_db
+def test_job_scoped_attempt_identity_and_retry_dedup(budget, trip, settings):
+    settings.MAX_LLM_ATTEMPTS = 2
+    accepted = plan(frozen(), unit("first", "asset:p0"))
+    built = l5_write.preflight(accepted, budget=budget)[0].prompt
+    jobs = [
+        Job.objects.create(
+            trip=trip,
+            revision=trip.current_revision,
+            operation="l5_write",
+            input_hash=char * 64,
+            max_attempts=3,
+        )
+        for char in ("a", "b")
+    ]
+    good = json.dumps(output("first"))
+    script = Scripted(
+        answer("not JSON", usage=Usage(1000, 200)),
+        TransportError("overloaded", retry_after=5.0),
+        answer(good, usage=Usage(1000, 200)),
+        answer(good, usage=Usage(1000, 200)),
+    )
+    guard = BudgetGuard(
+        caps=Caps(
+            project_usd=Decimal("1.00"),
+            development_usd=None,
+            max_calls=None,
+            max_tokens=None,
+            stage_usd=None,
+        )
+    )
+    complete = make_completer(transport=script, guard=guard)
+    with l5_write.request_frame():
+        with pytest.raises(ApiError) as refused:
+            complete(built, trip=trip, job=jobs[0], schema="l5_write")
+        assert refused.value.code == "provider_overloaded"
+        first = complete(built, trip=trip, job=jobs[0], schema="l5_write")
+        other = complete(built, trip=trip, job=jobs[1], schema="l5_write")
+        with pytest.raises(ApiError) as duplicate:
+            complete(built, trip=trip, job=jobs[0], schema="l5_write")
+        assert duplicate.value.code == "result_accepted"
+    rows = ModelCall.objects.filter(operation="l5_write")
+    key = logical_key(
+        built,
+        schema="l5_write",
+        model=budget.model,
+        bound=budget.output_tokens,
+        response_format=l5_write.REQUEST_FORMAT,
+    )
+    assert set(rows.values_list("job_id", "request_fingerprint")) == {
+        (jobs[0].pk, key),
+        (jobs[1].pk, key),
+    }
+    attempts = rows.filter(job=jobs[0]).order_by("created_at").values_list("attempt", flat=True)
+    assert list(attempts) == [1, 2, 2]
+    assert rows.get(pk=first.model_call_id).attempt == 2
+    assert rows.get(pk=other.model_call_id).attempt == 1
+    assert rows.count() == len(script.requests) == 4
+    ledger = BudgetLedger.objects.get()
+    assert ledger.logical_calls == 2
+    # The overload is also a reservation, though not a sent attempt.
+    assert ledger.paid_attempts == 4
 
 
 def test_empty_units_keep_positions_without_fake_provenance(budget):

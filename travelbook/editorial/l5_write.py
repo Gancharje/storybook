@@ -2,7 +2,7 @@
 
 This is the host-side, read-only part of writing. The runner must revalidate
 accepted outputs before supplying them here, retain the pinned request on
-reclaim, and call only ready nonempty units. There is no transport here.
+reclaim, and call only payment-ready units. There is no transport here.
 """
 
 import hashlib
@@ -36,10 +36,21 @@ def system_prompt() -> str:
 
 @dataclass(frozen=True, slots=True)
 class PreparedUnit:
+    """Ready means predecessors are complete (empty units need no predecessors).
+
+    Completed units can still carry their request for provenance checks, but
+    only payment_ready identifies a pending unit eligible for a call.
+    """
+
     position: int
     unit_ref: str
     prompt: Prompt | None
     ready: bool
+    completed: bool
+
+    @property
+    def payment_ready(self) -> bool:
+        return self.ready and not self.completed and self.prompt is not None
 
     @property
     def empty_record(self):
@@ -72,6 +83,9 @@ class _Relevant:
     or one of its details brings that photo's accepted L1 description and
     details. A topic supplies its summary and membership refs, not every
     original in the topic unless another selected dependency requires it.
+    A topic link is relevant when both endpoints are selected; its original
+    sources are required, but a link to an unselected topic does not expand
+    the unit merely because one endpoint happens to be selected.
     """
 
     def __init__(self, context, units):
@@ -135,15 +149,25 @@ class _Relevant:
         if supplied := self.context["trip_context"]:
             pending.extend((*supplied["answer_refs"], *supplied["claim_refs"]))
         selected = set()
-        while pending:
-            ref = pending.pop()
-            if ref in selected or ref in self.local_units or ref == CONTEXT:
-                continue
-            _require(ref in self.rows)
-            selected.add(ref)
-            pending.extend(self.photo_group.get(ref, ()))
-            pending.extend(self._dependencies(self.rows[ref]))
-        return selected
+        while True:
+            while pending:
+                ref = pending.pop()
+                if ref in selected or ref in self.local_units or ref == CONTEXT:
+                    continue
+                _require(ref in self.rows)
+                selected.add(ref)
+                pending.extend(self.photo_group.get(ref, ()))
+                pending.extend(self._dependencies(self.rows[ref]))
+            eligible = selected | {CONTEXT}
+            pending = [
+                ref
+                for link in self.context["topic_links"]
+                if {link["left_ref"], link["right_ref"]} <= eligible
+                for ref in link["source_refs"]
+                if ref not in eligible
+            ]
+            if not pending:
+                return selected
 
     def material(self, unit):
         selected = self.select(unit)
@@ -251,7 +275,7 @@ def preflight(
     exactly four ASCII bytes, including in the escaped request body; thus the
     first preflight accounts for the complete eventual serialized request,
     not an estimate of unknown-length prose. Rebuild before each call and
-    require ready=True; the eventual request has the same preflight size.
+    require payment_ready=True; the eventual request has the same preflight size.
     """
     units = plan.document["units"]
     _require(bool(units) and all(valid_id(unit["local_id"]) for unit in units))
@@ -271,11 +295,11 @@ def preflight(
         if not unit["texts"]:
             expected = {"unit_ref": ref, "blocks": []}
             _require(ref not in outputs or outputs[ref] == expected)
-            prepared.append(PreparedUnit(position, ref, None, True))
+            prepared.append(PreparedUnit(position, ref, None, True, True))
             state = "none"
         else:
             built = _prompt(plan, position, relevant, history, budget)
-            prepared.append(PreparedUnit(position, ref, built, ready))
+            prepared.append(PreparedUnit(position, ref, built, ready, ref in outputs))
             if ref in outputs:
                 output = outputs[ref]
                 _require(ready and output["unit_ref"] == ref)
