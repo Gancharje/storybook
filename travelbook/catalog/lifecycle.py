@@ -21,8 +21,8 @@ from travelbook.catalog.models import (
     ReviewStatus,
 )
 from travelbook.core import provenance
-from travelbook.core.errors import conflict, not_found, unprocessable
-from travelbook.core.storage import LocalStorage
+from travelbook.core.errors import ApiError, conflict, not_found, unprocessable
+from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.core.text import unstorable
 from travelbook.trips import corpus as trip_corpus
 from travelbook.trips import services as trips
@@ -261,6 +261,92 @@ def _identity(trip, request, origin, production_version, configuration_hash, evi
         production_version=production_version,
         configuration_hash=configuration_hash,
     )
+
+
+def current_production(trip, kind, ident, authenticate):
+    """Authenticate actual content and its CURRENT identity through the evidence owner.
+
+    Internal read under the caller's trip lock. The callback validates the
+    dependency's own specification, not that of the downstream request, and
+    carries the dependency traversal's ancestor fence. No legacy row can
+    substitute for the latest ready attempt.
+    """
+    def unavailable():
+        return unprocessable(
+            "component_unavailable", "The dependent production is no longer valid."
+        )
+
+    revision = trips.revision_in_force(trip)
+    rows = Component.objects.select_related("request__revision").filter(
+        request__trip_id=trip.pk, request__revision_id=revision.pk,
+        request__status=RequestStatus.READY, request__activation__isnull=True,
+        active=True,
+    ).exclude(review_status=ReviewStatus.REJECTED)
+    if kind == "request":
+        component = rows.filter(request_id=ident).first()
+    elif kind == "component":
+        component = rows.filter(pk=ident).first()
+    else:
+        raise unavailable()
+    if component is None:
+        raise unavailable()
+    request = component.request
+    latest = _last(request)
+    if latest is None or latest.after != RequestStatus.READY or latest.attempt_id is None:
+        raise unavailable()
+    record = ProductionRecord.objects.select_related("attempt").filter(
+        component=component, attempt_id=latest.attempt_id,
+        attempt__request=request, attempt__after=RequestStatus.QUEUED,
+    ).first()
+    if (
+        record is None or record.cache_key != record.attempt.admitted_key
+        or component.type != request.type or component.role != request.role
+        or component.subject_ref != request.subject_ref
+        or not capabilities.allows_origin(request.type, component.origin)
+        or provenance.problems(component.provenance)
+        or component.provenance.get("producer") != request.producer
+    ):
+        raise unavailable()
+    if component.origin == Origin.TEXT:
+        data = component.text
+        if (
+            services.text_problems(data) or data != request.payload.get("text")
+            or services.hash_text(data) != component.content_hash
+        ):
+            raise unavailable()
+    else:
+        key = component.file_key
+        try:
+            if not key_belongs_to(key, trip.pk) or parse_key(key)[1] != "art":
+                raise unavailable()
+            with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as stored:
+                data = stored.read()
+            if hashlib.sha256(data).hexdigest() != component.content_hash:
+                raise unavailable()
+            _, geometry = _measure(data, request.type)
+            if geometry != component.geometry:
+                raise unavailable()
+        except (OSError, InvalidKey, ApiError) as error:
+            raise unavailable() from error
+    hashes = authenticate(request, component.origin, data)
+    try:
+        current_key = _identity(
+            trip, request, component.origin, record.production_version,
+            record.configuration_hash, hashes,
+        )
+    except ValueError:
+        raise unavailable() from None
+    if current_key != record.cache_key:
+        raise unavailable()
+    return request, {
+        "content_hash": component.content_hash,
+        "origin": component.origin,
+        "geometry": component.geometry,
+        "provenance": component.provenance,
+        "cache_key": record.cache_key,
+        "production_version": record.production_version,
+        "configuration_hash": record.configuration_hash,
+    }
 
 
 def complete(

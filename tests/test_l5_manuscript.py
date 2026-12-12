@@ -725,24 +725,55 @@ def test_catalog_dependency_change_invalidates_actual_snapshot_and_plan(writing_
     assert snapshot.project(trip)["source_index"][selected]["status"] == "diagnostic"
 
 
-def test_materialization_keeps_l5_review_gate_and_legacy_distinction(writing_job):
+@pytest.mark.parametrize("invalidate_before_completion", [False, True])
+def test_materialization_keeps_l5_review_gate_and_legacy_distinction(
+    writing_job, invalidate_before_completion
+):
     trip, kept, plan = writing_job
     job, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(job, identity)
     component = manuscript.blocks.get().component
     request = component.request
+    rev = plan.revision
     with pytest.raises(ApiError) as caught:
-        knowledge_services.materialization_evidence(
-            trip, request.pk, "text", expected_revision=plan.revision
-        )
+        knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
     assert caught.value.code == "component_unavailable"
     reviewed(manuscript)
-    assert knowledge_services.materialization_evidence(
-        trip, request.pk, "text", expected_revision=plan.revision
-    )
+    hashes = knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
+    assert hashes
     assert not ProductionRecord.objects.filter(component=component).exists()
-    assert refs.resolve(
-        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
-    ).ok
+    assert refs.resolve(trip.pk, refs.Ref("component", str(component.pk)), revision=rev).ok
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=rev)
+    inputs = {
+        "origin": "text", "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64, "evidence_hashes": hashes,
+    }
+    attempt = lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
+    )
+
+    def complete():
+        return lifecycle.complete(
+            trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
+            data=component.text, provenance_value=component.provenance, **inputs,
+        )
+
+    if not invalidate_before_completion:
+        assert complete().pk == component.pk
+        request.refresh_from_db()
+        assert request.status == "ready"
+        assert ProductionRecord.objects.get(component=component).attempt_id == attempt.pk
+    Component.objects.filter(pk=component.pk).update(review_status="rejected")
+    assert not refs.resolve(trip.pk, refs.Ref("component", str(component.pk)), revision=rev).ok
+    with pytest.raises(ApiError) as caught:
+        knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
+    assert caught.value.code == "component_unavailable"
+    if invalidate_before_completion:
+        with pytest.raises(ApiError) as caught:
+            complete()
+        assert caught.value.code == "component_unavailable"
+        assert not ProductionRecord.objects.filter(component=component).exists()
+        request.refresh_from_db()
+        assert request.status == "queued"
     assert snapshot.current(trip).pk == kept.pk
     assert plans.current(trip).pk == plan.pk

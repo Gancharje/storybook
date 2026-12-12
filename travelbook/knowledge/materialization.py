@@ -16,9 +16,8 @@ import json
 import re
 from uuid import UUID
 
-from travelbook.catalog import capabilities
+from travelbook.catalog import capabilities, lifecycle
 from travelbook.catalog.corpus import payload_refs
-from travelbook.catalog.models import Component, ComponentRequest, ProductionRecord, RequestStatus
 from travelbook.core.errors import unprocessable
 from travelbook.core.refs import RESERVED, Ref, resolve
 from travelbook.knowledge import services
@@ -29,7 +28,7 @@ from travelbook.knowledge.models import (
     Observation,
     PhotoAnalysis,
 )
-from travelbook.trips.models import Asset
+from travelbook.trips import services as trips
 
 _graph_reader = None
 _SHA = re.compile(r"[0-9a-f]{64}")
@@ -102,7 +101,7 @@ def _specification(request):
 
 
 class _Evidence:
-    def __init__(self, trip, request, graph):
+    def __init__(self, trip, request, graph, ancestors):
         self.trip = trip
         self.request = request
         self.revision = trip.current_revision
@@ -118,6 +117,7 @@ class _Evidence:
         self.root = f"request:{request.pk}"
         self.hashes = {}
         self.visiting = {self.root}
+        self.ancestors = ancestors | {self.root}
         self.proofs = []
 
     def record(self, value):
@@ -129,30 +129,16 @@ class _Evidence:
     def edges(self, target):
         return self.by_target.get(target, [])
 
-    def _production(self, component):
-        request = component.request
-        latest = request.events.order_by("-sequence").first()
-        _require(
-            request.status == RequestStatus.READY
-            and component.active
-            and component.review_status != "rejected"
-            and latest is not None
-            and latest.after == RequestStatus.READY,
-            "A referenced component has no current validated production.",
-        )
-        record = ProductionRecord.objects.filter(
-            component=component, attempt_id=latest.attempt_id
-        ).first()
-        _require(record is not None, "Legacy component readability is not readiness.")
-        return {
-            "content_hash": component.content_hash,
-            "origin": component.origin,
-            "geometry": component.geometry,
-            "provenance": component.provenance,
-            "cache_key": record.cache_key,
-            "production_version": record.production_version,
-            "configuration_hash": record.configuration_hash,
-        }
+    def _production(self, ident):
+        ref = Ref.parse(ident)
+
+        def authenticate(request, origin, data):
+            return checked_hashes(
+                self.trip, request, origin, data=data,
+                graph=self.graph, ancestors=self.ancestors,
+            )
+
+        return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate)
 
     def visit(self, value):
         ident = _ref(value)
@@ -166,7 +152,12 @@ class _Evidence:
         record = self.record(ident)
         self.visiting.add(ident)
         row = self.rows.get(ident)
-        if row is not None:
+        kind = Ref.parse(ident).kind
+        if kind in ("request", "component"):
+            request, production = self._production(ident)
+            row = {"request": _specification(request), "production": production}
+            dependencies = _request_refs(request)
+        elif row is not None:
             _require(ident not in self.issues, "A required evidence record is no longer current.")
             dependencies = list(row["_requires"])
             if isinstance(record, Claim):
@@ -175,16 +166,25 @@ class _Evidence:
                     and services._same_value(row["value"], record.value),
                     "A claim is uncertain or its original value was corrected.",
                 )
+                if record.scope_ref.startswith("memory:"):
+                    _require(
+                        self.factual_member(record.subject_ref, record.scope_ref)
+                        and all(
+                            self.factual_member(source, record.scope_ref)
+                            for source in record.source_refs
+                        )
+                        and all(
+                            self.factual_member(edge["source_ref"], record.scope_ref)
+                            for edge in self.edges(ident)
+                        ),
+                        "Context photographs cannot substantiate episode-specific claims.",
+                    )
             if isinstance(record, (ObjectCandidate, Observation)):
                 _require(record.certainty == Certainty.VISIBLE, "The visual evidence is uncertain.")
-            if isinstance(record, Asset):
+            if kind == "asset":
                 _require(
-                    record.active
-                    and record.status == "ready"
-                    and record.width > 0
-                    and record.height > 0
-                    and _SHA.fullmatch(record.content_hash),
-                    "The original photo is unavailable.",
+                    trips.verified_original(self.trip, Ref.parse(ident).id) is not None,
+                    "The original photo is missing or its bytes differ.",
                 )
                 # The accepted analysis has an intentional back-reference to
                 # its photo, not a user-authored dependency cycle. Bind it
@@ -192,14 +192,7 @@ class _Evidence:
                 analyses = [self.rows[ref] for ref in dependencies if ref.startswith("analysis:")]
                 dependencies = [ref for ref in dependencies if not ref.startswith("analysis:")]
                 row = {"photo": row, "accepted_analyses": analyses}
-            if isinstance(record, ComponentRequest):
-                component = Component.objects.filter(request=record).first()
-                _require(component is not None, "A request is not actual content.")
-                row = {"request": row, "production": self._production(component)}
-        elif isinstance(record, Component):
-            row = self._production(record)
-            dependencies = _request_refs(record.request)
-        elif Ref.parse(ident).kind == "unit":
+        elif kind == "unit":
             # The editorial resolver has already checked the current plan.
             row = record.document
             dependencies = [row["scope_ref"], *row["source_refs"]]
@@ -305,6 +298,45 @@ class _Evidence:
             )
         return False
 
+    def factual_member(self, subject, scope, seen=frozenset()):
+        """Memory context is illustrative, including its derived details.
+
+        Re-check nested claims rather than letting a claim's own scope label
+        launder a contextual photo into evidence of the event.
+        """
+        if not scope.startswith("memory:"):
+            return self.scope_member(subject, scope)
+        subject = _ref(subject)
+        if subject == scope:
+            return True
+        if subject in seen:
+            return False
+        memory = self.rows.get(scope, {})
+        member = self.rows.get(subject, {})
+        events = set(memory.get("event_asset_ids", []))
+        if subject.startswith("asset:"):
+            return subject in events
+        if subject.startswith(("object:", "observation:")):
+            return member.get("asset_ref") in events
+        if subject.startswith("claim:"):
+            if not self.scope_member(subject, scope):
+                return False
+            sources = [
+                *member.get("source_refs", []),
+                *(edge["source_ref"] for edge in self.edges(subject)),
+            ]
+            return bool(sources) and all(
+                self.factual_member(source, scope, seen | {subject})
+                for source in sources
+            )
+        if subject.startswith("answer:"):
+            if member.get("context_ref") and not member.get("original_text"):
+                return False
+            return subject in memory.get("original_answer_refs", []) or (
+                self.scope_member(subject, scope) and bool(member.get("original_text"))
+            )
+        return False
+
     def claim(self, ident, *, predicate=None, multiple_subjects=False, confirmed=False):
         ident = _ref(ident)
         self.visit(ident)
@@ -317,14 +349,14 @@ class _Evidence:
                 or (
                     multiple_subjects
                     and self.request.subject_ref == self.request.scope_ref
-                    and self.scope_member(record.subject_ref, record.scope_ref)
+                    and self.factual_member(record.subject_ref, record.scope_ref)
                 )
             ),
             "The claim's subject or scope is incompatible with the request.",
         )
         _require(predicate is None or record.predicate == predicate, "The claim predicate differs.")
         _require(
-            all(self.scope_member(source, record.scope_ref) for source in record.source_refs),
+            all(self.factual_member(source, record.scope_ref) for source in record.source_refs),
             "The claim's sources are outside its scope.",
         )
         if confirmed:
@@ -343,7 +375,8 @@ class _Evidence:
     def asset(self, ident):
         self.visit(ident)
         record = self.record(ident)
-        _require(isinstance(record, Asset), "A real original asset is required.")
+        _require(Ref.parse(ident).kind == "asset" and record is not None,
+                 "A real original asset is required.")
         _require(
             self.scope_member(ident, self.request.scope_ref),
             "The asset is not in the request scope.",
@@ -787,11 +820,11 @@ class _Evidence:
         return dict(sorted(self.hashes.items()))
 
 
-def checked_hashes(trip, request, origin, *, data=None):
+def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=frozenset()):
     """Authenticate canonical evidence and its transitive content under the trip fence."""
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     _require(
-        request.status != RequestStatus.EXCLUDED and request.activation is None,
+        request.status != "excluded" and request.activation is None,
         "An excluded or conditional request is not materializable.",
     )
     _require(capabilities.allows_origin(request.type, origin), "The origin is not permitted.")
@@ -808,8 +841,13 @@ def checked_hashes(trip, request, origin, *, data=None):
         ),
         "The persisted request does not satisfy its evidence contract.",
     )
-    graph = _graph_reader(trip)
-    evidence = _Evidence(trip, request, graph)
+    _require(
+        f"request:{request.pk}" not in ancestors,
+        "Materialization evidence contains a production dependency cycle.",
+    )
+    if graph is None:
+        graph = _graph_reader(trip)
+    evidence = _Evidence(trip, request, graph, ancestors)
     issue = graph["issues"].get(evidence.root)
     _require(
         issue is None or issue == "unresolved_dependency",
@@ -834,9 +872,17 @@ def checked_hashes(trip, request, origin, *, data=None):
     for ref in _request_refs(request):
         evidence.visit(ref)
     if request.producer != "L5":
+        # Photos may illustrate a memory without proving any of its facts.
+        # Claim validation above always uses the factual relation, even
+        # when the request is a visual scene.
+        member = (
+            evidence.scope_member
+            if request.type.startswith("V") or request.type == "I06"
+            else evidence.factual_member
+        )
         _require(
-            evidence.scope_member(request.subject_ref, request.scope_ref)
-            and all(evidence.scope_member(ref, request.scope_ref) for ref in request.source_refs),
+            member(request.subject_ref, request.scope_ref)
+            and all(member(ref, request.scope_ref) for ref in request.source_refs),
             "The request subject or its cited sources are outside the factual scope.",
         )
     if request.type.startswith("V"):

@@ -280,6 +280,13 @@ def create_checked_request(
         )
 
 
+def request_for_materialization(trip, request_id, revision):
+    """Read the local request at the caller's locked revision."""
+    return ComponentRequest.objects.filter(
+        pk=request_id, trip_id=trip.pk, revision_id=revision.pk
+    ).first()
+
+
 def text_problems(text: object) -> list[str]:
     """What is wrong with the text of a component, by the one rule of a
     storable text (``contracts.checks.unstorable``)."""
@@ -340,6 +347,7 @@ __all__ = [
     "create_checked_request",
     "create_request",
     "hash_text",
+    "request_for_materialization",
     "request_problems",
     "text_problems",
 ]

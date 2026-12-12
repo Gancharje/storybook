@@ -1,9 +1,11 @@
 """Materialization uses current, authenticated evidence, never merely reference syntax."""
 
 import hashlib
+from io import BytesIO
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
@@ -302,13 +304,20 @@ def test_cutout_bbox_is_not_verified_mask(book):
     attempt = lifecycle.transition(
         book.trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
     )
-    with pytest.raises(ApiError):
+    with Image.open(BytesIO(data)) as original:
+        original.putpixel((1, 1), (0, 0, 255, 255))
+        buffer = BytesIO()
+        original.save(buffer, format="PNG")
+    substitute = buffer.getvalue()
+    assert substitute != data
+    assert lifecycle._measure(substitute, "V02")[1]["alpha"]
+    with pytest.raises(ApiError, match="verified artifact"):
         lifecycle.complete(
             book.trip,
             request.pk,
             attempt_id=attempt.pk,
             expected_revision=rev,
-            data=png(),
+            data=substitute,
             provenance_value={"producer": "host"},
             **inputs,
         )
@@ -374,9 +383,41 @@ def test_photo_admission_authenticates_hashes_and_actual_original(book, private_
             expected_revision=rev,
             production_inputs=inputs | {"evidence_hashes": {asset_ref: "a" * 64}},
         )
+    store = LocalStorage(private_media)
+    with store.open(asset.original_key) as original:
+        data = original.read()
+    for substitute in (None, png()):
+        try:
+            if substitute is None:
+                store.delete(asset.original_key)
+            else:
+                store.save_as(asset.original_key, substitute)
+            unavailable(book, request, "document")
+            with pytest.raises(ApiError) as caught:
+                lifecycle.transition(
+                    book.trip, request.pk, "queued", expected_revision=rev,
+                    production_inputs=inputs,
+                )
+            assert caught.value.code == "component_unavailable"
+        finally:
+            store.save_as(asset.original_key, data)
     attempt = lifecycle.transition(
         book.trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
     )
+    for substitute in (None, png()):
+        try:
+            if substitute is None:
+                store.delete(asset.original_key)
+            else:
+                store.save_as(asset.original_key, substitute)
+            with pytest.raises(ApiError) as caught:
+                lifecycle.complete(
+                    book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
+                    data=data, provenance_value={"producer": "host"}, **inputs,
+                )
+            assert caught.value.code == "component_unavailable"
+        finally:
+            store.save_as(asset.original_key, data)
     with pytest.raises(ApiError):
         lifecycle.complete(
             book.trip,
@@ -542,3 +583,95 @@ def test_protected_hero_cannot_be_substituted_or_cropped(book):
     unavailable(book, request, "photo_crop")
     ComponentRequest.objects.filter(pk=request.pk).update(payload={"asset_id": other})
     unavailable(book, request, "document")
+
+
+@pytest.mark.parametrize("dependency_kind", ["request", "component"])
+@pytest.mark.parametrize("change", ["evidence", "missing", "corrupt"])
+def test_dependent_production_reauthenticates_current_evidence_and_file(
+    book, private_media, dependency_kind, change
+):
+    asset_ref = book.uploads[0]
+    asset = book.photos_of()[asset_ref]
+    request = make(book, "V01", "hero", asset_ref, asset_ref, [asset_ref], {"asset_id": asset_ref})
+    rev = book.trip.current_revision
+    inputs = {
+        "origin": "document", "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64, "evidence_hashes": evidence(book, request, "document"),
+    }
+    lifecycle.transition(book.trip, request.pk, "approved", expected_revision=rev)
+    attempt = lifecycle.transition(
+        book.trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
+    )
+    store = LocalStorage(private_media)
+    with store.open(asset.original_key) as original:
+        data = original.read()
+    produced = lifecycle.complete(
+        book.trip, request.pk, attempt_id=attempt.pk, expected_revision=rev,
+        data=data, provenance_value={"producer": "host"}, **inputs,
+    )
+    dependency = ref(dependency_kind, request if dependency_kind == "request" else produced)
+    downstream = make(
+        book, "V01", "hero", asset_ref, asset_ref, [asset_ref], {"asset_id": asset_ref},
+        dependencies=(dependency,),
+    )
+    assert dependency in evidence(book, downstream, "document")
+    generation = book.trip.corpus_generation
+    if change == "evidence":
+        services.append_evidence(
+            book.trip, source_ref=asset_ref, target_ref=ref("request", request),
+            original_data={"fact": "additional verified source detail"},
+            provenance_value={"producer": "host"}, status=Evidence.Status.VERIFIED,
+        )
+        book.trip.refresh_from_db()
+        assert book.trip.current_revision == rev and book.trip.corpus_generation == generation
+        assert evidence(book, request, "document") != inputs["evidence_hashes"]
+    elif change == "missing":
+        store.delete(produced.file_key)
+    else:
+        store.save_as(produced.file_key, png())
+    unavailable(book, downstream, "document")
+
+
+@pytest.mark.parametrize("context_only", [False, True])
+def test_context_photo_is_visual_not_episode_fact(book, context_only):
+    story = book.remember("A first measurement, then a second measurement.")
+    answer = story.original_answer_refs[0]
+    asset = book.uploads[0]
+    memory = services.record_memory(
+        book.trip, summary="Two measurements", answer_refs=[answer], claims=[],
+        topic_refs=[ref("topic", book.topics[0])],
+        event_asset_ids=[] if context_only else [asset],
+        context_asset_ids=[asset] if context_only else [],
+        visual_constraints=[], priority="normal", provenance_value={"producer": "L4"},
+    )
+    scope = ref("memory", memory)
+    records = [
+        services.record_claim(
+            book.trip, subject_ref=scope, scope_ref=scope, predicate="duration",
+            value=value, certainty="observed", source_refs=[asset],
+            provenance_value={"producer": "L4"},
+        )
+        for value in (3, 5)
+    ]
+    for label, record in zip(("first", "second"), records, strict=True):
+        services.append_evidence(
+            book.trip, source_ref=asset, target_ref=ref("claim", record),
+            original_data={
+                "kind": "measurement", "predicate": "duration", "value": record.value,
+                "label": label, "unit": "min", "period": "morning", "basis": "duration",
+            },
+            status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        )
+    request = make(
+        book, "I07", "chart", scope, scope, [answer],
+        {"unit": "min", "period": "morning", "items": [
+            {"label": label, "value": record.value, "claim_ref": ref("claim", record)}
+            for label, record in zip(("first", "second"), records, strict=True)
+        ]},
+    )
+    visual = make(book, "V01", "context", asset, scope, [asset], {"asset_id": asset})
+    assert evidence(book, visual, "document")
+    if context_only:
+        unavailable(book, request)
+    else:
+        assert evidence(book, request)

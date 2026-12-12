@@ -644,6 +644,31 @@ def assets_ready(trip: Trip):
     return trip.assets.filter(active=True, status=AssetStatus.READY).order_by("ordinal")
 
 
+def verified_original(trip: Trip, asset_id):
+    """Read the real original of a ready local asset, authenticating its bytes.
+
+    Internal caller owns authorization and the trip/revision fence. No path
+    is accepted from the caller, and no missing or substituted file counts
+    as evidence merely because its metadata survived.
+    """
+    asset = assets_ready(trip).filter(pk=asset_id).first()
+    if asset is None:
+        return None
+    key = asset.original_key
+    try:
+        if not key_belongs_to(key, trip.pk) or parse_key(key)[1] != "original":
+            return None
+        digest = hashlib.sha256()
+        with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as original:
+            for chunk in iter(lambda: original.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except (OSError, InvalidKey):
+        return None
+    if digest.hexdigest() != asset.content_hash or asset.width < 1 or asset.height < 1:
+        return None
+    return asset
+
+
 def assets_active(trip: Trip):
     """Every photo of the trip that is not removed, whatever its readiness —
     oldest first. The analysis counts a photo that is not ready yet (still

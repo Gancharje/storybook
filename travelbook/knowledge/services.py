@@ -1023,13 +1023,10 @@ def materialization_evidence(trip, request_id, origin, *, expected_revision):
     The caller owns authorization (as for other knowledge services). This
     does not approve, queue, render, or declare a component ready.
     """
-    from travelbook.catalog.models import ComponentRequest
     from travelbook.core.errors import not_found
 
     revision = trips.revision_in_force(trip, expected_revision=expected_revision)
-    request = ComponentRequest.objects.filter(
-        pk=request_id, trip_id=trip.pk, revision_id=revision.pk
-    ).first()
+    request = catalog.request_for_materialization(trip, request_id, revision)
     if request is None:
         raise not_found()
     return _materialization_evidence(trip, request, origin)
