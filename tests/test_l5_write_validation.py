@@ -1,21 +1,24 @@
 """Deterministic writing acceptance over the pinned plan and snapshot."""
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
 
 from tests.test_l5_plan_evaluation import answer, candidate, corpus, memory, photo_request, topic
-from tests.test_l5_plan_validation import text_spec, unit
+from tests.test_l5_plan_validation import add, text_spec, unit
+from tests.test_l5_write_prompt import budget as budget
 from travelbook.contracts import loader
-from travelbook.editorial import l5_validation
+from travelbook.core.errors import ApiError
+from travelbook.editorial import l5_validation, l5_write
 from travelbook.editorial import l5_write_validation as writing
 
 
 def accepted_plan(kept, units):
     document = candidate("Water", "A synthetic trip.", units)
     assert l5_validation.problems(kept, document) == []
-    return SimpleNamespace(snapshot=kept, document=document)
+    return SimpleNamespace(snapshot=kept, document=document, pk="plan-1", input_hash="e" * 64)
 
 
 def block(spec, text, sources, *, exact=False, visuals=()):
@@ -150,8 +153,12 @@ def test_quote_scope_is_not_enlarged_by_editorial_container(quote_plan):
     row["source_refs"].append("answer:street")
     spec = row["texts"][0]
     spec["scope_ref"] = "unit:water"
+    spec["subject_ref"] = "request:water"
     spec["source_refs"].append("answer:street")
+    # The pinned request has an asset scope. Only the water original is anchored there.
+    plan.snapshot.document["raw_answers"][0]["scope_ref"] = "asset:p0"
     assert l5_validation.problems(plan.snapshot, plan.document) == []
+    assert codes(plan, written) == set()
     written["blocks"][0].update(text="The water was still.", source_refs=["answer:street"])
     assert "scope_mismatch" in codes(plan, written)
 
@@ -302,3 +309,160 @@ def test_manuscript_rechecks_shared_protected_coverage():
     assert writing.problems(plan, "unit:other", b) == []
     result = writing.validate_manuscript(plan, [a, b, output("a_hero")])
     assert {problem.code for problem in result.problems} == {"missing_protected"}
+    b["blocks"][0].update(text="I waited.", source_refs=["answer:story"])
+    assert writing.validate_manuscript(plan, [a, b, output("a_hero")]).problems == ()
+
+
+@pytest.mark.parametrize("route", ["memory", "claim"])
+def test_authorized_indirect_originals(quote_plan, budget, route):
+    plan, written = quote_plan
+    kept = plan.snapshot
+    ident = f"{route}:water"
+    if route == "memory":
+        memory(kept, ident, "topic:water", "answer:water", "Still water.")
+    else:
+        add(
+            kept,
+            "claims",
+            {
+                "ref": ident,
+                "scope_ref": "topic:water",
+                "subject_ref": "topic:water",
+                "source_refs": ["answer:water"],
+            },
+        )
+    spec = plan.document["units"][0]["texts"][0]
+    spec["source_refs"] = [ident]
+    plan.document["units"][0]["source_refs"].append(ident)
+    assert l5_validation.problems(kept, plan.document) == []
+    written["blocks"][0]["source_refs"] = [ident]
+    prepared = l5_write.preflight(plan, budget=budget)
+    assert "answer:water" in json.loads(prepared[0].prompt.user)["manifest"]["unit_sources"]
+    result = writing.validate(plan, "unit:water", written)
+    assert result.problems == ()
+    assert result.acceptance_record()["blocks"][0]["source_refs"] == [ident]
+    bad = deepcopy(written)
+    bad["blocks"][0]["text"] = "the bank was empty."
+    assert "invented_quote" in codes(plan, bad)
+    bad["blocks"][0].update(text="the water  was still.", source_refs=["answer:water"])
+    assert "source_not_allowed" in codes(plan, bad)
+    # The chain may reach a different topic; it does not authorize quoting
+    # that topic as if its words belonged to water.
+    row = kept.document["memories" if route == "memory" else "claims"][-1]
+    field = "original_answer_refs" if route == "memory" else "source_refs"
+    row[field] = ["answer:street"]
+    bad["blocks"][0].update(text="The water was still.", source_refs=[ident])
+    assert "scope_mismatch" in codes(plan, bad)
+    with pytest.raises(ApiError) as caught:
+        l5_write.preflight(plan, budget=budget)
+    assert caught.value.code == "quote_unavailable"
+
+
+@pytest.mark.parametrize("route", ["memory", "claim"])
+@pytest.mark.parametrize("original", ["answer:declined", None])
+def test_impossible_quote_blocks_whole_preflight(quote_plan, budget, route, original):
+    plan, _ = quote_plan
+    kept = plan.snapshot
+    ident = f"{route}:empty"
+    row = {
+        "ref": ident,
+        "scope_ref": "topic:water",
+        "subject_ref": "topic:water",
+        "topic_refs": ["topic:water"],
+        "original_answer_refs": [original] if original else [],
+        "source_refs": [original] if original else [],
+    }
+    add(kept, "memories" if route == "memory" else "claims", row)
+    quote = plan.document["units"][0]
+    quote["texts"][0]["source_refs"] = [ident]
+    quote["source_refs"].append(ident)
+    first = unit(
+        "first",
+        "topic",
+        "topic:street",
+        ["observation:o1"],
+        [
+            text_spec(
+                "first_text", "T04", "caption", "asset:p1", "topic:street", ["observation:o1"]
+            )
+        ],
+    )
+    plan.document["units"].insert(0, first)
+    assert l5_validation.problems(kept, plan.document) == []
+    admitted = []
+    with pytest.raises(ApiError) as caught:
+        for item in l5_write.preflight(plan, budget=budget):
+            if item.payment_ready:
+                admitted.append(item.unit_ref)
+    assert caught.value.code == "quote_unavailable"
+    assert caught.value.details["unit_ref"] == "unit:water"
+    assert caught.value.details["spec_local_id"] == "quote"
+    assert admitted == []
+
+
+def test_option_labels_are_not_authored_speech(quote_plan, budget):
+    plan, written = quote_plan
+    row = plan.snapshot.document["raw_answers"][0]
+    row["original_text"] = None
+    row["option_labels"] = ["the water  was still."]
+    assert "invented_quote" in codes(plan, written)
+    spec = plan.document["units"][0]["texts"][0]
+    spec["source_refs"] = ["answer:water"]
+    with pytest.raises(ApiError) as caught:
+        l5_write.preflight(plan, budget=budget)
+    assert caught.value.code == "quote_unavailable"
+    row["original_text"] = "I said: the water  was still."
+    row["option_labels"] = ["A displayed label."]
+    assert codes(plan, written) == set()
+    written["blocks"][0]["text"] = "A displayed label."
+    assert "invented_quote" in codes(plan, written)
+
+
+def test_quote_never_normalizes_or_uses_corrected_text(quote_plan):
+    plan, written = quote_plan
+    row = plan.snapshot.document["raw_answers"][0]
+    row.update(original_text="Cafe\u0301", corrected_text="Coffee")
+    written["blocks"][0]["text"] = "Cafe\u0301"
+    assert codes(plan, written) == set()
+    for text in ("Caf\u00e9", "Coffee"):
+        written["blocks"][0]["text"] = text
+        assert "invented_quote" in codes(plan, written)
+
+
+def test_reversed_blocks_canonical_without_mutation(quote_plan):
+    plan, written = quote_plan
+    written["blocks"].reverse()
+    before = deepcopy(written)
+    record = writing.validate(plan, "unit:water", written).acceptance_record()
+    assert [row["spec_local_id"] for row in record["blocks"]] == ["quote", "caption"]
+    assert written == before
+
+
+def test_band_pin_in_request_and_reused_for_acceptance(quote_plan, budget):
+    plan, written = quote_plan
+    ranges = {"short": (1, 4)}
+    prepared = l5_write.preflight(plan, budget=budget, band_ranges=ranges)[0]
+    pin = json.loads(prepared.prompt.user)["request_identity"]["band_pin"]
+    assert pin == prepared.band_pin.as_json()
+    assert pin["capacity_version"] == plan.snapshot.document["text_capacity_version"]
+    assert pin["ranges"] == {"short": [1, 4]}
+    ranges["short"] = (1, 100)
+    fresh = l5_write.preflight(plan, budget=budget, band_ranges=ranges)[0]
+    assert fresh.prompt != prepared.prompt
+    assert fresh.band_pin.version != prepared.band_pin.version
+    recovered = writing.BandPin.from_json(pin)
+    assert recovered == prepared.band_pin
+    written["blocks"][1]["text"] = "one two three four five"
+    record = writing.validate(plan, "unit:water", written, band_pin=recovered).acceptance_record()
+    assert record["band_pin"] == pin
+    assert record["findings"][0]["words"] == 5
+    manuscript = writing.validate_manuscript(plan, [written], band_pin=recovered)
+    assert manuscript.acceptance_record()["band_pin"] == pin
+    assert manuscript.acceptance_record()["units"][0] == record
+    tampered = deepcopy(pin)
+    tampered["ranges"]["short"][1] = 100
+    with pytest.raises(ValueError):
+        writing.BandPin.from_json(tampered)
+    plan.snapshot.document["text_capacity_version"] = "another"
+    with pytest.raises(ApiError):
+        l5_write.preflight(plan, budget=budget, band_pin=recovered)

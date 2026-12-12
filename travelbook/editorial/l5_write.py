@@ -15,12 +15,12 @@ from travelbook.catalog.corpus import payload_refs
 from travelbook.contracts import loader
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.refs import TRIP_CONTEXT, valid_id
-from travelbook.editorial import l5_plan
+from travelbook.editorial import l5_plan, l5_write_validation
 from travelbook.gateway import runtime
 from travelbook.gateway.interface import Prompt, TextBudget, response_format
 
 OPERATION = SCHEMA = "l5_write"
-ASSEMBLY_VERSION = "1"
+ASSEMBLY_VERSION = "2"
 REQUEST_FORMAT = {"type": "json_object"}
 CONTEXT = str(TRIP_CONTEXT)
 
@@ -47,6 +47,7 @@ class PreparedUnit:
     prompt: Prompt | None
     ready: bool
     completed: bool
+    band_pin: l5_write_validation.BandPin
 
     @property
     def payment_ready(self) -> bool:
@@ -214,7 +215,7 @@ def _motif_state(motif, output):
     return "none"
 
 
-def _prompt(plan, position, relevant, history, budget):
+def _prompt(plan, position, relevant, history, budget, band_pin):
     units = plan.document["units"]
     unit = units[position]
     unit_ref = _unit_ref(unit)
@@ -239,6 +240,7 @@ def _prompt(plan, position, relevant, history, budget):
             "output_tokens": budget.output_tokens,
             "response_format": REQUEST_FORMAT,
             "execution_mode": runtime.mode(),
+            "band_pin": band_pin.as_json(),
         },
     )
     system = system_prompt()
@@ -265,7 +267,12 @@ def _prompt(plan, position, relevant, history, budget):
 
 
 def preflight(
-    plan, *, budget: TextBudget | None = None, accepted_outputs: Mapping[str, dict] | None = None
+    plan,
+    *,
+    budget: TextBudget | None = None,
+    accepted_outputs: Mapping[str, dict] | None = None,
+    band_ranges=None,
+    band_pin: l5_write_validation.BandPin | None = None,
 ) -> tuple[PreparedUnit, ...]:
     """Return all ordered requests or refuse the entire purchase before calls.
 
@@ -276,6 +283,8 @@ def preflight(
     first preflight accounts for the complete eventual serialized request,
     not an estimate of unknown-length prose. Rebuild before each call and
     require payment_ready=True; the eventual request has the same preflight size.
+    Reclaim and persistence must supply the original band_pin rather than
+    selecting new ranges. Mandatory quotation inputs are checked globally.
     """
     units = plan.document["units"]
     _require(bool(units) and all(valid_id(unit["local_id"]) for unit in units))
@@ -283,7 +292,10 @@ def preflight(
     _require(len(refs) == len(units))
     outputs = {} if accepted_outputs is None else accepted_outputs
     _require(outputs.keys() <= refs)
-    relevant = _Relevant(l5_plan.context_of(plan.snapshot), units)
+    context = l5_plan.context_of(plan.snapshot)
+    band_pin = l5_write_validation.pin_bands(context, band_ranges=band_ranges, band_pin=band_pin)
+    l5_write_validation.require_quote_inputs(context, plan.document)
+    relevant = _Relevant(context, units)
     if budget is None and any(unit["texts"] for unit in units):
         budget = runtime.text_budget(OPERATION)
     history = []
@@ -295,11 +307,11 @@ def preflight(
         if not unit["texts"]:
             expected = {"unit_ref": ref, "blocks": []}
             _require(ref not in outputs or outputs[ref] == expected)
-            prepared.append(PreparedUnit(position, ref, None, True, True))
+            prepared.append(PreparedUnit(position, ref, None, True, True, band_pin))
             state = "none"
         else:
-            built = _prompt(plan, position, relevant, history, budget)
-            prepared.append(PreparedUnit(position, ref, built, ready, ref in outputs))
+            built = _prompt(plan, position, relevant, history, budget, band_pin)
+            prepared.append(PreparedUnit(position, ref, built, ready, ref in outputs, band_pin))
             if ref in outputs:
                 output = outputs[ref]
                 _require(ready and output["unit_ref"] == ref)
