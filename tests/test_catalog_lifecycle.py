@@ -6,7 +6,9 @@ from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.db import DatabaseError, transaction
+from django.core.management import call_command
+from django.db import DatabaseError, connection, transaction
+from django.db.migrations.executor import MigrationExecutor
 from PIL import Image
 
 from tests.l1 import delete_trip
@@ -453,3 +455,83 @@ def test_concurrent_completion_publishes_one_file(trip, private_media):
     assert sum(isinstance(outcome, ApiError) for outcome in outcomes) == 1
     assert ProductionRecord.objects.filter(component__request=request).count() == 1
     assert len(list(private_media.rglob("*.png"))) == 1
+
+
+@pytest.mark.parametrize("linked", ["queued", "successor"])
+def test_history_and_lineage_freeze_request_ownership(trip, linked):
+    predecessor = request_of(trip)
+    attempt = queue(trip, predecessor)
+    if linked == "successor":
+        finish(trip, predecessor, attempt)
+        lifecycle.transition(trip, predecessor.pk, "excluded", expected_revision=1)
+        request = lifecycle.replace_excluded(
+            trip.owner, trip.pk, predecessor.pk, expected_revision=1
+        )
+        assert not request.events.exists()
+        assert not ProductionRecord.objects.filter(component__request=request).exists()
+    else:
+        request = predecessor
+        assert request.events.filter(pk=attempt.pk).exists()
+    foreign = trips.create_trip(
+        get_user_model().objects.create_user("other-owner"), language="ru", consent=True
+    )
+    foreign_revision = trips.revision_in_force(foreign)
+    original_revision = request.revision
+    later_revision = trip.revisions.create(
+        number=original_revision.number + 1,
+        reason=original_revision.reason,
+        limits=original_revision.limits,
+    )
+    for fields in (
+        {"trip_id": foreign.pk},
+        {"revision_id": later_revision.pk},
+        {"trip_id": foreign.pk, "revision_id": foreign_revision.pk},
+    ):
+        with pytest.raises(DatabaseError) as caught, transaction.atomic():
+            ComponentRequest.objects.filter(pk=request.pk).update(**fields)
+        assert_refused(caught, "23001", "catalog_request_ownership")
+        request.refresh_from_db()
+        assert request.trip_id == trip.pk
+        assert request.revision_id == original_revision.pk
+    if linked == "successor":
+        assert Replacement.objects.filter(predecessor=predecessor, successor=request).exists()
+    else:
+        assert request.events.filter(pk=attempt.pk).exists()
+
+
+def test_legacy_queued_recovery_without_fabricated_admission(trip):
+    # Exercise an actual row that predates the event-chain enforcement.
+    try:
+        call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
+        request = request_of(trip, status="queued")
+    finally:
+        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
+    request.refresh_from_db()
+    assert request.status == "queued" and not request.events.exists()
+    assert not ProductionRecord.objects.filter(component__request=request).exists()
+    with pytest.raises(ApiError):
+        lifecycle.transition(trip, request.pk, "failed", expected_revision=1)
+    with pytest.raises(ApiError):
+        lifecycle.transition(trip, request.pk, "ready", expected_revision=1)
+    with pytest.raises(ApiError):
+        lifecycle.transition(
+            trip, request.pk, "excluded", expected_revision=1, attempt_id=uuid4()
+        )
+    assert not request.events.exists()
+    event = lifecycle.transition(trip, request.pk, "excluded", expected_revision=1)
+    request.refresh_from_db()
+    assert request.status == "excluded"
+    assert (event.sequence, event.before, event.after) == (1, "queued", "excluded")
+    assert event.attempt_id is None and event.admitted_key is None
+    assert not ProductionRecord.objects.filter(component__request=request).exists()
+    lifecycle.reactivate(trip.owner, trip.pk, request.pk, expected_revision=1)
+    request.refresh_from_db()
+    assert request.status == "candidate"
+    attempt = queue(trip, request)
+    assert attempt.admitted_key
+    component = finish(trip, request, attempt)
+    assert ProductionRecord.objects.get(component=component).attempt_id == attempt.pk
+    request.refresh_from_db()
+    assert request.status == "ready"
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []

@@ -129,6 +129,11 @@ def transition(
         attempt = _queued(request, attempt_id)
     elif request.status == RequestStatus.QUEUED:
         attempt = _last(request)
+        if attempt is None:
+            # A pre-history queue can be excluded, but cannot claim a failed
+            # or completed attempt. Owner reactivation starts a fresh admission.
+            if after != RequestStatus.EXCLUDED or attempt_id is not None:
+                raise conflict("An untracked legacy queue may only be excluded.")
     return _move(trip, request, after, attempt=attempt, admitted_key=admitted_key)
 
 

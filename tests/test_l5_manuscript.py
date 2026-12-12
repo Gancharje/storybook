@@ -679,12 +679,12 @@ def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
     try:
         call_command("migrate", "catalog", "0001_initial", verbosity=0)
         assert_preserved()
-        call_command("migrate", "catalog", "0003_lifecycle_integrity", verbosity=0)
+        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
         assert_preserved()
         call_command("migrate", "catalog", "0001_initial", verbosity=0)
         assert_preserved()
     finally:
-        call_command("migrate", "catalog", "0003_lifecycle_integrity", verbosity=0)
+        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
     assert_preserved()
     assert not ProductionRecord.objects.exists()
     assert not Replacement.objects.exists()
