@@ -25,6 +25,24 @@ ROLE_MAX_LENGTH = 16
 STATUS_MAX_LENGTH = 12
 HASH_LENGTH = 64
 
+# Frozen census, independent of production availability. The migration pins
+# the same values; descriptive registry prose is never a database rule.
+COMPONENT_TYPES = (
+    *(f"V{i:02}" for i in range(1, 13)),
+    *(f"I{i:02}" for i in range(1, 10)),
+    *(f"T{i:02}" for i in range(1, 11)),
+    *(f"D{i:02}" for i in range(1, 9)),
+)
+TYPE_ORIGIN = (
+    models.Q(type__in=("V01", "V07", "V12"), origin__in=("document", "photo_crop"))
+    | models.Q(type__in=("V02", "V10"), origin="photo_crop")
+    | models.Q(type__in=("V03", "V04", "V05", "V08", "V09"), origin="generated")
+    | models.Q(type="V06", origin__in=("photo_crop", "generated"))
+    | models.Q(type__in=("V11", *(f"I{i:02}" for i in range(1, 10))), origin="diagram")
+    | models.Q(type__in=tuple(f"T{i:02}" for i in range(1, 11)), origin="text")
+    | models.Q(type__in=tuple(f"D{i:02}" for i in range(1, 9)), origin="decorative")
+)
+
 
 class Producer(models.TextChoices):
     """Which role made a request; ``host`` for what the host derives itself,
@@ -98,6 +116,9 @@ class ComponentRequest(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(type__regex=r"^[VITD][0-9]{2}$"), name="catalog_request_type"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(type__in=COMPONENT_TYPES), name="catalog_request_exact_type"
             ),
             models.CheckConstraint(
                 condition=models.Q(producer__in=Producer.values), name="catalog_request_producer"
@@ -189,6 +210,7 @@ class Component(models.Model):
             models.CheckConstraint(
                 condition=models.Q(type__regex=r"^[VITD][0-9]{2}$"), name="catalog_component_type"
             ),
+            models.CheckConstraint(condition=TYPE_ORIGIN, name="catalog_component_type_origin"),
             models.CheckConstraint(
                 condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
                 name="catalog_component_hash",
@@ -228,6 +250,8 @@ class LifecycleEvent(models.Model):
     before = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
     after = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
     sequence = models.PositiveIntegerField()
+    # Null only for legacy events and non-queue transitions.
+    admitted_key = models.CharField(max_length=HASH_LENGTH, null=True, blank=True)
     attempt = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

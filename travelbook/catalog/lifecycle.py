@@ -6,7 +6,7 @@ import hashlib
 from io import BytesIO
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from PIL import Image, UnidentifiedImageError
 
 from travelbook.catalog import capabilities, services
@@ -75,7 +75,7 @@ def _queued(request, attempt_id):
     return attempt
 
 
-def _move(trip, request, after, *, attempt=None):
+def _move(trip, request, after, *, attempt=None, admitted_key=None):
     if not permits(request.status, after):
         raise conflict("This component lifecycle transition is not permitted.")
     previous = _last(request)
@@ -86,6 +86,7 @@ def _move(trip, request, after, *, attempt=None):
         after=after,
         sequence=1 if previous is None else previous.sequence + 1,
         attempt=attempt,
+        admitted_key=admitted_key,
     )
     request.status = after
     request.save(update_fields=["status", "updated_at"])
@@ -97,7 +98,9 @@ def _move(trip, request, after, *, attempt=None):
 
 
 @transaction.atomic
-def transition(trip, request_id, after, *, expected_revision, attempt_id=None):
+def transition(
+    trip, request_id, after, *, expected_revision, attempt_id=None, production_inputs=None
+):
     """Ordinary server transitions; ready and reactivation have dedicated admission."""
     request = _locked(trip, request_id, expected_revision)
     if after in (RequestStatus.READY, RequestStatus.CANDIDATE):
@@ -109,12 +112,21 @@ def transition(trip, request_id, after, *, expected_revision, attempt_id=None):
             raise conflict("The request is conditional.")
         if Replacement.objects.filter(predecessor=request).exists():
             raise conflict("This request has a successor.")
+    admitted_key = None
+    if after == RequestStatus.QUEUED:
+        if not isinstance(production_inputs, dict) or set(production_inputs) != {
+            "origin", "production_version", "configuration_hash", "evidence_hashes"
+        }:
+            raise conflict("Queue admission requires the complete production input.")
+        admitted_key = _identity(trip, request, **production_inputs)
+    elif production_inputs is not None:
+        raise conflict("Production inputs belong to queue admission.")
     attempt = None
     if after == RequestStatus.FAILED:
         attempt = _queued(request, attempt_id)
     elif request.status == RequestStatus.QUEUED:
         attempt = _last(request)
-    return _move(trip, request, after, attempt=attempt)
+    return _move(trip, request, after, attempt=attempt, admitted_key=admitted_key)
 
 
 @transaction.atomic
@@ -239,11 +251,15 @@ def complete(
 
     Trusted server producer only. No provider or client file keys, geometry,
     status, cache keys or review decisions are accepted by this service.
+    Own the outermost transaction: a later caller rollback must never strand
+    a stored file. The same rule applies to text completion for consistency.
     """
+    if connection.in_atomic_block or not connection.get_autocommit():
+        raise conflict("Component completion cannot run inside an outer transaction.")
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     written = None
     try:
-        with transaction.atomic():
+        with transaction.atomic(durable=True):
             request = _locked(trip, request_id, expected_revision)
             attempt = _queued(request, attempt_id)
             if request.activation is not None or not capabilities.allows_origin(
@@ -259,9 +275,15 @@ def complete(
                 or provenance_value.get("producer") != request.producer
             ):
                 raise _invalid()
-            key = _identity(
-                trip, request, origin, production_version, configuration_hash, evidence_hashes
-            )
+            try:
+                current_key = _identity(
+                    trip, request, origin, production_version, configuration_hash, evidence_hashes
+                )
+            except ValueError:
+                raise conflict("Production input no longer matches the admitted identity.") from None
+            if not attempt.admitted_key or current_key != attempt.admitted_key:
+                raise conflict("Production input no longer matches the admitted identity.")
+            key = attempt.admitted_key
             existing = Component.objects.select_for_update().filter(request=request).first()
             if origin == Origin.TEXT:
                 if services.text_problems(data) or data != request.payload.get("text"):

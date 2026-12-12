@@ -1,12 +1,16 @@
 """The catalog lifecycle, with no paid producers or rendering."""
 
 from io import BytesIO
+from threading import Barrier
 from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.db import DatabaseError, transaction
 from PIL import Image
+
+from tests.l1 import delete_trip
+from tests.test_jobs_support import in_background
 
 from travelbook.catalog import corpus, lifecycle, services
 from travelbook.catalog.models import (
@@ -21,7 +25,7 @@ from travelbook.core.storage import LocalStorage
 from travelbook.trips import corpus as trip_corpus
 from travelbook.trips import services as trips
 
-pytestmark = pytest.mark.django_db
+pytestmark = pytest.mark.django_db(transaction=True)
 
 STATES = ("candidate", "approved", "queued", "ready", "failed", "excluded")
 PERMITTED = {
@@ -61,9 +65,31 @@ def request_of(trip, *, kind="V01", status="candidate", **changes):
     return ComponentRequest.objects.create(**(values | changes))
 
 
+def production_inputs(request):
+    references = {
+        request.subject_ref, request.scope_ref, *request.source_refs,
+        *request.dependencies, *corpus.payload_refs(request.payload),
+    } - {"funnel:trip_context"}
+    return {
+        "origin": {"V02": "photo_crop", "T01": "text"}.get(request.type, "document"),
+        "production_version": "photo-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": {ref: "a" * 64 for ref in references},
+    }
+
+
+def enqueue(trip, request):
+    return lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=request.revision.number,
+        production_inputs=production_inputs(request),
+    )
+
+
 def queue(trip, request):
-    lifecycle.transition(trip, request.pk, "approved", expected_revision=1)
-    return lifecycle.transition(trip, request.pk, "queued", expected_revision=1)
+    lifecycle.transition(
+        trip, request.pk, "approved", expected_revision=request.revision.number
+    )
+    return enqueue(trip, request)
 
 
 def png(*, alpha=False):
@@ -78,12 +104,9 @@ def png(*, alpha=False):
 def finish(trip, request, attempt, **changes):
     values = {
         "attempt_id": attempt.pk,
-        "expected_revision": 1,
-        "origin": "document",
+        "expected_revision": request.revision.number,
         "data": png(),
-        "production_version": "photo-v1",
-        "configuration_hash": "d" * 64,
-        "evidence_hashes": {request.subject_ref: "a" * 64},
+        **production_inputs(request),
         "provenance_value": {"producer": "host"},
     }
     return lifecycle.complete(trip, request.pk, **(values | changes))
@@ -93,15 +116,26 @@ def finish(trip, request, attempt, **changes):
 @pytest.mark.parametrize("after", STATES)
 def test_complete_transition_matrix(trip, before, after):
     assert lifecycle.permits(before, after) == ((before, after) in PERMITTED)
-    request = request_of(trip, status=before)
-    # Ready is exclusively the actual-content completion path. Reactivation
-    # requires the owner, and failure requires the current queued attempt.
+    request = request_of(trip)
+    if before == "approved":
+        lifecycle.transition(trip, request.pk, "approved", expected_revision=1)
+    elif before in ("queued", "ready", "failed"):
+        attempt = queue(trip, request)
+        if before == "ready":
+            finish(trip, request, attempt)
+        elif before == "failed":
+            lifecycle.transition(
+                trip, request.pk, "failed", expected_revision=1, attempt_id=attempt.pk
+            )
+    elif before == "excluded":
+        lifecycle.transition(trip, request.pk, "excluded", expected_revision=1)
+    count = request.events.count()
     if (before, after) not in PERMITTED or after == "ready" or before == "excluded":
         with pytest.raises(ApiError):
             lifecycle.transition(trip, request.pk, after, expected_revision=1)
         request.refresh_from_db()
         assert request.status == before
-        assert not LifecycleEvent.objects.filter(request=request).exists()
+        assert request.events.count() == count
 
 
 def test_trip_revision_and_authorized_reactivation(trip):
@@ -127,7 +161,7 @@ def test_failed_attempt_retry_and_replacement_preserve_history(trip):
     failure = lifecycle.transition(
         trip, request.pk, "failed", expected_revision=1, attempt_id=first.pk
     )
-    second = lifecycle.transition(trip, request.pk, "queued", expected_revision=1)
+    second = enqueue(trip, request)
     with pytest.raises(ApiError):
         finish(trip, request, first)
     component = finish(trip, request, second)
@@ -185,7 +219,7 @@ def test_cutout_requires_measured_alpha(trip):
     request.payload = {**request.payload, "object_ref": obj}
     request.save(update_fields=["payload"])
     attempt = queue(trip, request)
-    evidence = {request.subject_ref: "a" * 64, obj: "b" * 64}
+    evidence = production_inputs(request)["evidence_hashes"]
     with pytest.raises(ApiError):
         finish(trip, request, attempt, origin="photo_crop", evidence_hashes=evidence)
     assert finish(
@@ -199,7 +233,7 @@ def test_corpus_semantic_not_operational_invalidation(trip):
     generation = trip_corpus.generation(trip)
     first = queue(trip, request)
     lifecycle.transition(trip, request.pk, "failed", expected_revision=1, attempt_id=first.pk)
-    second = lifecycle.transition(trip, request.pk, "queued", expected_revision=1)
+    second = enqueue(trip, request)
     finish(trip, request, second)
     assert corpus.requests(trip) == before
     assert trip_corpus.generation(trip) == generation
@@ -257,3 +291,148 @@ def test_managed_request_status_cannot_be_set_without_event(trip):
             ComponentRequest.objects.filter(pk=request.pk).update(status=status)
     request.refresh_from_db()
     assert request.status == "queued"
+
+
+def assert_refused(caught, state, constraint):
+    assert caught.value.__cause__.sqlstate == state
+    assert caught.value.__cause__.diag.constraint_name == constraint
+
+
+def test_database_initial_state_and_event_chain(trip):
+    request = request_of(trip)
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        ComponentRequest.objects.filter(pk=request.pk).update(status="approved")
+    assert_refused(caught, "23514", "catalog_status_chain")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        request_of(trip, status="ready")
+    assert_refused(caught, "23514", "catalog_initial_state")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        LifecycleEvent.objects.create(
+            request=request, before="candidate", after="queued", sequence=1
+        )
+    assert_refused(caught, "23514", "catalog_event_chain")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        LifecycleEvent.objects.create(
+            request=request, before="candidate", after="approved", sequence=1
+        )
+    assert_refused(caught, "23514", "catalog_event_applied")
+    assert not request.events.exists()
+
+
+def test_history_deletion_and_foreign_attempt_refused(trip):
+    request = request_of(trip)
+    attempt = queue(trip, request)
+    other = request_of(trip)
+    other_attempt = queue(trip, other)
+    # Both attempts are current and the supplied cache key matches the
+    # foreign attempt. The only invalid relationship is its request owner.
+    staged = Component.objects.create(
+        request=other, type=other.type, role=other.role, subject_ref=other.subject_ref,
+        origin="document", file_key="legacy.png", content_hash="a" * 64,
+        provenance={}, review_status="pending",
+    )
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        ProductionRecord.objects.create(
+            component=staged, attempt=attempt, cache_key=attempt.admitted_key,
+            production_version="photo-v1", configuration_hash="d" * 64,
+        )
+    assert_refused(caught, "23514", "catalog_production_attempt")
+    component = finish(trip, request, attempt)
+    record = ProductionRecord.objects.get(component=component)
+    assert record.cache_key == attempt.admitted_key
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        LifecycleEvent.objects.filter(pk=other_attempt.pk).delete()
+    assert_refused(caught, "23001", "catalog_event_once")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        ProductionRecord.objects.filter(pk=record.pk).delete()
+    assert_refused(caught, "23001", "catalog_production_once")
+    lifecycle.transition(trip, request.pk, "excluded", expected_revision=1)
+    replacement = lifecycle.replace_excluded(trip.owner, trip.pk, request.pk, expected_revision=1)
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        Replacement.objects.filter(successor=replacement).delete()
+    assert_refused(caught, "23001", "catalog_replacement_once")
+    delete_trip(trip)
+    assert not LifecycleEvent.objects.filter(pk=attempt.pk).exists()
+    assert not ProductionRecord.objects.filter(pk=record.pk).exists()
+
+
+@pytest.mark.parametrize("change", ["corpus", "payload", "configuration", "evidence", "version"])
+def test_admitted_identity_refuses_stale_publication(trip, change):
+    request = request_of(trip)
+    inputs = production_inputs(request)
+    alternative = f"asset:{uuid4()}"
+    inputs["evidence_hashes"][alternative] = "a" * 64
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=1)
+    attempt = lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=1, production_inputs=inputs
+    )
+    if change == "corpus":
+        with transaction.atomic():
+            trips.revision_in_force(trip)
+            trip_corpus.changed(trip)
+    elif change == "payload":
+        ComponentRequest.objects.filter(pk=request.pk).update(payload={"asset_id": alternative})
+    elif change == "configuration":
+        inputs["configuration_hash"] = "e" * 64
+    elif change == "version":
+        inputs["production_version"] = "photo-v2"
+    else:
+        inputs["evidence_hashes"][request.subject_ref] = "b" * 64
+    with pytest.raises(ApiError, match="admitted"):
+        finish(trip, request, attempt, **inputs)
+    request.refresh_from_db()
+    assert request.status == "queued"
+    assert not Component.objects.filter(request=request).exists()
+
+
+def test_exact_database_types_and_origins(trip):
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        request_of(trip, kind="V99")
+    assert_refused(caught, "23514", "catalog_request_exact_type")
+    request = request_of(trip)
+    values = {
+        "request": request, "type": "V99", "role": request.role,
+        "subject_ref": request.subject_ref, "origin": "document",
+        "file_key": "legacy.png", "content_hash": "a" * 64,
+        "provenance": {}, "review_status": "pending",
+    }
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        Component.objects.create(**values)
+    assert_refused(caught, "23514", "catalog_component_type_origin")
+    with pytest.raises(DatabaseError) as caught, transaction.atomic():
+        Component.objects.create(**(values | {"type": "V01", "origin": "generated"}))
+    assert_refused(caught, "23514", "catalog_component_type_origin")
+
+
+def test_file_completion_refuses_outer_transaction(trip, private_media):
+    request = request_of(trip)
+    attempt = queue(trip, request)
+    with transaction.atomic():
+        with pytest.raises(ApiError, match="outer transaction"):
+            finish(trip, request, attempt)
+        transaction.set_rollback(True)
+    request.refresh_from_db()
+    assert request.status == "queued"
+    assert not Component.objects.filter(request=request).exists()
+    assert not list(private_media.rglob("*.png"))
+    assert finish(trip, request, attempt).file_key
+
+
+def test_concurrent_completion_publishes_one_file(trip, private_media):
+    request = request_of(trip)
+    attempt = queue(trip, request)
+    barrier = Barrier(2)
+
+    def publish():
+        barrier.wait(timeout=5)
+        return finish(trip, request, attempt)
+
+    threads = [in_background(publish) for _ in range(2)]
+    for thread in threads:
+        thread.join(10)
+        assert not thread.is_alive()
+    outcomes = [thread.outcome for thread in threads]
+    assert sum(isinstance(outcome, Component) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, ApiError) for outcome in outcomes) == 1
+    assert ProductionRecord.objects.filter(component__request=request).count() == 1
+    assert len(list(private_media.rglob("*.png"))) == 1

@@ -30,6 +30,7 @@ from tests.test_l5_review_validation import issue, response
 from tests.test_l5_write_runner import queued, responses
 from tests.test_l5_write_runner import writing as writing
 from tests.test_l5_write_validation import block, output, protected_plan
+from travelbook.catalog import lifecycle as catalog_lifecycle
 from travelbook.catalog.models import Component, ComponentRequest
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
@@ -309,7 +310,9 @@ def test_lifecycle_rejection_before_review_refuses_unpaid(two_block_draft, lifec
     block = draft.blocks.first()
     before = ModelCall.objects.count()
     if lifecycle == "excluded":
-        ComponentRequest.objects.filter(pk=block.component.request_id).update(status="excluded")
+        catalog_lifecycle.transition(
+            draft.trip, block.component.request_id, "excluded", expected_revision=draft.plan.revision
+        )
     elif lifecycle == "inactive":
         Component.objects.filter(pk=block.component_id).update(active=False)
     else:

@@ -12,6 +12,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
+from tests.test_catalog_lifecycle import finish, production_inputs, queue, request_of
 from tests.test_editorial_snapshot import merge
 from tests.test_gateway_completer import Guard, Scripted
 from tests.test_gateway_transport import answer
@@ -22,7 +23,7 @@ from tests.test_l5_plan_persistence import ready
 from travelbook.catalog import corpus as catalog_corpus
 from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
-from travelbook.catalog.models import Component, ComponentRequest
+from travelbook.catalog.models import Component, ComponentRequest, LifecycleEvent, ProductionRecord, Replacement
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.editorial import (
@@ -458,7 +459,7 @@ def test_catalog_lifecycle_is_mutable_but_content_is_not(writing_job):
     component = Component.objects.get(pk=manuscript.blocks.get().component_id)
     request = component.request
     Component.objects.filter(pk=component.pk).update(review_status="accepted")
-    ComponentRequest.objects.filter(pk=request.pk).update(status="approved")
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=plan.revision)
     component.refresh_from_db()
     request.refresh_from_db()
     assert component.review_status == "accepted" and request.status == "approved"
@@ -603,11 +604,17 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     assert request.activation is None
     revision = plan.revision
     lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
-    attempt = lifecycle.transition(trip, request.pk, "queued", expected_revision=revision)
+    attempt = lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=revision,
+        production_inputs=production_inputs(request),
+    )
     lifecycle.transition(
         trip, request.pk, "failed", expected_revision=revision, attempt_id=attempt.pk
     )
-    lifecycle.transition(trip, request.pk, "queued", expected_revision=revision)
+    lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=revision,
+        production_inputs=production_inputs(request),
+    )
     assert snapshot.current(trip).pk == kept.pk
     assert plans.current(trip).pk == plan.pk
     lifecycle.transition(trip, request.pk, "excluded", expected_revision=revision)
@@ -640,15 +647,45 @@ def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
             ComponentRequest.objects.values().get(pk=request_id),
         )
 
+    request = request_of(manuscript.trip)
+    component = finish(manuscript.trip, request, queue(manuscript.trip, request))
+    lifecycle.transition(
+        manuscript.trip, request.pk, "excluded", expected_revision=manuscript.plan.revision
+    )
+    successor = lifecycle.replace_excluded(
+        manuscript.trip.owner, manuscript.trip_id, request.pk,
+        expected_revision=manuscript.plan.revision,
+    )
+    second = finish(manuscript.trip, successor, queue(manuscript.trip, successor))
+    assert Replacement.objects.filter(predecessor=request, successor=successor).exists()
+    assert ProductionRecord.objects.filter(component_id__in=[component.pk, second.pk]).count() == 2
+    new_content = list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values())
     try:
         call_command("migrate", "catalog", "0001_initial", verbosity=0)
         assert_preserved()
-        call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
+        call_command("migrate", "catalog", "0003_lifecycle_integrity", verbosity=0)
         assert_preserved()
         call_command("migrate", "catalog", "0001_initial", verbosity=0)
         assert_preserved()
     finally:
-        call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
+        call_command("migrate", "catalog", "0003_lifecycle_integrity", verbosity=0)
     assert_preserved()
+    assert not ProductionRecord.objects.exists()
+    assert not Replacement.objects.exists()
+    assert not LifecycleEvent.objects.exists()
+    assert list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values()) == new_content
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+def test_catalog_dependency_change_invalidates_actual_snapshot_and_plan(writing_job):
+    trip, kept, plan = writing_job
+    selected = plan.document["units"][1]["visual_request_refs"][0]
+    request = ComponentRequest.objects.get(pk=selected.split(":")[1], trip=trip)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    missing = f"claim:{uuid4()}"
+    ComponentRequest.objects.filter(pk=request.pk).update(dependencies=[missing])
+    assert snapshot.current(trip) is None
+    assert plans.current(trip) is None
+    assert snapshot.project(trip)["source_index"][selected]["status"] == "diagnostic"
