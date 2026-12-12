@@ -107,13 +107,19 @@ def photo_identity(trip_id, asset_ref, content_hash):
     """Stable identity of a particular original upload, independent of versions."""
     ref = Ref.parse(asset_ref)
     if (
-        ref.kind != "asset" or not isinstance(content_hash, str)
-        or len(content_hash) != 64 or set(content_hash) - set("0123456789abcdef")
+        ref.kind != "asset"
+        or not isinstance(content_hash, str)
+        or len(content_hash) != 64
+        or set(content_hash) - set("0123456789abcdef")
     ):
         raise ValueError("A photo identity requires an asset reference and original SHA-256.")
-    return response_digest({
-        "trip": str(UUID(str(trip_id))), "asset": str(ref), "original": content_hash,
-    })
+    return response_digest(
+        {
+            "trip": str(UUID(str(trip_id))),
+            "asset": str(ref),
+            "original": content_hash,
+        }
+    )
 
 
 def _photo_calls(trip_id, asset_ref, content_hash):
@@ -149,9 +155,13 @@ def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
         for asset_ref, digest in assets.items()
     }
     rows = ModelCall.objects.filter(
-        job__trip_id=trip_id, job__operation="l1", operation="l1",
-        status="failed", error_category__in=_PHOTO_REFUSALS,
-        started_at__isnull=False, finished_at__isnull=False,
+        job__trip_id=trip_id,
+        job__operation="l1",
+        operation="l1",
+        status="failed",
+        error_category__in=_PHOTO_REFUSALS,
+        started_at__isnull=False,
+        finished_at__isnull=False,
     ).filter(Q(photo_identity__in=identities) | Q(photo_identity=""))
     found = {}
     for row in rows.order_by("finished_at", "pk").values(
@@ -164,11 +174,16 @@ def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
             except (AttributeError, ValueError):
                 continue
         if ref in assets:
-            found.setdefault(ref, {
-                "code": "provider_refused", "message": _PHOTO_REFUSAL_MESSAGE,
-                "problems": [], "category": row["error_category"],
-                "model_call_id": str(row["id"]),
-            })
+            found.setdefault(
+                ref,
+                {
+                    "code": "provider_refused",
+                    "message": _PHOTO_REFUSAL_MESSAGE,
+                    "problems": [],
+                    "category": row["error_category"],
+                    "model_call_id": str(row["id"]),
+                },
+            )
     return found
 
 
@@ -177,9 +192,12 @@ def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
     error = photo_refusals(trip_id, {asset_ref: content_hash}).get(asset_ref)
     if error is not None:
         raise ApiError(
-            error["code"], error["message"], 502,
+            error["code"],
+            error["message"],
+            502,
             {"category": error["category"], "model_call_id": error["model_call_id"]},
-            retryable=False, job_id=None if job_id is None else str(job_id),
+            retryable=False,
+            job_id=None if job_id is None else str(job_id),
         )
 
 
@@ -452,8 +470,8 @@ __all__ = [
     "mode",
     "photo_identity",
     "photo_refusals",
-    "require_photo_admission",
     "request_fingerprint",
+    "require_photo_admission",
     "require_successful_calls",
     "response_digest",
     "stage",

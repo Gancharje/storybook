@@ -247,7 +247,9 @@ class ModelCall(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(photo_identity="")
-                | models.Q(operation="l1", job__isnull=False, photo_identity__regex=r"^[0-9a-f]{64}$"),
+                | models.Q(
+                    operation="l1", job__isnull=False, photo_identity__regex=r"^[0-9a-f]{64}$"
+                ),
                 name="gateway_photo_identity",
             ),
             models.UniqueConstraint(

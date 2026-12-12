@@ -314,12 +314,18 @@ def test_photo_identity_is_a_digest_only_for_a_job_scoped_l1_attempt():
 @pytest.mark.django_db
 def test_photo_prepared_reservation_is_unique_across_jobs(trip):
     first = Job.objects.create(
-        trip=trip, revision=trip.current_revision, operation="l1",
-        input_hash="1" * 64, max_attempts=1,
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="1" * 64,
+        max_attempts=1,
     )
     second = Job.objects.create(
-        trip=trip, revision=trip.current_revision, operation="l1",
-        input_hash="2" * 64, max_attempts=1,
+        trip=trip,
+        revision=trip.current_revision,
+        operation="l1",
+        input_hash="2" * 64,
+        max_attempts=1,
     )
     values = fields() | {"operation": "l1", "photo_identity": "a" * 64}
     row = ModelCall.objects.create(**values, job=first)

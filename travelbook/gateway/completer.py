@@ -779,9 +779,7 @@ class _Completer:
                     if photo_scope is not None:
                         if str(Ref.parse(selector)) != photo_scope[0]:
                             raise conflict("The prompt does not name the admitted photo.")
-                        fields["photo_identity"] = runtime.photo_identity(
-                            row.trip_id, *photo_scope
-                        )
+                        fields["photo_identity"] = runtime.photo_identity(row.trip_id, *photo_scope)
             if still_held is not None:
                 # The L5 callback takes the snapshot and acquisition fences.
                 # Its nested atomic blocks retain those locks until this
@@ -906,8 +904,14 @@ class _Completer:
         return float(getattr(self.transport, "text_timeout", TEXT_TIMEOUT_SECONDS))
 
     def _counted(
-        self, operation: str, digest: str, job: Any, job_id: str | None, images: bool,
-        *, photo_scope=None,
+        self,
+        operation: str,
+        digest: str,
+        job: Any,
+        job_id: str | None,
+        images: bool,
+        *,
+        photo_scope=None,
     ) -> tuple[int, int]:
         """``(first attempt of this call, how many it may still make)`` for the
         logical call named by the job, the operation and the fingerprint.

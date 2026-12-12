@@ -6,7 +6,6 @@ from datetime import timedelta
 from threading import Event
 
 import pytest
-from django.utils import timezone
 
 from tests import handoff
 from tests.l1 import Upload, add_photos, for_photo, move_on, outside, png
@@ -17,7 +16,8 @@ from travelbook.core.errors import ApiError
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import ModelCall
 from travelbook.gateway.transport import TransportError
-from travelbook.jobs import reconcile, registry, runner, services as jobs, tasks
+from travelbook.jobs import reconcile, registry, runner, tasks
+from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Status
 from travelbook.knowledge import analysis, l1, l1_job
 from travelbook.knowledge.models import PhotoAnalysis
@@ -37,7 +37,9 @@ def photo(trip, settings, monkeypatch):
 
 def enqueue(trip, photo, version):
     job, made = jobs.enqueue(
-        trip, operation="l1", payload={"asset_ref": photo},
+        trip,
+        operation="l1",
+        payload={"asset_ref": photo},
         config_version=version,
     )
     assert made
@@ -142,7 +144,9 @@ def test_competing_logical_jobs_serialize_even_during_repair(trip, photo, repair
     assert isinstance(thread.outcome, ApiError) and thread.outcome.code == "provider_refused"
     refusal(lambda: handler(second))
     assert len(script.requests) == (2 if repair else 1)
-    assert len(set(ModelCall.objects.filter(job=first).values_list("photo_identity", flat=True))) == 1
+    assert (
+        len(set(ModelCall.objects.filter(job=first).values_list("photo_identity", flat=True))) == 1
+    )
     assert not ModelCall.objects.filter(job=second).exists()
 
 
@@ -161,9 +165,7 @@ def test_refusal_is_rechecked_after_limiter_wait(trip, photo):
 
     script = Scripted()
     guard = Guard()
-    handler = l1_job.make_handler(
-        make_completer(transport=script, guard=guard, limiter=Limiter())
-    )
+    handler = l1_job.make_handler(make_completer(transport=script, guard=guard, limiter=Limiter()))
     refusal(lambda: handler(waiting))
     assert not script.requests and not guard.events
     assert not ModelCall.objects.filter(job=waiting).exists()
@@ -190,7 +192,11 @@ def test_reservation_rechecks_revision_before_transport(trip, photo):
 
 @pytest.mark.parametrize(
     ("category", "code"),
-    [("overloaded", "provider_overloaded"), ("timeout", "outcome_unknown"), ("budget", "budget_exhausted")],
+    [
+        ("overloaded", "provider_overloaded"),
+        ("timeout", "outcome_unknown"),
+        ("budget", "budget_exhausted"),
+    ],
 )
 def test_nonrefusals_do_not_become_permanent_photo_refusals(trip, photo, category, code):
     job = enqueue(trip, photo, "first")
@@ -267,9 +273,7 @@ def test_refusal_settled_after_revision_advance_does_not_need_failure_record(tri
     trip.refresh_from_db()
     assert trip.current_revision != job.revision
     assert not PhotoAnalysis.objects.filter(trip=trip).exists()
-    assert ModelCall.objects.filter(
-        job=job, status="failed", error_category="bad_request"
-    ).exists()
+    assert ModelCall.objects.filter(job=job, status="failed", error_category="bad_request").exists()
     refusal(lambda: enqueue(trip, photo, "new-revision"))
     assert analysis.coverage(trip, l1.Versions.current()).outstanding == ()
     assert len(script.requests) == 1

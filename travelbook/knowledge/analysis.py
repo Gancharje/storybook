@@ -548,8 +548,10 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
     # independent durable refusal census is one more, regardless of photos.
     rows = (
         PhotoAnalysis.objects.filter(
-            trip_id=trip.id, status__in=(ACCEPTED, FAILED),
-            prompt_version=versions.prompt_version, config_version=versions.config_version,
+            trip_id=trip.id,
+            status__in=(ACCEPTED, FAILED),
+            prompt_version=versions.prompt_version,
+            config_version=versions.config_version,
         )
         .order_by("asset_ref", "content_hash", "status", "-created_at", "-pk")
         .distinct("asset_ref", "content_hash", "status")
