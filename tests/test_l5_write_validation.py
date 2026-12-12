@@ -381,11 +381,7 @@ def test_impossible_quote_blocks_whole_preflight(quote_plan, budget, route, orig
         "topic",
         "topic:street",
         ["observation:o1"],
-        [
-            text_spec(
-                "first_text", "T04", "caption", "asset:p1", "topic:street", ["observation:o1"]
-            )
-        ],
+        [text_spec("first_text", "T04", "caption", "asset:p1", "topic:street", ["observation:o1"])],
     )
     plan.document["units"].insert(0, first)
     assert l5_validation.problems(kept, plan.document) == []
