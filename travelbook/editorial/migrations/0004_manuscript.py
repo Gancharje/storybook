@@ -18,6 +18,7 @@ DECLARE
     b jsonb;
     i integer;
     j integer;
+    expected_calls integer;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
         RAISE EXCEPTION 'manuscript is written once' USING ERRCODE = 'restrict_violation';
@@ -60,6 +61,7 @@ BEGIN
         u := p.document->'units'->i;
         a := NEW.acceptance->'units'->i;
         c := NEW.checkpoints->i;
+        expected_calls := CASE WHEN jsonb_array_length(u->'texts') = 0 THEN 0 ELSE 1 END;
         IF a->>'unit_ref' IS DISTINCT FROM 'unit:' || (u->>'local_id')
             OR c->'output'->>'unit_ref' IS DISTINCT FROM a->>'unit_ref'
             OR a->>'structural_status' IS DISTINCT FROM 'accepted'
@@ -70,8 +72,7 @@ BEGIN
             OR jsonb_typeof(c->'model_call_ids') IS DISTINCT FROM 'array'
             OR jsonb_array_length(a->'blocks') <> jsonb_array_length(u->'texts')
             OR jsonb_array_length(c->'output'->'blocks') <> jsonb_array_length(u->'texts')
-            OR jsonb_array_length(c->'model_call_ids') <>
-                CASE WHEN jsonb_array_length(u->'texts') = 0 THEN 0 ELSE 1 END
+            OR jsonb_array_length(c->'model_call_ids') <> expected_calls
         THEN
             RAISE EXCEPTION 'manuscript must contain every expected unit and spec'
                 USING ERRCODE = 'check_violation';
