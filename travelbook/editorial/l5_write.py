@@ -90,7 +90,11 @@ class _Relevant:
                 self.rows[row["ref"]] = row
         _require(
             self.rows.keys()
-            == {ref for ref, status in context["manifest"]["sources"].items() if status == "material"}
+            == {
+                ref
+                for ref, status in context["manifest"]["sources"].items()
+                if status == "material"
+            }
         )
 
     def _dependencies(self, row):

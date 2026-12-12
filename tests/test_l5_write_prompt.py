@@ -176,9 +176,7 @@ def test_relevant_originals_manifest_and_neighbors(budget):
     assert context["claims"] == before["claims"]
     assert context["photo_descriptions"] == []
     manifest = context["manifest"]
-    assert manifest["sources"] == {
-        ref: entry["status"] for ref, entry in kept.source_index.items()
-    }
+    assert manifest["sources"] == {ref: entry["status"] for ref, entry in kept.source_index.items()}
     assert manifest["unit_sources"] == ["answer:story", "claim:story", "memory:story"]
     assert manifest["evidence"] == {"old": "diagnostic"}
     assert manifest["topic_links"] == {"relation:old": "diagnostic"}
@@ -219,9 +217,7 @@ def test_unit_motif_history_rebuilt_from_accepted_prefix(budget):
         before[1].prompt, format_=l5_write.REQUEST_FORMAT
     )
     assert after[0].prompt == before[0].prompt
-    assert after == l5_write.preflight(
-        accepted, budget=budget, accepted_outputs=deepcopy(outputs)
-    )
+    assert after == l5_write.preflight(accepted, budget=budget, accepted_outputs=deepcopy(outputs))
     unused = l5_write.preflight(
         accepted, budget=budget, accepted_outputs={"unit:first": output("first", "Water.")}
     )
@@ -237,13 +233,12 @@ def test_all_units_preflight_before_first_reservation(budget):
     kept.document["raw_answers"][1]["original_text"] = "界" * 4000
     accepted = plan(kept, unit("first", "asset:p0"), unit("large", "memory:story"))
     prepared = l5_write.preflight(accepted, budget=budget)
-    small, large = (
-        request_size(item.prompt, format_=l5_write.REQUEST_FORMAT) for item in prepared
-    )
+    small, large = (request_size(item.prompt, format_=l5_write.REQUEST_FORMAT) for item in prepared)
     assert large > small
-    assert runtime.check_text_request(
-        prepared[1].prompt, response_format=l5_write.REQUEST_FORMAT
-    ) == large
+    assert (
+        runtime.check_text_request(prepared[1].prompt, response_format=l5_write.REQUEST_FORMAT)
+        == large
+    )
     exact = replace(budget, context_tokens=large)
     assert l5_write.preflight(accepted, budget=exact)[1].prompt.user == prepared[1].prompt.user
     events = []
@@ -281,9 +276,7 @@ def test_distinct_unit_identity_in_actual_gateway_ledger(budget):
     assert first.selector != second.selector
     assert key(first) != key(replace(first, selector=second.selector))
     assert key(first) != key(second)
-    assert key(first) != key(
-        replace(first, text_budget=replace(budget, config_version="f" * 64))
-    )
+    assert key(first) != key(replace(first, text_budget=replace(budget, config_version="f" * 64)))
     events = []
     scripted = Scripted(
         answer(json.dumps(first_output)), answer(json.dumps(output("second"))), events=events
@@ -317,4 +310,6 @@ def test_empty_units_keep_positions_without_fake_provenance(budget):
             "model_call_ids": [],
         }
     only_empty = plan(frozen(), unit("empty", "asset:p0", empty=True))
-    assert l5_write.preflight(only_empty, budget=replace(budget, context_tokens=1))[0].prompt is None
+    assert (
+        l5_write.preflight(only_empty, budget=replace(budget, context_tokens=1))[0].prompt is None
+    )
