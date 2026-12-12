@@ -1196,7 +1196,9 @@ class _Completer:
             duration=response.duration_ms,
             provider=provider,
             source=source,
-            response_hash=runtime.response_digest(data) if call.operation == "l5_plan" else "",
+            response_hash=(
+                runtime.response_digest(data) if call.operation in ("l5_plan", "l5_write") else ""
+            ),
         )
         return (
             Answer(

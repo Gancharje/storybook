@@ -27,6 +27,7 @@ from travelbook.editorial import l5_write, l5_write_validation, manuscripts, pla
 from travelbook.editorial.models import EditorialPlan, Manuscript, ManuscriptBlock
 from travelbook.gateway import runtime
 from travelbook.gateway.completer import make_completer
+from travelbook.gateway.models import ModelCall
 from travelbook.jobs import runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
@@ -78,13 +79,25 @@ def checkpointed(writing_job, *, ranges=None):
     transport = Scripted(answer(json.dumps(output)))
     with l5_write.request_frame():
         result = make_completer(transport=transport, guard=Guard())(
-            prepared[0].prompt, trip=trip, job=job, schema="l5_write"
+            prepared[0].prompt,
+            trip=trip,
+            job=job,
+            schema="l5_write",
+            validate=lambda data: l5_write_validation.problems(
+                plan, prepared[0].unit_ref, data, band_pin=pin
+            ),
         )
+    # The raw response returned by the real settlement path is authoritative.
+    # Never manufacture or update a ledger digest in the fixture.
+    assert result.data == output
+    digest = runtime.response_digest(result.data)
+    settled = ModelCall.objects.get(pk=result.model_call_id)
+    assert settled.response_digest == digest
     checkpoints = [
         {
-            "output": output,
+            "output": result.data,
             "model_call_ids": [str(result.model_call_id)],
-            "response_digest": runtime.response_digest(output),
+            "response_digest": digest,
         },
         {
             "output": prepared[1].empty_record["output"],
