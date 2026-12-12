@@ -31,6 +31,10 @@ OPERATIONS = {
 }
 TERMINAL = ("ready", "blocked", "stale")
 BOUNDARY = "boundary:"
+SUPERSEDED = (
+    "The generation execution identity changed: a newer manuscript superseded it. "
+    "Change the source material before generating again."
+)
 
 
 def _revision(data):
@@ -109,10 +113,47 @@ def _boundary_failed(flow):
     return flow.stage in STAGES and flow.blocker.startswith(BOUNDARY)
 
 
+def _superseded(flow, row=None):
+    """Distinguish immutable publication history from reversible admission failures.
+
+    Called under the trip lock. Compare persisted versions, not current(),
+    which may temporarily refuse a draft. The review's own durable rewrite
+    successor is legitimate even if it publishes before its predecessor ends.
+    """
+    drafts = Manuscript.objects.filter(trip=flow.trip, plan__snapshot_id=flow.snapshot_id)
+    if flow.stage in ("writing", "rewrite", "review", "re_review"):
+        if row is None:
+            row = _stage_job(flow)
+        if flow.stage in ("writing", "rewrite"):
+            pinned = drafts.filter(input_hash=manuscripts.accepted_input_hash(row.payload)).first()
+        else:
+            pinned = drafts.filter(pk=row.payload["manuscript_id"]).first()
+    elif flow.review_id is not None:
+        pinned = drafts.filter(pk=flow.review.manuscript_id).first()
+    else:
+        return False
+    if pinned is None:
+        return False
+    latest = drafts.order_by("-version").first()
+    if latest.version <= pinned.version:
+        return False
+    if flow.stage == "review" and reviews.TRANSITION in row.result:
+        allowance = RewriteAllowance.objects.filter(
+            generation=pinned, review__job_id=row.pk
+        ).first()
+        if allowance is not None:
+            # This exception is only for the exact allocated replacement;
+            # normal transition recovery still authenticates the link and calls.
+            return latest.input_hash != manuscripts.accepted_input_hash(
+                allowance.writing_identity
+            )
+    return True
+
+
 def _require_existing_flow(flow):
     """Refuse an obsolete execution rather than silently allocate another lineage."""
-    if flow.stage == "stale":
-        raise conflict("The generation execution identity changed.")
+    if flow.stage == "stale" or _superseded(flow):
+        raise conflict(SUPERSEDED)
     if (
         flow.review_id is not None
         and flow.stage in ("ready", "blocked")
@@ -373,11 +414,16 @@ def advance(generation_id, *, retry_boundary=False):
     flow = Generation.objects.select_for_update().filter(pk=seed.pk).first()
     if flow is None or flow.stage in TERMINAL:
         return
-    if _boundary_failed(flow) and not retry_boundary:
-        return
     try:
         with transaction.atomic(), _guard(flow):
             row = _stage_job(flow, locked=True)
+            if _superseded(flow, row):
+                _move(flow, "stale", review=flow.review, blocker="superseded", message=SUPERSEDED)
+                return
+            if _boundary_failed(flow) and not retry_boundary:
+                # Observe supersession even while waiting for explicit retry.
+                flow.save(update_fields=["updated_at"])
+                return
             linked = flow.stage in ("review", "rewrite") and reviews.TRANSITION in row.result
             if row.status != "succeeded" and not linked:
                 flow.save(update_fields=["updated_at"])
@@ -412,7 +458,6 @@ def reconcile(*, batch=200):
     """Bounded, fair periodic recovery; neither GET nor receipt replay advances work."""
     pending = list(
         Generation.objects.filter(stage__in=STAGES, trip__active=True)
-        .exclude(blocker__startswith=BOUNDARY)
         .order_by("updated_at", "pk")
         .values_list("pk", flat=True)[:batch]
     )
@@ -494,6 +539,7 @@ def publication(user, trip_id):
         "trip_id": str(trip.pk),
         "revision": trip.current_revision,
         "state": state,
+        "can_generate": flow is None,
         "stage": None,
         "generation_id": None,
         "job": None,
@@ -525,6 +571,7 @@ def publication(user, trip_id):
     )
     try:
         with _guard(flow):
+            superseded = flow.blocker == "superseded" or _superseded(flow)
             preview, review = _preview(flow)
             body["preview"] = preview
             body["warnings"] = _warnings(review)
@@ -532,7 +579,9 @@ def publication(user, trip_id):
                 body["omissions"] = deepcopy(
                     Manuscript.objects.get(pk=preview["manuscript_id"]).plan.document["exclusions"]
                 )
-            if flow.stage in STAGES:
+            if superseded:
+                body.update(state="stale", blocker="superseded", message=SUPERSEDED)
+            elif flow.stage in STAGES:
                 job = _stage_job(flow)
                 body["job"] = jobs.job_payload(job)
                 if not _boundary_failed(flow) and job.status in (
@@ -604,6 +653,8 @@ def job_command(user, trip_id, data, *, idempotency_key):
             raise conflict("There is no current generation job to change.")
         with _guard(flow):
             job = _stage_job(flow, locked=True)
+            if _superseded(flow, job):
+                raise conflict(SUPERSEDED)
             if str(job.pk) != data.get("job_id"):
                 raise conflict("The generation stage changed; refresh its progress.")
             action = data.get("action")

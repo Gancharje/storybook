@@ -10,7 +10,7 @@
            data-signature="{{ signature }}" data-poll="{% if poll %}yes{% else %}no{% endif %}">
     <h2>{{ status_label }}</h2>
     {% if publication.message %}<p role="alert">{{ publication.message }}</p>{% endif %}
-    {% if publication.state == "not_started" or publication.state == "stale" %}
+    {% if publication.can_generate %}
       <form method="post">
         {% csrf_token %}
         <input type="hidden" name="expected_revision" value="{{ publication.revision }}">

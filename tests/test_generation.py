@@ -609,3 +609,90 @@ def test_acknowledgement_independent_owner_and_csrf(prepared, monkeypatch, slash
     assert not publication(trip)["acknowledged"]
     assert send(owner, trip, uri, data).status_code == 200
     assert publication(trip)["acknowledged"]
+
+
+@pytest.mark.parametrize("already_waiting", [False, True])
+def test_writing_boundary_supersession_is_terminal_until_material_changes(
+    prepared, monkeypatch, already_waiting
+):
+    trip, flow, _ = _run_through_writing(prepared, monkeypatch)
+    original = manuscripts.current(trip)
+    marker = trip_corpus.generation(trip)
+    links = dict(flow.links)
+    if already_waiting:
+        budget = runtime.text_budget
+        with monkeypatch.context() as limited:
+            limited.setattr(
+                runtime,
+                "text_budget",
+                lambda op: (
+                    replace(budget(op), context_tokens=1) if op == "l5_review" else budget(op)
+                ),
+            )
+            generation.advance(flow.pk)
+        assert publication(trip)["state"] == "boundary_retry"
+
+    alternate, made = manuscripts.enqueue(
+        trip, plan_id=original.plan_id, band_ranges={"short": (1, 2)}
+    )
+    assert made
+    script = Scripted(reply(output_for(prepared[2])))
+    scripted_handler(monkeypatch, script)
+    assert runner.execute(alternate.pk) == "succeeded"
+    replacement = manuscripts.current(trip)
+    assert replacement.pk != original.pk
+    assert replacement.plan.snapshot_id == flow.snapshot_id
+    assert trip_corpus.generation(trip) == marker
+
+    # Read-only status must not advertise a retry even before reconciliation.
+    before = list(Generation.objects.values())
+    assert publication(trip)["state"] == "stale"
+    assert list(Generation.objects.values()) == before
+    client = api(trip.owner)
+    page = client.get(f"/trips/{trip.pk}/generate/")
+    assert page.status_code == 200
+    assert b'name="action" value="generate"' not in page.content
+    assert b'value="retry_boundary"' not in page.content
+    count = Job.objects.count()
+    with pytest.raises(ApiError, match="execution identity"):
+        start(trip)
+    with pytest.raises(ApiError, match="execution identity"):
+        generation.job_command(
+            trip.owner,
+            trip.pk,
+            {
+                "expected_revision": trip.current_revision,
+                "action": "retry_boundary",
+                "job_id": links["writing"],
+            },
+            idempotency_key=str(uuid4()),
+        )
+    assert Job.objects.count() == count
+
+    generation.reconcile()
+    flow.refresh_from_db()
+    assert flow.stage == "stale" and flow.blocker == "superseded"
+    assert flow.links == links
+    count = Job.objects.count()
+    for _ in range(2):
+        with pytest.raises(ApiError, match="execution identity") as caught:
+            start(trip)
+        assert caught.value.status == 409
+    assert Job.objects.count() == count
+    assert not Job.objects.filter(operation="l5_review").exists()
+    assert RewriteAllowance.objects.count() == 0
+    assert len(script.requests) == 1
+
+    with transaction.atomic():
+        type(trip).objects.select_for_update().get(pk=trip.pk)
+        trip_corpus.changed(trip)
+    trip.refresh_from_db()
+    receipt = start(trip)
+    assert receipt.body["generation_id"] != str(flow.pk)
+    fresh = Generation.objects.get(pk=receipt.body["generation_id"])
+    assert fresh.corpus_generation != marker and fresh.stage == "plan"
+    flow.refresh_from_db()
+    assert flow.stage == "stale" and flow.links == links
+    assert Generation.objects.count() == 2
+    assert Job.objects.count() == count + 1
+    assert len(script.requests) == 1
