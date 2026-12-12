@@ -556,16 +556,19 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     claim, memory, scene = apply_l4(world, trip, analysed)
     seen = trip.observation_set.get(asset_ref="asset:p01")
     candidate = trip.objectcandidate_set.get(asset_ref="asset:p02")
+    # A host text request is independently eligible; L5 writing requires a
+    # current manuscript (tested below and in test_l5_manuscript.py).
     spec = services.create_request(
-        trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
+        trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="host"
     )
-    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
+    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "host"})
     everything = [seen, candidate, claim, memory, scene, component]
 
     def read(record):
         return refs.resolve(trip.id, Ref.parse(reference_of(record)), revision=1)
 
-    assert all(read(record).verdict is Verdict.RESOLVED for record in everything)
+    for record in everything:
+        assert read(record).verdict is Verdict.RESOLVED, record
 
     # What the host does when a person excludes, retracts or refuses something.
     # No service changes a status yet; that comes with the pull requests that
@@ -590,9 +593,10 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
 def test_a_component_that_was_switched_off_is_no_longer_in_force(world, trip):
     handoff.context(world, trip)
     spec = services.create_request(
-        trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
+        trip, item_of("T01", "title", {"source_refs": ["answer:a05"], "text": "x"}), producer="host"
     )
-    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "L5"})
+    component = catalog.add_text(spec, "Вкусы путешествия", provenance_value={"producer": "host"})
+    assert refs.resolve(trip.id, component_ref(component), revision=1).verdict is Verdict.RESOLVED
     Component.objects.filter(pk=component.pk).update(active=False)
     assert refs.resolve(trip.id, component_ref(component), revision=1).verdict is Verdict.INACTIVE
 
@@ -1074,15 +1078,19 @@ def test_a_request_may_depend_on_other_requests(world, trip):
 # --- Components -----------------------------------------------------------------
 
 
-def test_a_text_component_is_made_for_a_text_request(world, trip):
+@pytest.mark.parametrize("producer", ["host", "L5"])
+def test_a_text_component_is_made_for_a_text_request(world, trip, producer):
     handoff.context(world, trip)
     spec = services.create_request(
-        trip, item_of("T07", "story", {"source_refs": ["answer:a05"], "text": "x"}), producer="L5"
+        trip,
+        item_of("T07", "story", {"source_refs": ["answer:a05"], "text": "x"}),
+        producer=producer,
     )
     text = "Запомнилось предложение продавца.\nЯ так и не решился."
-    component = catalog.add_text(
-        spec, text, provenance_value={"producer": "L5", "model_call": str(uuid.uuid4())}
-    )
+    provenance_value = {"producer": producer}
+    if producer == "L5":
+        provenance_value["model_call"] = str(uuid.uuid4())
+    component = catalog.add_text(spec, text, provenance_value=provenance_value)
 
     assert (component.type, component.role, component.origin) == ("T07", "story", Origin.TEXT)
     assert component.text == text and component.file_key == ""
@@ -1094,8 +1102,20 @@ def test_a_text_component_is_made_for_a_text_request(world, trip):
     assert (component.review_status, component.active) == ("pending", True)
     assert spec.component == component
     outcome = refs.resolve(trip.id, component_ref(component), revision=1)
-    assert outcome.verdict is Verdict.RESOLVED and outcome.record == component
-    assert outcome.record.request_id == spec.pk
+    request_ref = services.ref_of(spec)
+    request_outcome = refs.resolve(trip.id, request_ref, revision=1)
+    planner_refs = {item["ref"] for item in services.request_inputs(trip)}
+    if producer == "host":
+        assert outcome.verdict is Verdict.RESOLVED and outcome.record == component
+        assert outcome.record.request_id == spec.pk
+        assert request_outcome.verdict is Verdict.RESOLVED
+        assert str(request_ref) in planner_refs
+    else:
+        # A standalone L5 text is stored, but is not a published manuscript.
+        # It is neither eligible downstream nor selectable by the upstream planner.
+        assert outcome.verdict is Verdict.INACTIVE and not outcome.ok
+        assert request_outcome.verdict is Verdict.INACTIVE and not request_outcome.ok
+        assert str(request_ref) not in planner_refs
 
 
 def test_only_a_text_request_takes_a_text(world, trip):

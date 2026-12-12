@@ -1,0 +1,62 @@
+"""The runner's L5 writing operation, with independently committed unit answers."""
+
+from django.db import connection
+
+from travelbook.editorial import l5_write, l5_write_validation, manuscripts
+from travelbook.gateway import runtime
+from travelbook.jobs import registry
+from travelbook.jobs.interface import Job
+
+
+def _result(manuscript, *, reused):
+    return {
+        "operation": l5_write.OPERATION,
+        "manuscript_id": str(manuscript.pk),
+        "reused": reused,
+        "structural_status": manuscript.acceptance["structural_status"],
+        "acceptance_limit": manuscript.acceptance["acceptance_limit"],
+    }
+
+
+def handler(job: Job):
+    """Authenticate and resume the prefix; never pay with database locks held."""
+    if connection.in_atomic_block:
+        raise RuntimeError("The L5 writing handler must run outside a transaction.")
+    identity = dict(job.payload)
+    purchased = False
+    while True:
+        plan, existing, unit = manuscripts.prepare(job, identity)
+        if existing is not None:
+            return _result(existing, reused=True)
+        if unit is None:
+            return _result(manuscripts.publish(job, identity), reused=not purchased)
+        if unit.prompt is None:
+            manuscripts.checkpoint(job, identity, unit, unit.empty_record["output"], [])
+            continue
+        if not unit.payment_ready:
+            raise RuntimeError("The writing handler received a unit not ready for payment.")
+
+        def still_held(acquisition, _unit=unit):
+            manuscripts.before_attempt(acquisition, identity, _unit)
+
+        with l5_write.request_frame():
+            answer = runtime.default_completer()(
+                unit.prompt,
+                trip=job.trip,
+                job=job,
+                schema=l5_write.SCHEMA,
+                validate=lambda output, _plan=plan, _unit=unit: l5_write_validation.problems(
+                    _plan,
+                    _unit.unit_ref,
+                    output,
+                    band_pin=_unit.band_pin,
+                    prior_outputs=_unit.prior_outputs,
+                ),
+                still_held=still_held,
+            )
+        purchased = True
+        manuscripts.checkpoint(job, identity, unit, answer.data, [answer.model_call_id])
+
+
+def register():
+    registry.register(l5_write.OPERATION, handler)

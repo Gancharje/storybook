@@ -1,0 +1,20 @@
+{% extends "web/base.html" %}
+{% block title %}Manuscript — TravelBook{% endblock %}
+{% block content %}
+  <p><a href="{% url 'trip' trip.pk %}">Back to trip</a></p>
+  <h1>{{ title }}</h1>
+  <p>Manuscript version {{ manuscript.version }} —
+    {% if current %}Current{% else %}Historical — not eligible for production{% endif %}
+  </p>
+  <p>{{ acceptance_limit }}</p>
+  {% for unit in units %}
+    <section>
+      <h2>Unit {{ forloop.counter }}</h2>
+      {% for block in unit.blocks %}
+        <p>{{ block.text|linebreaksbr }}</p>
+      {% empty %}
+        <p>No text planned for this unit.</p>
+      {% endfor %}
+    </section>
+  {% endfor %}
+{% endblock %}

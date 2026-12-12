@@ -1,4 +1,4 @@
-"""Editorial read of all component requests, including their typed dependencies."""
+"""Editorial read of upstream requests, including their typed dependencies."""
 
 from travelbook.catalog.models import ComponentRequest
 from travelbook.catalog.services import PAYLOAD_REFS
@@ -20,7 +20,10 @@ def requests(trip) -> list[dict]:
     """Keep the request's original validated payload and lifecycle state."""
     found = []
     for row in (
-        ComponentRequest.objects.filter(trip_id=trip.pk).select_related("revision").order_by("pk")
+        ComponentRequest.objects.filter(trip_id=trip.pk)
+        .exclude(producer="L5", type__startswith="T")
+        .select_related("revision")
+        .order_by("pk")
     ):
         issue = None
         if row.status == "excluded":
@@ -65,8 +68,10 @@ def requests(trip) -> list[dict]:
 
 
 def expected_refs(trip) -> set[str]:
-    """All request IDs, including excluded requests and unactivated drafts."""
+    """Independently enumerate upstream IDs, including exclusions and drafts."""
     return {
         f"request:{pk}"
-        for pk in ComponentRequest.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
+        for pk in ComponentRequest.objects.filter(trip_id=trip.pk)
+        .exclude(producer="L5", type__startswith="T")
+        .values_list("pk", flat=True)
     }

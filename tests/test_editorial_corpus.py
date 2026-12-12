@@ -97,11 +97,13 @@ def source_models():
 
 def expected_refs(trip):
     """Enumerate from the database, not the projection's own output."""
-    return {
-        f"{kind}:{ident}"
-        for kind, model in source_models()
-        for ident in model.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
-    }
+    found = set()
+    for kind, model in source_models():
+        rows = model.objects.filter(trip_id=trip.pk)
+        if kind == "request":
+            rows = rows.exclude(producer="L5", type__startswith="T")
+        found.update(f"{kind}:{ident}" for ident in rows.values_list("pk", flat=True))
+    return found
 
 
 def material(found, ref):

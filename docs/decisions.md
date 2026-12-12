@@ -4014,3 +4014,178 @@ and ADR-0051 (art provider, PR-22) are explicitly reassigned to ADR-0054
 and ADR-0055 respectively. ADR-0053 remains reserved for topic templates.
 The PROGRESS.md index uses the same numbering; the later lanes must use
 these assignments at integration.
+
+## ADR-0052 — PR-17: ordered unit writing with batch preflight and authenticated checkpoints
+
+*Status: accepted design; implemented, A–D closed at `1df09702`; merge gate pending.*
+
+**Context.** PR-16 is merged at `8e647065` (#53; final PR head
+`2d52ad8d`, CI run 48949358884 green). Writing is the next operation of
+the same L5 role, not a new semantic layer. Its implementation is draft
+#54 on `tb/pr-17-l5-write`. Retain the numbering reservations recorded
+in ADR-0051: 0053 topic templates, 0054 graphics, 0055 art provider.
+The remaining four writing decisions therefore use 0056–0059.
+
+**Decision.** Generate sequentially, one call per nonempty planned unit.
+Reuse the pinned projection and manifest, relevant original evidence,
+neighboring intents, voice and deterministic motif history. Pin the
+plan, unit, assembly, model, prompt, schema, execution configuration,
+output allowance, format and band configuration. Include the unit
+selector in the actual gateway fingerprint. Preflight every nonempty
+unit's full serialized request, output allowance and repair reserve
+before buying the first. Empty units complete locally in their planned
+positions without any call ID.
+
+Register the operation through editorial's app configuration; use
+trip-before-job locks, current-plan consumption and acquisition fences,
+and the existing admission transaction after the limiter. Keep each
+validated unit checkpoint separately, bound to unit identity, request
+fingerprint, canonical response digest and successful gateway call ID.
+The Lead's local batch C tests exposed a production defect:
+`gateway/completer.py` previously recorded canonical response digests
+only for `l5_plan`; successful `l5_write` settlements had no digest,
+making writing checkpoint authentication impossible. Batch C fix
+`802a45c4` extended the same settlement digest recording to `l5_write`
+without weakening gateway verification.
+Authenticate the ordered prefix before skipping payment or rebuilding
+motif history. The pending request identity binds the prefix before
+purchase. Refuse out-of-order or substituted checkpoints; never derive
+new payment identities from altered input. Reconstruct incrementally,
+one assembly per unit per recovery pass. Historical requests use their
+recorded admission limits; current limits govern prospective purchases.
+Admission ceilings are not logical payment identity.
+
+**Consequences.** A crash after a committed checkpoint does not require
+repayment of that unit. An accepted answer lost before checkpointing is
+not recoverable from the ledger's digest: `result_accepted` pauses the
+job and explicit `budget_accept` plus resume is required for another
+attempt within the cap. No-fit is an explicit unpaid refusal; the byte
+bound is conservative, not provider-measured. Serialization of different
+inputs is lease-scoped, not cancellation of dispatched requests. The
+17-unit fitting assembly-count regression bounds work across the run;
+maximum-size timing has not been measured. W1–W4; ADR-0047/0049.
+
+## ADR-0056 — PR-17: accumulated actual protected coverage before settlement
+
+*Status: accepted design; implemented at `1df09702`; merge gate pending.*
+
+**Context.** Two units can share responsibility for a protected source.
+Validating each against the original plan alone lets both omit it, so
+a manuscript may become irreparably incomplete after successful
+settlement of all units.
+
+**Decision.** Validate schema, one block per expected spec, authorized
+sources and visuals, scopes and storable nonblank text. Derive canonical
+component metadata only from the host plan. Recalculate representable
+protected coverage (ADR-0050) using authenticated earlier actual block
+citations, the candidate unit's actual citations and remaining planned
+coverage. If the candidate loses required coverage, refuse it before
+successful settlement; the existing gateway permits at most the initial
+attempt and one bounded same-layer repair. Recheck at checkpoint and
+complete publication. Keep the raw response unchanged; acceptance
+metadata is derived separately. Record capacity-band measurements and
+out-of-band findings, or an explicit unmeasured finding when no range
+was supplied, without truncation or paid repair on that basis alone.
+
+**Consequences.** The shared-protection runner regression exercises two
+omissions and repair at the offending unit before checkpointing
+(`tests/test_l5_write_runner.py::test_accumulated_protection_repairs_last_omission`).
+Structural coverage does not establish semantic truth or literary
+quality. W5/W6 and R2; ADR-0050/0051.
+
+## ADR-0057 — PR-17: L5-specific verbatim quotation semantics
+
+*Status: accepted R1 ruling; implemented at `1df09702`; merge gate pending.*
+
+**Context.** L5 quotations must preserve authored original words, not
+normalized variants, corrected text, selected option labels or passages
+assembled from separate evidence. A display label is not an utterance.
+
+**Decision.** Require `exact_quote=true` for T06/T08 and validate any
+other block marked as an exact quote. Require a contiguous,
+character-for-character passage in an eligible cited original as
+stored, with factual scope and source authorization intact. Follow
+explicit original-answer dependencies through claims and memories;
+do not expose diagnostic-only originals. An impossible required quote
+blocks preflight. The existing `contracts/quotes.py` and its other
+callers remain unchanged.
+
+**Consequences.** Exact quote checking is deterministic, including
+Unicode, spacing and original-versus-corrected distinctions. It does
+not verify arbitrary claims, inferred feelings or sensory details in
+unmarked prose. PE-16 and the negative quote/authorization tests pin
+this boundary. W5 and R1.
+
+## ADR-0058 — PR-17: immutable manuscript identity, reuse and downstream isolation
+
+*Status: accepted design; implemented at `1df09702`; merge gate pending.*
+
+**Context.** Accepted writing is a downstream result of one current
+plan and writing configuration. Repeated delivery, including equivalent
+legacy job payloads, must not buy another manuscript or unfinished
+prefix; writing must not invalidate the very plan it consumed.
+
+**Decision.** Under the trip lock allocate monotonic per-trip manuscript
+versions with UUID identity. Enforce independent accepted-input
+uniqueness in PostgreSQL (trip, plan and effective writing/band pin,
+normalized input identity and input hash). Keep the oldest equivalent
+job authoritative across pause, failure and reclaim; other jobs wait
+or reuse an accepted manuscript without payment. Publish the immutable
+manuscript, ordered blocks and host-created T01–T10 catalog requests
+and components atomically, with database-enforced block/spec uniqueness
+and deferred completeness. Freeze content and provenance, while allowing
+legitimate catalog lifecycle transitions. A failed publication preserves
+previously committed checkpoints. Owner-scoped previews escape generated
+text; historical versions are readable but never substitute for current
+eligible content. Canonical unit refs are owner/trip/revision scoped.
+
+Exclude downstream L5 text outputs from upstream corpus projection,
+independent expected-ID enumeration and generation invalidation;
+retain upstream host-created T requests. Current eligibility requires
+the pinned plan and writing configuration, not mere historical existence.
+
+**Consequences.** Publication leaves snapshot digest, generation and
+plan eligibility unchanged. Different accepted input creates a new
+version; equivalent work does not. Migration
+`editorial/0004_manuscript.py` adds new tables/triggers without a
+historical backfill. The populated reversal removes the added manuscript
+and linked catalog rows, preserves the preceding plan, and forward
+recreates the schema. Tests exercise precise database refusal names,
+partial-publication rollback, lifecycle, identity and currentness,
+including same-revision mutation and lease expiry during block creation.
+W7 and R4.
+
+## ADR-0059 — PR-17: runtime review deferred, offline evidence only
+
+*Status: accepted R3 ruling; implemented at `1df09702`; merge gate pending.*
+
+**Context.** Structural writing acceptance is not a factual or literary
+verdict. The frozen review prompt and schema specify a later operation
+of the same L5 role.
+
+**Decision.** Leave runtime `l5_review` and the generate/review flow
+to PR-18; do not modify the frozen prompt/schema baselines or introduce
+another layer. Preserve the structural acceptance limit in manuscript
+records and runner results. Replay the authored PE-16 and PE-17
+development fixtures and PE-18 holdout, keeping holdout out of tuning.
+PE-19 is a development-only offline review-contract fixture: precise
+unit/spec/source references, critical invented-quote and missing-story
+issues, and repair suggestions. No runtime reviewer call is made.
+
+**Consequences and evidence.** The AC14 partial comparison in
+`tests/test_l5_write_evaluation.py` is against the original survey
+evidence: PE-16 tests exact words and distinct observation scope;
+PE-18 tests adjacent units sharing original recollection without an
+event photo. These are authored structural examples, not generated
+literary results, comparative quality scores or human judgments.
+Separate factual and literary review remains necessary.
+The Lead reports 96 write-side cases passed locally at `1df09702`;
+both independent reviewers closed A–D. See PROGRESS.md for the test
+files. CI run 48968200957 on `1df09702` concluded CANCELLED,
+superseded by the records push: five jobs succeeded and the test job
+was cancelled mid-run. Run 48968995041 on records head `81a9f8cd`
+was IN PROGRESS at the writing of these corrections. The records
+corrections commit runs its own CI, whose conclusion the Lead records
+at the gate. No final-head green is claimed. Final records review
+precedes the Lead's merge decision. No live calls, frozen baseline
+edits or new spending authority.

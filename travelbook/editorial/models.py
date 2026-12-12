@@ -236,3 +236,84 @@ class EditorialUnit(models.Model):
         if not self._state.adding:
             raise RuntimeError("An editorial unit is written once.")
         super().save(*args, **kwargs)
+
+
+class Manuscript(models.Model):
+    """One immutable, complete structural acceptance of an ordered plan."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    plan = models.ForeignKey(EditorialPlan, on_delete=models.CASCADE)
+    version = models.PositiveBigIntegerField()
+    job_id = models.UUIDField(unique=True)
+    input_hash = models.CharField(max_length=64)
+    identity = models.JSONField()
+    checkpoints = models.JSONField()
+    acceptance = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["trip_id", "version"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "version"], name="editorial_manuscript_version"
+            ),
+            models.UniqueConstraint(
+                fields=["trip", "input_hash"], name="editorial_manuscript_input"
+            ),
+            models.UniqueConstraint(
+                models.F("trip"),
+                models.Func(
+                    "identity",
+                    template="(%(expressions)s - ARRAY['context_tokens','repair_bytes'])",
+                    output_field=models.JSONField(),
+                ),
+                name="editorial_manuscript_identity",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(input_hash__regex=r"^[0-9a-f]{64}$"),
+                name="editorial_manuscript_hash",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(version__gte=1), name="editorial_manuscript_positive"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Manuscript {self.version} of {self.plan_id}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A manuscript is written once.")
+        super().save(*args, **kwargs)
+
+
+class ManuscriptBlock(models.Model):
+    """The canonical ordered block and its immutable catalog realization."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    manuscript = models.ForeignKey(Manuscript, on_delete=models.CASCADE, related_name="blocks")
+    unit = models.ForeignKey(EditorialUnit, on_delete=models.CASCADE)
+    position = models.PositiveIntegerField()
+    spec_local_id = models.CharField(max_length=100)
+    document = models.JSONField()
+    component = models.OneToOneField("catalog.Component", on_delete=models.CASCADE)
+
+    class Meta:
+        ordering = ["unit__position", "position"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["manuscript", "unit", "position"], name="editorial_block_position"
+            ),
+            models.UniqueConstraint(
+                fields=["manuscript", "spec_local_id"], name="editorial_block_spec"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Manuscript block {self.position} of {self.manuscript_id}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A manuscript block is written once.")
+        super().save(*args, **kwargs)
