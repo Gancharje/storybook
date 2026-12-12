@@ -595,6 +595,31 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
     return Coverage(tuple(states))
 
 
+def photo_reachability(trip):
+    """Report analysis and independent admission blockers, with no side effects."""
+    ready = {asset_ref_of(asset): content_hash_of(asset) for asset in active_assets(trip)}
+    blocks = runtime.photo_admission_blocks(trip.pk, ready)
+    try:
+        versions = versions_in_force()
+    except ValueError:
+        return [
+            {
+                "asset_ref": asset_ref_of(asset),
+                "analysis_status": "not_configured",
+                "admission_blocks": blocks.get(asset_ref_of(asset), []),
+            }
+            for asset in trips.assets_active(trip)
+        ]
+    return [
+        {
+            "asset_ref": state.asset_ref,
+            "analysis_status": state.status,
+            "admission_blocks": blocks.get(state.asset_ref, []),
+        }
+        for state in coverage(trip, versions).states
+    ]
+
+
 class AnalysisBlocked(ApiError):
     """The L1 barrier: at least one active photo has no accepted analysis, so
     the trip does not go on to grouping. Not retryable as it is: what is run

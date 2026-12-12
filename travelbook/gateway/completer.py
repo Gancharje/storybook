@@ -879,8 +879,7 @@ class _Completer:
         # UNKNOWN to FAILED atomically with the decision and the ledger.
         # An offline, unreserved fixture cannot hold a paid ambiguity.
         unknown = (
-            runtime._photo_calls(job.trip_id, *scope)
-            .filter(status=Status.UNKNOWN, reserved_at__isnull=False)
+            runtime.unresolved_photo_calls(job.trip_id, *scope)
             .order_by("created_at", "pk")
             .first()
         )

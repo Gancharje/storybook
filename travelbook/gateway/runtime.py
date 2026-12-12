@@ -201,6 +201,39 @@ def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
         )
 
 
+def unresolved_photo_calls(trip_id, asset_ref, content_hash):
+    """The paid ambiguity predicate shared by admission and read-only reports."""
+    return _photo_calls(trip_id, asset_ref, content_hash).filter(
+        status="unknown", reserved_at__isnull=False
+    )
+
+
+def photo_admission_blocks(trip_id, assets: Mapping[str, str]) -> dict[str, list[str]]:
+    """Observe the ledger without allocating, resolving, expiring or settling.
+
+    Blockers are independent of accepted analysis. In particular a refused
+    photo can also have an accepted unpaid checkpoint. A PREPARED row is
+    reported as a standing reservation, not resolved on this read.
+    """
+    from django.utils import timezone
+
+    refused = photo_refusals(trip_id, assets)
+    now = timezone.now()
+    found = {}
+    for ref, digest in assets.items():
+        blocks = []
+        if ref in refused:
+            blocks.append("provider_refused")
+        if unresolved_photo_calls(trip_id, ref, digest).exists():
+            blocks.append("outcome_unknown")
+        if _photo_calls(trip_id, ref, digest).filter(
+            Q(status="prepared") | Q(repair_until__gt=now)
+        ).exists():
+            blocks.append("attempt_underway")
+        found[ref] = blocks
+    return found
+
+
 def matches_l1_checkpoint(
     job_id, trip_id, asset_ref, content_hash, prompt, model, schema, format_, call_id, data
 ) -> bool:

@@ -21,6 +21,7 @@ from tests.test_catalog_lifecycle import (
 from tests.test_catalog_lifecycle import (
     isolated_evidence_boundary as isolated_evidence_boundary,
 )
+from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
 from tests.test_editorial_snapshot import merge
 from tests.test_gateway_completer import Guard, Scripted
 from tests.test_gateway_transport import answer
@@ -784,5 +785,49 @@ def test_materialization_keeps_l5_review_gate_and_legacy_distinction(
         assert not ProductionRecord.objects.filter(component=component).exists()
         request.refresh_from_db()
         assert request.status == "queued"
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+
+
+def test_reachability_read_preserves_l5_review_and_publication_fences(client, writing_job):
+    trip, kept, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    client.force_login(trip.owner)
+    # A report between checkpoint and publication cannot consume the paid
+    # checkpoint, invalidate the plan, or create a manuscript.
+    before = read_without_writes(client, trip)
+    assert_report_only(before)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    manuscript = manuscripts.publish(job, identity)
+    component = manuscript.blocks.get().component
+    request = component.request
+    ref = f"request:{request.pk}"
+
+    def text_route(report):
+        return by_type(report)[request.type]["routes"][0]
+
+    pending = read_without_writes(client, trip)
+    assert_report_only(pending)
+    assert ref not in text_route(pending)["evidence_request_refs"]
+    assert any(
+        item["request_ref"] == ref
+        for item in by_type(pending)[request.type]["missing_evidence"]
+    )
+    reviewed(manuscript)
+    reviewed_report = read_without_writes(client, trip)
+    assert_report_only(reviewed_report)
+    assert ref in text_route(reviewed_report)["evidence_request_refs"]
+    assert by_type(reviewed_report)[request.type]["status"] == "supported"
+    assert not ProductionRecord.objects.filter(component=component).exists()
+    assert refs.resolve(
+        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
+    ).ok
+    Component.objects.filter(pk=component.pk).update(review_status="rejected")
+    rejected = read_without_writes(client, trip, slash="/")
+    assert ref not in text_route(rejected)["evidence_request_refs"]
+    assert not refs.resolve(
+        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
+    ).ok
     assert snapshot.current(trip).pk == kept.pk
     assert plans.current(trip).pk == plan.pk

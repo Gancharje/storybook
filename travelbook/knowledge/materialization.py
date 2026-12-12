@@ -18,7 +18,7 @@ from uuid import UUID
 
 from travelbook.catalog import capabilities, lifecycle
 from travelbook.catalog.corpus import payload_refs
-from travelbook.core.errors import unprocessable
+from travelbook.core.errors import ApiError, unprocessable
 from travelbook.core.refs import RESERVED, Ref, resolve
 from travelbook.knowledge import services
 from travelbook.knowledge.models import (
@@ -902,3 +902,34 @@ def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=fr
     else:
         _unavailable("There is no evidence predicate for this type.")
     return evidence.finish()
+
+
+def reachability_diagnostics(trip, requests):
+    """Reuse the current evidence predicates, without certifying production.
+
+    The caller holds the current trip fence. A single read of the editorial
+    graph is shared across the candidates. The return is diagnostics only:
+    neither the evidence digests nor content or production credentials leave
+    this owner. An absent producer is not a reason to invent missing facts.
+    """
+    if not requests:
+        return {}
+    if _graph_reader is None:
+        return {
+            (request.pk, origin): "The currentness graph is unavailable."
+            for request in requests
+            for origin in capabilities.entries()[request.type].origins
+        }
+    graph = _graph_reader(trip)
+    findings = {}
+    for request in requests:
+        for origin in capabilities.entries()[request.type].origins:
+            try:
+                checked_hashes(trip, request, origin, graph=graph)
+            except ApiError as error:
+                if error.code != "component_unavailable":
+                    raise
+                findings[(request.pk, origin)] = error.message
+            else:
+                findings[(request.pk, origin)] = None
+    return findings

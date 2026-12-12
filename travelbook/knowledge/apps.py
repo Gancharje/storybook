@@ -20,16 +20,18 @@ class KnowledgeConfig(AppConfig):
     def ready(self):
         # Say who answers for the references this module owns.
         from travelbook.catalog.lifecycle import register_evidence_owner
-        from travelbook.knowledge import refs, services
+        from travelbook.catalog.reachability import register_readers
+        from travelbook.knowledge import analysis, materialization, refs, services
 
         refs.register_resolvers()
         register_evidence_owner(services._materialization_evidence)
+        register_readers(materialization.reachability_diagnostics, analysis.photo_reachability)
 
         # Say who runs the operations of L1. Both makers are called here, at
         # the worker's start: a blank model setting or id is refused now, and
         # the start ends with the error — never a per-job retry.
         from travelbook.jobs import registry
-        from travelbook.knowledge import analysis, l1_job
+        from travelbook.knowledge import l1_job
 
         l1_job.register()
         registry.register_admission(l1_job.OPERATION, analysis.admission_scope)

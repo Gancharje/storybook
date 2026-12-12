@@ -161,3 +161,10 @@ THE_TABLE += [
     "/api/v1/trips/<uuid:trip_id>/publication/acknowledge",
     "/api/v1/trips/<uuid:trip_id>/publication/acknowledge/",
 ]
+
+
+# PR-19: read-only catalog reachability, both authenticated API forms.
+THE_TABLE += [
+    "/api/v1/trips/<uuid:trip_id>/catalog/reachability",
+    "/api/v1/trips/<uuid:trip_id>/catalog/reachability/",
+]
