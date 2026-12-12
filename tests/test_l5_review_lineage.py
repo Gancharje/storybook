@@ -27,9 +27,9 @@ from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_runner import no_broker as no_broker
 from tests.test_l5_review_assembly import draft as synthetic_draft
 from tests.test_l5_review_validation import issue, response
-from tests.test_l5_write_validation import output, protected_plan
 from tests.test_l5_write_runner import queued, responses
 from tests.test_l5_write_runner import writing as writing
+from tests.test_l5_write_validation import block, output, protected_plan
 from travelbook.catalog.models import Component, ComponentRequest
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
