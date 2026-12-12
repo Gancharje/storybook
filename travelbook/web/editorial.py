@@ -36,6 +36,7 @@ STATUS = {
         "re_review": "Reviewing the replacement",
         "ready": "Manuscript ready for your review",
         "blocked": "Generation blocked",
+        "boundary_retry": "Allocation paused — retry this boundary only",
         "stale": "The material changed. Generate from the current revision.",
         "paused": "Paused — check the reason before resuming",
         "failed": "This step failed",
@@ -50,6 +51,7 @@ STATUS = {
         "re_review": "Проверяем исправленную рукопись",
         "ready": "Рукопись готова к вашей проверке",
         "blocked": "Создание приостановлено из-за ошибок",
+        "boundary_retry": "Пауза — повторите только переход между этапами",
         "stale": "Материалы изменились. Начните создание для текущей версии.",
         "paused": "Пауза — проверьте причину перед возобновлением",
         "failed": "На этом этапе возникла ошибка",
@@ -91,7 +93,7 @@ def _command(request, trip_id):
             },
             idempotency_key=key,
         )
-    elif action in ("retry", "resume", "cancel"):
+    elif action in ("retry", "resume", "cancel", "retry_boundary"):
         generation.job_command(
             request.user,
             trip_id,
@@ -118,7 +120,9 @@ def generate(request, trip_id):
         error = refused
     status = generation.publication(request.user, trip_id)
     active = status["stage"] in generation.STAGES
-    poll = active and status["state"] not in ("canceled", "paused", "stale", "blocked")
+    poll = active and status["state"] not in (
+        "canceled", "paused", "stale", "blocked", "boundary_retry"
+    )
     job = status["job"] or {}
     preview = status["preview"] or {}
     signature = "|".join(

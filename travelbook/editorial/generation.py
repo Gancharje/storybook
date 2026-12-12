@@ -30,6 +30,7 @@ OPERATIONS = {
     "re_review": "l5_review",
 }
 TERMINAL = ("ready", "blocked", "stale")
+BOUNDARY = "boundary:"
 
 
 def _revision(data):
@@ -99,8 +100,28 @@ def _started(flow):
             "job_id": flow.links.get(flow.stage),
             "job_ids": _job_ids(flow),
             "stage": flow.stage,
+            "state": "boundary_retry" if _boundary_failed(flow) else flow.stage,
         },
     )
+
+
+def _boundary_failed(flow):
+    return flow.stage in STAGES and flow.blocker.startswith(BOUNDARY)
+
+
+def _require_existing_flow(flow):
+    """Refuse an obsolete execution rather than silently allocate another lineage."""
+    if flow.stage == "stale":
+        raise conflict("The generation execution identity changed.")
+    if flow.review_id is not None and flow.stage in ("ready", "blocked"):
+        if _current_review(flow) is None:
+            raise conflict("The generation execution identity changed; review the current draft.")
+    if flow.stage in STAGES and not _boundary_failed(flow):
+        row = _stage_job(flow, locked=True)
+        if row.status == "stale":
+            raise conflict("The generation execution identity changed; retry the pinned stage.")
+        if flow.stage == "plan" and plans.identity_of(flow.snapshot) != row.payload:
+            raise conflict("The generation execution identity changed.")
 
 
 def start(user, trip_id, data, *, idempotency_key):
@@ -123,6 +144,10 @@ def start(user, trip_id, data, *, idempotency_key):
         flow = _for_fence(trip, revision.number, marker)
         if flow is not None:
             with _guard(flow):
+                _require_existing_flow(flow)
+                if _boundary_failed(flow):
+                    advance(flow.pk, retry_boundary=True)
+                    flow.refresh_from_db()
                 return _started(flow)
         kept = snapshot.materialize(
             trip, expected_revision=revision.number, expected_corpus_generation=marker
@@ -253,7 +278,7 @@ def _writing_completed(flow, row):
     _move(flow, "re_review", successor=successor)
 
 
-def _review_completed(flow, row):
+def _review_completed(flow, row, *, retry_boundary=False):
     written = Manuscript.objects.filter(trip=flow.trip, pk=row.payload["manuscript_id"]).first()
     if written is None or written.plan.snapshot_id != flow.snapshot_id:
         raise conflict("The generation review names a different manuscript.")
@@ -291,19 +316,36 @@ def _review_completed(flow, row):
                 raise conflict("The clear review is no longer current.")
             _move(flow, "ready", review=accepted)
     elif state == "blocked" and accepted.acceptance["blocked"]:
-        _move(
-            flow,
-            "blocked",
-            review=accepted,
-            blocker=row.result.get("blocker") or "critical_review",
-            message="Critical findings remain. Correct the material before generating again.",
-        )
+        reason = row.result.get("blocker") or "critical_review"
+        if reason == "no_fit" and flow.stage == "review":
+            if retry_boundary:
+                # The review is already accepted. Resume only its unpaid
+                # allocation, using the same immutable review and round.
+                with manuscripts.consumption_guard(flow.trip, written.pk):
+                    successor, _ = manuscripts.enqueue_rewrite(flow.trip, review_id=accepted.pk)
+                    _move(flow, "rewrite", successor=successor)
+            else:
+                _move(
+                    flow, flow.stage, review=accepted, blocker=BOUNDARY + reason,
+                    message=(
+                        "The replacement review cannot fit. "
+                        "Retry allocation after capacity is restored."
+                    ),
+                )
+        else:
+            _move(
+                flow,
+                "blocked",
+                review=accepted,
+                blocker=reason,
+                message="Critical findings remain. Correct the material before generating again.",
+            )
     else:
         raise conflict("The generation review transition is inconsistent.")
 
 
 @transaction.atomic
-def advance(generation_id):
+def advance(generation_id, *, retry_boundary=False):
     """Advance one boundary, or wait without allocating work.
 
     Read the job under the trip lock. Cancellation, budget pause, failure and
@@ -313,9 +355,19 @@ def advance(generation_id):
     seed = Generation.objects.select_related("trip").filter(pk=generation_id).first()
     if seed is None or not seed.trip.active:
         return
-    trips.revision_in_force(seed.trip)
-    flow = Generation.objects.select_for_update().get(pk=seed.pk)
-    if flow.stage in TERMINAL:
+    # A tombstone or deletion can win between the initial scan and this
+    # lock. Isolate that race in a savepoint; do not abort the other flows.
+    try:
+        with transaction.atomic():
+            trips.revision_in_force(seed.trip)
+    except ApiError as error:
+        if error.status == 409:
+            return
+        raise
+    flow = Generation.objects.select_for_update().filter(pk=seed.pk).first()
+    if flow is None or flow.stage in TERMINAL:
+        return
+    if _boundary_failed(flow) and not retry_boundary:
         return
     try:
         with transaction.atomic(), _guard(flow):
@@ -329,15 +381,20 @@ def advance(generation_id):
             elif flow.stage in ("writing", "rewrite"):
                 _writing_completed(flow, row)
             else:
-                _review_completed(flow, row)
+                _review_completed(flow, row, retry_boundary=retry_boundary)
     except ApiError as error:
         # Allocation and the attempted state transition were rolled back.
         # Never silently create a fresh generation for a stale input.
         flow.refresh_from_db()
-        if error.status == 409:
-            _move(flow, "stale", blocker=error.code, message=error.message)
+        if error.status in (409, 429) or error.code == "no_fit":
+            # Keep the completed predecessor and its link. A retry rechecks
+            # every fence, never restarts the job or resets the round.
+            _move(
+                flow, flow.stage, review=flow.review,
+                blocker=BOUNDARY + error.code, message=error.message,
+            )
         elif error.status == 422:
-            _move(flow, "blocked", blocker=error.code, message=error.message)
+            _move(flow, "blocked", review=flow.review, blocker=error.code, message=error.message)
         else:
             raise
 
@@ -346,6 +403,7 @@ def reconcile(*, batch=200):
     """Bounded, fair periodic recovery; neither GET nor receipt replay advances work."""
     pending = list(
         Generation.objects.filter(stage__in=STAGES, trip__active=True)
+        .exclude(blocker__startswith=BOUNDARY)
         .order_by("updated_at", "pk")
         .values_list("pk", flat=True)[:batch]
     )
@@ -394,15 +452,21 @@ def _preview(flow):
     written = manuscripts.current(flow.trip)
     if written is None or written.plan.snapshot_id != flow.snapshot_id:
         return None, None
-    review = reviews.current(written)
+    units, lifecycle_eligible = manuscripts.preview_units(written)
+    # Authenticated findings remain visible when a lifecycle rejection
+    # invalidates downstream eligibility; these are not a current clearance.
+    review = lineage.current_review(written)
     return {
         "manuscript_id": str(written.pk),
         "version": written.version,
         "review_id": str(review.pk) if review is not None else None,
         "title": written.plan.document["title"],
-        "units": deepcopy(written.acceptance["units"]),
+        "units": units,
         "acceptance_limit": written.acceptance["acceptance_limit"],
-        "review_clear": review is not None and not review.acceptance["blocked"],
+        "lifecycle_eligible": lifecycle_eligible,
+        "review_clear": (
+            lifecycle_eligible and review is not None and not review.acceptance["blocked"]
+        ),
     }, review
 
 
@@ -416,7 +480,7 @@ def publication(user, trip_id):
         if Generation.objects.filter(trip=trip).exists():
             state = "stale"
     else:
-        state = flow.stage
+        state = "boundary_retry" if _boundary_failed(flow) else flow.stage
     body = {
         "trip_id": str(trip.pk),
         "revision": trip.current_revision,
@@ -448,7 +512,7 @@ def publication(user, trip_id):
         stage=flow.stage,
         job_ids=_job_ids(flow),
         message=flow.message,
-        blocker=flow.blocker or None,
+        blocker=flow.blocker.removeprefix(BOUNDARY) or None,
     )
     try:
         with _guard(flow):
@@ -462,7 +526,9 @@ def publication(user, trip_id):
             if flow.stage in STAGES:
                 job = _stage_job(flow)
                 body["job"] = jobs.job_payload(job)
-                if job.status in ("paused", "failed", "canceled", "stale"):
+                if not _boundary_failed(flow) and job.status in (
+                    "paused", "failed", "canceled", "stale"
+                ):
                     body["state"] = job.status
                     body["message"] = job.reason or job.error
             elif flow.stage == "ready":
@@ -526,9 +592,19 @@ def job_command(user, trip_id, data, *, idempotency_key):
             raise conflict("There is no current generation job to change.")
         with _guard(flow):
             job = _stage_job(flow, locked=True)
-            if str(job.pk) != data.get("job_id") or reviews.TRANSITION in job.result:
+            if str(job.pk) != data.get("job_id"):
                 raise conflict("The generation stage changed; refresh its progress.")
             action = data.get("action")
+            if action == "retry_boundary":
+                if not _boundary_failed(flow):
+                    raise conflict("The allocation boundary is no longer waiting for retry.")
+                advance(flow.pk, retry_boundary=True)
+                flow.refresh_from_db()
+                return _started(flow)
+            if _boundary_failed(flow):
+                raise conflict("Retry the allocation boundary, not the completed job.")
+            if reviews.TRANSITION in job.result:
+                raise conflict("The generation stage changed; refresh its progress.")
             if action == "retry":
                 changed = jobs.retry(trip, job.pk)
             elif action == "resume":

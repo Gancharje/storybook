@@ -4,7 +4,7 @@
   <p><a href="{% url 'trip' trip.pk %}">Back to trip</a></p>
   <h1>{{ title }}</h1>
   <p>Manuscript version {{ manuscript.version }} —
-    {% if current %}Current{% else %}Historical — not eligible for production{% endif %}
+    {% if historical or not current %}Historical — archive view, not a production preview{% elif lifecycle_eligible %}Current draft{% else %}Current draft — lifecycle blocked, not eligible for production{% endif %}
   </p>
   <p>{{ acceptance_limit }}</p>
   {% for unit in units %}

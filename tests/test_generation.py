@@ -2,18 +2,21 @@
 
 import json
 from copy import deepcopy
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import transaction
+from django.utils import timezone
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
 from tests.test_api_trips import api, token
 from tests.test_editorial_corrections import apply, flag, original_answer, ref
 from tests.test_gateway_completer import Scripted
+from tests.test_interview_kit import Book
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
@@ -21,15 +24,18 @@ from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_runner import WorkerDied, reply, scripted_handler
 from tests.test_l5_plan_runner import no_broker as no_broker
 from tests.test_l5_review_validation import issue, response
+from travelbook.catalog.models import Component
 from travelbook.core.errors import ApiError
-from travelbook.editorial import generation, manuscripts, reviews
+from travelbook.editorial import generation, l5_review, manuscripts, reviews
 from travelbook.editorial.models import Generation, KnowledgeSnapshot, Manuscript, RewriteAllowance
+from travelbook.gateway import runtime
 from travelbook.gateway.models import ModelCall
 from travelbook.interview import services as interview
 from travelbook.jobs import reconcile, runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
 from travelbook.trips import corpus as trip_corpus
+from travelbook.trips import services as trips
 
 pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 
@@ -286,6 +292,13 @@ def test_acknowledgement_is_bound_to_clear_review_and_never_pdf_approval(prepare
     replacement = manuscripts.current(trip)
     assert replacement.pk != old.pk and replacement.version == old.version + 1
     assert publication(trip)["state"] == "stale"
+    before = Job.objects.count()
+    with pytest.raises(ApiError, match="execution identity") as caught:
+        start(trip)
+    assert caught.value.status == 409
+    assert Job.objects.count() == before
+    assert Generation.objects.count() == 1
+    assert publication(trip)["state"] == "stale"
     assert not publication(trip)["acknowledged"]
     assert send(client, trip, "publication/acknowledge", data).status_code == 409
     with transaction.atomic():
@@ -394,3 +407,200 @@ def test_generation_recovers_committed_link_without_terminal_predecessor(prepare
     assert flow.stage == "re_review"
     assert RewriteAllowance.objects.count() == 1
     assert len(script.requests) == 4
+
+
+def _run_through_writing(prepared, monkeypatch, reviewed_output=None):
+    trip, _, planned = prepared
+    first = output_for(planned)
+    script = Scripted(reply(planned), reply(first), reply(reviewed_output or response()))
+    scripted_handler(monkeypatch, script)
+    start(trip)
+    flow = Generation.objects.get(trip=trip)
+    for stage in ("plan", "writing"):
+        flow.refresh_from_db()
+        assert flow.stage == stage
+        assert runner.execute(flow.links[stage]) == "succeeded"
+        if stage == "plan":
+            generation.advance(flow.pk)
+    return trip, flow, script
+
+
+@pytest.mark.parametrize("failure", ["capacity", "lifecycle"])
+def test_generation_retries_exact_successor_boundary(prepared, monkeypatch, failure):
+    trip, flow, script = _run_through_writing(prepared, monkeypatch)
+    written = manuscripts.current(trip)
+    component = written.blocks.get().component
+    before = dict(flow.links)
+    paid = ModelCall.objects.filter(operation__startswith="l5").count()
+    marker = trip_corpus.generation(trip)
+    original = runtime.text_budget
+    with monkeypatch.context() as limited:
+        if failure == "capacity":
+            limited.setattr(
+                runtime, "text_budget",
+                lambda op: replace(original(op), context_tokens=1)
+                if op == "l5_review" else original(op),
+            )
+        else:
+            Component.objects.filter(pk=component.pk).update(active=False)
+        generation.advance(flow.pk)
+        flow.refresh_from_db()
+        assert flow.stage == "writing" and flow.links == before
+        assert publication(trip)["state"] == "boundary_retry"
+        assert publication(trip)["blocker"] == (
+            "no_fit" if failure == "capacity" else "conflict"
+        )
+        reconcile.reconcile()
+        assert Job.objects.filter(operation="l5_review").count() == 0
+    if failure == "lifecycle":
+        Component.objects.filter(pk=component.pk).update(active=True)
+    assert trip_corpus.generation(trip) == marker
+    key = str(uuid4())
+    resumed = start(trip, key=key)
+    assert resumed.body["stage"] == "review"
+    flow.refresh_from_db()
+    assert flow.pk == Generation.objects.get().pk
+    assert {stage: flow.links[stage] for stage in before} == before
+    replay = start(trip, key=key)
+    assert replay.replayed and replay.body == resumed.body
+    assert Job.objects.filter(operation="l5_review").count() == 1
+    assert ModelCall.objects.filter(operation__startswith="l5").count() == paid
+    assert runner.execute(flow.links["review"]) == "succeeded"
+    generation.advance(flow.pk)
+    assert publication(trip)["state"] == "ready"
+    assert Manuscript.objects.count() == 1 and len(script.requests) == 3
+
+
+def test_generation_retries_review_capacity_without_rebuying_accepted_review(prepared, monkeypatch):
+    trip, _, planned = prepared
+    first = output_for(planned)
+    findings = response(
+        issue("unsupported_fact", unit=first["unit_ref"], spec=first["blocks"][0]["spec_local_id"])
+    )
+    trip, flow, script = _run_through_writing(prepared, monkeypatch, findings)
+    generation.advance(flow.pk)
+    flow.refresh_from_db()
+    parent = manuscripts.current(trip)
+    original = runtime.text_budget
+    size = runtime.check_text_request(
+        l5_review.build_prompt(parent), response_format=l5_review.REQUEST_FORMAT
+    )
+    with monkeypatch.context() as limited:
+        limited.setattr(
+            runtime, "text_budget",
+            lambda op: replace(original(op), context_tokens=size + 1024)
+            if op == "l5_review" else original(op),
+        )
+        assert runner.execute(flow.links["review"]) == "succeeded"
+        generation.advance(flow.pk)
+        assert publication(trip)["state"] == "boundary_retry"
+    accepted = parent.reviews.get()
+    assert accepted.acceptance["blocked"]
+    assert not RewriteAllowance.objects.exists()
+    corrected = deepcopy(first)
+    corrected["blocks"][0]["text"] = "A grounded replacement."
+    tail = Scripted(reply(corrected), reply(response()))
+    scripted_handler(monkeypatch, tail)
+    receipt = start(trip)
+    assert receipt.body["stage"] == "rewrite"
+    flow.refresh_from_db()
+    assert RewriteAllowance.objects.get().review_id == accepted.pk
+    assert start(trip).body["job_id"] == flow.links["rewrite"]
+    assert len(script.requests) == 3
+    for stage in ("rewrite", "re_review"):
+        flow.refresh_from_db()
+        assert runner.execute(flow.links[stage]) == "succeeded"
+        generation.advance(flow.pk)
+    assert publication(trip)["state"] == "ready"
+    assert len(tail.requests) == 2
+    assert RewriteAllowance.objects.count() == 1
+    assert parent.reviews.count() == 1
+
+
+def test_generation_reconciliation_survives_concurrent_deletion(prepared, monkeypatch):
+    trip, _, _ = prepared
+    start(trip)
+    disappearing = Generation.objects.get(trip=trip)
+    other = trips.create_trip(trip.owner, language="en", consent=True)
+    Book(other).begin()
+    start(other)
+    surviving = Generation.objects.get(trip=other)
+    original = trips.revision_in_force
+    deleted = []
+
+    def lock(candidate, **kwargs):
+        if candidate.pk == trip.pk and not deleted:
+            def delete():
+                type(trip).objects.filter(pk=trip.pk).update(
+                    active=False, deleted_at=timezone.now()
+                )
+
+            worker = in_background(delete)
+            worker.join(10)
+            assert not worker.is_alive() and worker.outcome is None
+            deleted.append(True)
+        return original(candidate, **kwargs)
+
+    monkeypatch.setattr(trips, "revision_in_force", lock)
+    generation.reconcile()
+    assert deleted == [True]
+    assert Generation.objects.get(pk=disappearing.pk).stage == "plan"
+    surviving.refresh_from_db()
+    assert surviving.updated_at > surviving.created_at
+    assert surviving.stage == "plan"
+
+
+def test_generation_preview_filters_lifecycle_and_retains_review_warnings(prepared, monkeypatch):
+    trip, _, planned = prepared
+    first = output_for(planned)
+    findings = response(
+        issue("voice", unit=first["unit_ref"], spec=first["blocks"][0]["spec_local_id"])
+    )
+    trip, flow, _ = _run_through_writing(prepared, monkeypatch, findings)
+    generation.advance(flow.pk)
+    flow.refresh_from_db()
+    assert runner.execute(flow.links["review"]) == "succeeded"
+    generation.advance(flow.pk)
+    before = publication(trip)
+    assert before["state"] == "ready" and before["warnings"]
+    draft = manuscripts.current(trip)
+    block = draft.blocks.get()
+    Component.objects.filter(pk=block.component_id).update(review_status="rejected")
+    after = publication(trip)
+    assert after["state"] == "stale"
+    assert not after["manuscript_ready"] and not after["acknowledged"]
+    assert not after["preview"]["lifecycle_eligible"]
+    assert not after["preview"]["review_clear"]
+    assert all(not unit["blocks"] for unit in after["preview"]["units"])
+    assert after["warnings"] == before["warnings"]
+    client = api(trip.owner)
+    ordinary = client.get(f"/trips/{trip.pk}/generate/")
+    assert ordinary.status_code == 200 and b"A remembered wait." not in ordinary.content
+    history = client.get(f"/trips/{trip.pk}/manuscript/{draft.pk}/")
+    assert history.status_code == 200 and b"Historical" in history.content
+    assert b"A remembered wait." in history.content
+
+
+@pytest.mark.parametrize("slash", ["", "/"])
+def test_acknowledgement_independent_owner_and_csrf(prepared, monkeypatch, slash):
+    trip, flow, _ = _run_through_writing(prepared, monkeypatch)
+    generation.advance(flow.pk)
+    flow.refresh_from_db()
+    assert runner.execute(flow.links["review"]) == "succeeded"
+    generation.advance(flow.pk)
+    ready = publication(trip)
+    assert ready["state"] == "ready"
+    data = {
+        "expected_revision": trip.current_revision,
+        "manuscript_id": ready["preview"]["manuscript_id"],
+        "review_id": ready["preview"]["review_id"],
+        "acknowledge": True,
+    }
+    owner = api(trip.owner)
+    other = api(get_user_model().objects.create_user("other"))
+    uri = "publication/acknowledge" + slash
+    assert send(other, trip, uri, data).status_code == 404
+    assert send(owner, trip, uri, data, csrf=False).status_code == 403
+    assert not publication(trip)["acknowledged"]
+    assert send(owner, trip, uri, data).status_code == 200
+    assert publication(trip)["acknowledged"]

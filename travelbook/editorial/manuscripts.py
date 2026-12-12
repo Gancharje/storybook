@@ -576,6 +576,25 @@ def current(trip):
     return latest
 
 
+def _lifecycle_blocks(manuscript):
+    return list(
+        manuscript.blocks.select_related("component__request")
+        .order_by("pk")
+        .select_for_update(of=("component", "component__request"))
+    )
+
+
+def _block_eligible(block):
+    component = block.component
+    request = component.request
+    return (
+        component.active
+        and component.review_status != "rejected"
+        and request.status != "excluded"
+        and request.activation is None
+    )
+
+
 def _require_lifecycle(manuscript):
     """Lock every realized component and request until the caller commits.
 
@@ -584,21 +603,20 @@ def _require_lifecycle(manuscript):
     They serialize even direct catalog updates with review publication and
     production eligibility, without holding locks during model transport.
     """
-    blocks = list(
-        manuscript.blocks.select_related("component__request")
-        .order_by("pk")
-        .select_for_update(of=("component", "component__request"))
-    )
-    for block in blocks:
-        component = block.component
-        request = component.request
-        if (
-            not component.active
-            or component.review_status == "rejected"
-            or request.status == "excluded"
-            or request.activation is not None
-        ):
-            raise conflict("The manuscript lifecycle has an ineligible block.")
+    if not all(_block_eligible(block) for block in _lifecycle_blocks(manuscript)):
+        raise conflict("The manuscript lifecycle has an ineligible block.")
+
+
+def preview_units(manuscript):
+    """Filter ordinary previews with the very same locked lifecycle predicate."""
+    units = deepcopy(manuscript.acceptance["units"])
+    blocks = _lifecycle_blocks(manuscript)
+    eligible = {block.spec_local_id for block in blocks if _block_eligible(block)}
+    for unit in units:
+        unit["blocks"] = [
+            block for block in unit["blocks"] if block["spec_local_id"] in eligible
+        ]
+    return units, len(eligible) == len(blocks)
 
 
 @contextmanager
@@ -643,24 +661,20 @@ def preview(user, trip_id, manuscript_id=None):
     if written is None:
         raise not_found()
     is_current = active is not None and active.pk == written.pk
-    units = deepcopy(written.acceptance["units"])
-    if is_current:
-        eligible = set(
-            written.blocks.filter(component__active=True)
-            .exclude(component__review_status="rejected")
-            .exclude(component__request__status="excluded")
-            .filter(component__request__activation__isnull=True)
-            .values_list("spec_local_id", flat=True)
-        )
-        for unit in units:
-            unit["blocks"] = [
-                block for block in unit["blocks"] if block["spec_local_id"] in eligible
-            ]
+    historical = manuscript_id is not None
+    if historical:
+        # Explicit version history is never the ordinary production preview.
+        units = deepcopy(written.acceptance["units"])
+        lifecycle_eligible = False
+    else:
+        units, lifecycle_eligible = preview_units(written)
     return {
         "trip": trip,
         "manuscript": written,
         "title": written.plan.document["title"],
         "current": is_current,
+        "historical": historical,
+        "lifecycle_eligible": lifecycle_eligible,
         "units": units,
         "acceptance_limit": written.acceptance["acceptance_limit"],
     }

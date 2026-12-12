@@ -26,13 +26,15 @@
       </form>
     {% endif %}
     {% if publication.job and publication.state != "stale" %}
-      {% if publication.job.retryable or publication.state == "canceled" or publication.state == "paused" or publication.job.status == "queued" or publication.job.status == "running" %}
+      {% if publication.state == "boundary_retry" or publication.job.retryable or publication.state == "canceled" or publication.state == "paused" or publication.job.status == "queued" or publication.job.status == "running" %}
         <form method="post">
           {% csrf_token %}
           <input type="hidden" name="expected_revision" value="{{ publication.revision }}">
           <input type="hidden" name="idempotency_key" value="{{ key }}">
           <input type="hidden" name="job_id" value="{{ publication.job.id }}">
-          {% if publication.state == "paused" %}
+          {% if publication.state == "boundary_retry" %}
+            <button type="submit" name="action" value="retry_boundary">{% if trip.language == "ru" %}Повторить переход между этапами{% else %}Retry allocation only{% endif %}</button>
+          {% elif publication.state == "paused" %}
             <button type="submit" name="action" value="resume">{% if trip.language == "ru" %}Возобновить этап{% else %}Resume this step{% endif %}</button>
           {% elif publication.state == "failed" or publication.state == "canceled" %}
             <button type="submit" name="action" value="retry">{% if trip.language == "ru" %}Повторить только этот этап{% else %}Retry this step only{% endif %}</button>
@@ -46,7 +48,8 @@
       <h2>{{ publication.preview.title }}</h2>
       <p>{% if trip.language == "ru" %}Версия рукописи{% else %}Manuscript version{% endif %} {{ publication.preview.version }}</p>
       <p>{{ publication.preview.acceptance_limit }}</p>
-      <p><a href="{% url 'manuscript_history' trip.pk publication.preview.manuscript_id %}">{% if trip.language == "ru" %}Читать рукопись{% else %}Read manuscript{% endif %}</a></p>
+      {% if not publication.preview.lifecycle_eligible %}<p role="alert">{% if trip.language == "ru" %}Рукопись недоступна для производства: исключённые блоки скрыты. Замечания относятся к сохранённой проверке.{% else %}This draft is not eligible for production: rejected blocks are hidden. Warnings describe the stored review.{% endif %}</p>{% endif %}
+      <p><a href="{% url 'manuscript' trip.pk %}">{% if trip.language == "ru" %}Читать текущую рукопись{% else %}Read current draft{% endif %}</a> · <a href="{% url 'manuscript_history' trip.pk publication.preview.manuscript_id %}">{% if trip.language == "ru" %}Архив версии{% else %}Version history (archive){% endif %}</a></p>
       <ol>
       {% for unit in publication.preview.units %}
         <li>
