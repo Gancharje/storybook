@@ -79,9 +79,7 @@ def test_review_rejects_diagnostic_source_and_wrong_unit_spec(quote_plan):
     )
     kept.source_index["answer:hidden"] = {"status": "diagnostic"}
     kept.document["excluded_refs"].append("answer:hidden")
-    kept.diagnostics.append(
-        {"ref": "answer:hidden", "severity": "info", "code": "excluded"}
-    )
+    kept.diagnostics.append({"ref": "answer:hidden", "severity": "info", "code": "excluded"})
     bad = response(issue("scope_error", sources=["answer:hidden"]))
     assert any(p.code == "nonselectable_ref" for p in review.problems(plan, [written], bad))
 
@@ -154,9 +152,7 @@ def test_invented_quote_allegation_refused_only_for_demonstrably_valid_quote(quo
     assert not l5_validation.problems(plan.snapshot, plan.document)
     wrong = deepcopy(written)
     wrong["blocks"][0].update(text="The water was still.", source_refs=["answer:street"])
-    assert "scope_mismatch" in {
-        p.code for p in writing.problems(plan, "unit:water", wrong)
-    }
+    assert "scope_mismatch" in {p.code for p in writing.problems(plan, "unit:water", wrong)}
     finding["source_refs"] = ["answer:street"]
     result = review.validate(plan, [wrong], response(finding)).acceptance_record()
     assert result["blocked"]

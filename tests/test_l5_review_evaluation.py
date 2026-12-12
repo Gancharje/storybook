@@ -19,9 +19,8 @@ from tests.test_l5_review_assembly import draft
 from tests.test_l5_review_validation import issue, response
 from tests.test_l5_write_validation import accepted_plan, block, output, protected_plan
 from travelbook.contracts import loader
-from travelbook.editorial import l5_review
+from travelbook.editorial import l5_review, l5_validation
 from travelbook.editorial import l5_review_validation as review
-from travelbook.editorial import l5_validation
 from travelbook.editorial import l5_write_validation as writing
 from travelbook.gateway.completer import make_completer
 from travelbook.gateway.models import ModelCall
@@ -69,7 +68,8 @@ def test_pe19_dev_invented_quote_and_missing_protected_story():
     assert record["blocked"] and all(row["blocking"] for row in record["issues"])
     assert [row["unit_ref"] for row in record["issues"]] == ["unit:quote_unit", "unit:z_story"]
     assert {row["code"] for row in record["deterministic_findings"]} >= {
-        "invented_quote", "missing_protected"
+        "invented_quote",
+        "missing_protected",
     }
     false_clear = review.validate(plan, written, response()).acceptance_record()
     assert false_clear["blocked"] and false_clear["issues"] == []

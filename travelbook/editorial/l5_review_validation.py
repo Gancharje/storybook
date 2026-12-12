@@ -89,13 +89,13 @@ def _draft_index(plan, drafted_units, check):
                     _finding(
                         "draft_spec",
                         unit_ref=unit_ref,
-                        explanation="The draft contains an unknown or duplicate text specification.",
+                        explanation=(
+                            "The draft contains an unknown or duplicate text specification."
+                        ),
                     )
                 )
                 continue
-            schema = loader.schema_problems(
-                "l5_write", {"unit_ref": unit_ref, "blocks": [raw]}
-            )
+            schema = loader.schema_problems("l5_write", {"unit_ref": unit_ref, "blocks": [raw]})
             if schema:
                 findings.append(
                     _finding(
@@ -133,7 +133,8 @@ def _draft_index(plan, drafted_units, check):
                             unit_ref=unit_ref,
                             spec=local,
                             sources=[
-                                ref for ref in raw["source_refs"]
+                                ref
+                                for ref in raw["source_refs"]
                                 if check.index.get(ref) == "material"
                             ],
                             explanation=(
@@ -233,16 +234,17 @@ def _review_issue(check, actual, issue, path, found):
     # to be among the cited sources of the criticized block. An absent
     # protected story can be named directly even if no block uses it.
     if issue["code"] == "missing_protected" and not check.protected:
+        found.add(f"{path}.code", "no_protection", "The pinned input has no protected material.")
+    if (
+        issue["code"] == "invented_quote"
+        and unit is not None
+        and _verified_quote(check, unit, matched)
+    ):
         found.add(
-            f"{path}.code", "no_protection", "The pinned input has no protected material."
+            f"{path}.code",
+            "verified_quote",
+            "The identified complete quotation matches an eligible original in its scope.",
         )
-    if issue["code"] == "invented_quote" and unit is not None:
-        if _verified_quote(check, unit, matched):
-            found.add(
-                f"{path}.code",
-                "verified_quote",
-                "The identified complete quotation matches an eligible original in its scope.",
-            )
     for key in ("explanation", "suggestion"):
         if not issue[key].strip():
             found.add(f"{path}.{key}", "blank_text", "Give a nonblank explanation or repair.")
