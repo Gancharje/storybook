@@ -329,9 +329,7 @@ def _check_transition(row, expected):
 
 
 def _successor(trip, operation, identity):
-    successor = jobs.first_equivalent(
-        trip, operation, identity, ignored_fields=ADMISSION_FIELDS
-    )
+    successor = jobs.first_equivalent(trip, operation, identity, ignored_fields=ADMISSION_FIELDS)
     if successor is None or (
         successor.input_hash != jobs.input_hash(successor.payload)
         or successor.prompt_version != identity["prompt_version"]
@@ -351,13 +349,13 @@ def recover_transition(job, identity):
     with jobs.lease_fence(job) as row:
         if TRANSITION not in row.result:
             return None
-        if row.operation != l5_review.OPERATION or row.payload != identity or (
-            row.input_hash != jobs.input_hash(identity)
+        if (
+            row.operation != l5_review.OPERATION
+            or row.payload != identity
+            or (row.input_hash != jobs.input_hash(identity))
         ):
             raise _bad_checkpoint("The predecessor review identity changed.")
-        manuscript = Manuscript.objects.filter(
-            trip=job.trip, pk=identity["manuscript_id"]
-        ).first()
+        manuscript = Manuscript.objects.filter(trip=job.trip, pk=identity["manuscript_id"]).first()
         if manuscript is None:
             raise _bad_checkpoint("The reviewed manuscript is missing.")
         with plans.consumption_guard(job.trip, manuscript.plan_id):
@@ -441,9 +439,7 @@ def recover_replacement_transition(job, identity):
     with jobs.lease_fence(job) as row:
         if TRANSITION not in row.result:
             return None
-        manuscript = Manuscript.objects.filter(
-            trip=job.trip, job_id=row.pk
-        ).first()
+        manuscript = Manuscript.objects.filter(trip=job.trip, job_id=row.pk).first()
         if manuscript is None:
             raise _bad_checkpoint("The published replacement is missing.")
         with plans.consumption_guard(job.trip, manuscript.plan_id):

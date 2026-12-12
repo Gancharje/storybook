@@ -640,8 +640,10 @@ def test_multiunit_rewrite_recovers_shared_and_unaffected_protection(prepared, b
     third.update(local_id="kept", source_refs=[unaffected])
     third["scope_ref"] = "funnel:trip_context"
     third["texts"][0].update(
-        local_id="kept_story", subject_ref="funnel:trip_context",
-        scope_ref="unit:kept", source_refs=[unaffected],
+        local_id="kept_story",
+        subject_ref="funnel:trip_context",
+        scope_ref="unit:kept",
+        source_refs=[unaffected],
     )
     document["units"][1:1] = [second, third]
     planned, identity, _ = ready((trip, kept, document))
@@ -650,11 +652,15 @@ def test_multiunit_rewrite_recovers_shared_and_unaffected_protection(prepared, b
     def written(unit, source, text):
         return {
             "unit_ref": f"unit:{unit['local_id']}",
-            "blocks": [{
-                "spec_local_id": unit["texts"][0]["local_id"],
-                "text": text, "source_refs": [source],
-                "visual_links": [], "exact_quote": False,
-            }],
+            "blocks": [
+                {
+                    "spec_local_id": unit["texts"][0]["local_id"],
+                    "text": text,
+                    "source_refs": [source],
+                    "visual_links": [],
+                    "exact_quote": False,
+                }
+            ],
         }
 
     a = written(first, shared, "I waited.")
@@ -665,17 +671,24 @@ def test_multiunit_rewrite_recovers_shared_and_unaffected_protection(prepared, b
     scripted_handler(monkeypatch, Scripted(reply(a), reply(b), reply(c)))
     assert runner.execute(initial.pk) == "succeeded"
     draft = manuscripts.current(trip)
-    findings = response(*[
-        issue("unsupported_fact", unit=row["unit_ref"], spec=row["blocks"][0]["spec_local_id"])
-        for row in (a, b)
-    ])
+    findings = response(
+        *[
+            issue("unsupported_fact", unit=row["unit_ref"], spec=row["blocks"][0]["spec_local_id"])
+            for row in (a, b)
+        ]
+    )
     corrected = written(first, optional, "A stone.")
     omitted = written(second, optional, "Another stone.")
     repaired = written(second, shared, "A remembered wait.")
     altered = written(third, unaffected, "A different bell.")
     script = Scripted(
-        reply(findings), reply(corrected), reply(omitted), reply(repaired),
-        reply(altered), reply(c), reply(response()),
+        reply(findings),
+        reply(corrected),
+        reply(omitted),
+        reply(repaired),
+        reply(altered),
+        reply(c),
+        reply(response()),
     )
     scripted_handler(monkeypatch, script)
     review = queued(draft)
