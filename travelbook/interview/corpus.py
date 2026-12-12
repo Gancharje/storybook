@@ -1,6 +1,6 @@
 """Editorial read of actual answers, not the unchosen drafts of a plan."""
 
-from travelbook.interview.models import Answer
+from travelbook.interview.models import Answer, Extraction
 
 
 def answers(trip) -> list[dict]:
@@ -66,3 +66,26 @@ def expected_refs(trip) -> set[str]:
     return {
         f"answer:{pk}" for pk in Answer.objects.filter(trip_id=trip.pk).values_list("pk", flat=True)
     }
+
+
+def pending_protected(trip, protected_answers):
+    """Protected words must not silently bypass an unfinished extraction.
+
+    The caller holds the trip fence shared by story storage and extraction
+    settlement. Check all applied boundaries, not only the newest job.
+    A pure hero choice needs no textual extraction.
+    """
+    covered = {
+        ref
+        for refs in Extraction.objects.filter(
+            trip_id=trip.pk, status=Extraction.Status.APPLIED
+        ).values_list("answer_refs", flat=True)
+        for ref in refs
+    }
+    return sorted(
+        f"answer:{row.pk}"
+        for row in Answer.objects.filter(trip_id=trip.pk, status="answered")
+        if f"answer:{row.pk}" in protected_answers
+        and f"answer:{row.pk}" not in covered
+        and (row.text.strip() or row.option_ids)
+    )

@@ -186,7 +186,7 @@ def test_populated_review_migration_round_trip(draft_manuscript, monkeypatch):
         call_command("migrate", "editorial", "0004_manuscript", verbosity=0)
         assert list(Manuscript.objects.values()) == before
     finally:
-        call_command("migrate", "editorial", "0005_review_lineage", verbosity=0)
+        call_command("migrate", "editorial", "0006_generation", verbosity=0)
     assert list(Manuscript.objects.values()) == before
     assert not ManuscriptReview.objects.exists()
     assert not RewriteAllowance.objects.exists()

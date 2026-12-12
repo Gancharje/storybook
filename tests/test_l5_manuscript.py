@@ -574,7 +574,7 @@ def test_populated_manuscript_migration_round_trip(writing_job):
         assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
         assert not Component.objects.filter(pk=component_id).exists()
     finally:
-        call_command("migrate", "editorial", "0005_review_lineage", verbosity=0)
+        call_command("migrate", "editorial", "0006_generation", verbosity=0)
     assert not Manuscript.objects.exists()
     assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
     executor = MigrationExecutor(connection)

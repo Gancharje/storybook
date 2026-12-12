@@ -382,3 +382,43 @@ class RewriteAllowance(models.Model):
         if not self._state.adding:
             raise RuntimeError("A rewrite allowance is written once.")
         super().save(*args, **kwargs)
+
+
+class Generation(models.Model):
+    """One explicitly requested, pinned manuscript flow; not a PDF publication."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    trip = models.ForeignKey("trips.Trip", on_delete=models.CASCADE)
+    revision = models.PositiveIntegerField()
+    corpus_generation = models.PositiveBigIntegerField()
+    snapshot = models.OneToOneField(KnowledgeSnapshot, on_delete=models.CASCADE)
+    stage = models.CharField(max_length=16)
+    links = models.JSONField(default=dict)
+    blocker = models.CharField(max_length=64, blank=True, default="")
+    message = models.TextField(blank=True, default="")
+    review = models.ForeignKey(
+        ManuscriptReview, null=True, blank=True, on_delete=models.CASCADE,
+        related_name="generation_results",
+    )
+    acknowledged_review = models.ForeignKey(
+        ManuscriptReview, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="generation_acknowledgements",
+    )
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["trip", "revision", "corpus_generation"],
+                name="editorial_generation_fence",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    stage__in=("plan", "writing", "review", "rewrite", "re_review",
+                               "ready", "blocked", "stale")
+                ),
+                name="editorial_generation_stage",
+            ),
+        ]

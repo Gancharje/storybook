@@ -24,6 +24,7 @@ urlpatterns = [
     path("trips/", trips.trips, name="trips"),
     path("trips/<uuid:trip_id>/", trips.trip, name="trip"),
     path("trips/<uuid:trip_id>/files/<path:key>", trips.trip_file, name="trip_file"),
+    path("trips/<uuid:trip_id>/generate/", editorial.generate, name="generate"),
     path("trips/<uuid:trip_id>/manuscript/", editorial.preview, name="manuscript"),
     path(
         "trips/<uuid:trip_id>/manuscript/<uuid:manuscript_id>/",
