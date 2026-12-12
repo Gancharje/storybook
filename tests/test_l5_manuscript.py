@@ -202,6 +202,11 @@ def test_publication_does_not_change_snapshot_or_generation(writing_job):
     assert plans.current(trip).pk == plan.pk
     assert catalog_corpus.expected_refs(trip) == before
     component = Component.objects.get(pk=written.blocks.get().component_id)
+    assert component.request.status == "candidate"
+    assert component.request.activation is None
+    assert ComponentRequest.objects.filter(
+        pk=component.request_id, activation__isnull=True
+    ).exists()
     assert f"request:{component.request_id}" not in before
     assert f"request:{component.request_id}" not in {
         row["ref"] for row in catalog_corpus.requests(trip)
@@ -584,11 +589,18 @@ def test_populated_manuscript_migration_round_trip(writing_job):
 
 def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     trip, kept, plan = writing_job
-    ids = [row["ref"].split(":")[1] for row in kept.document["available_component_requests"]]
-    request = ComponentRequest.objects.filter(
-        pk__in=ids, status="candidate", activation=None, revision__number=plan.revision
-    ).first()
-    assert request is not None
+    # The plan selects an upstream visual. JSONField exact None means JSON
+    # null, not SQL NULL: unconditional requests are stored with SQL NULL.
+    selected = plan.document["units"][1]["visual_request_refs"][0]
+    assert selected in {row["ref"] for row in kept.document["available_component_requests"]}
+    request = ComponentRequest.objects.get(
+        pk=selected.split(":")[1],
+        trip=trip,
+        status="candidate",
+        activation__isnull=True,
+        revision__number=plan.revision,
+    )
+    assert request.activation is None
     revision = plan.revision
     lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
     attempt = lifecycle.transition(trip, request.pk, "queued", expected_revision=revision)
