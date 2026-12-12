@@ -79,7 +79,11 @@ def entries() -> Mapping[str, Capability]:
     result = {}
     for kind, routes in _ROUTES.items():
         origins = tuple(origin for origin, _mode in routes)
-        if not origins or len(set(origins)) != len(origins) or not set(origins) <= set(Origin.values):
+        if (
+            not origins
+            or len(set(origins)) != len(origins)
+            or not set(origins) <= set(Origin.values)
+        ):
             raise ValueError(f"{kind}: invalid capability origins")
         payload = branches[kind]
         required = tuple(payload["required"])
