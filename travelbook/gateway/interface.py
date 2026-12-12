@@ -38,6 +38,32 @@ class Image:
 
 
 @dataclass(frozen=True, slots=True)
+class TextBudget:
+    """The configured context and completion bounds, with a repair reserve.
+
+    The context size is a documented candidate, not a measured model limit.
+    The repair reserve counts escaped JSON bytes, not characters.
+    """
+
+    model: str
+    config_version: str
+    context_tokens: int
+    output_tokens: int
+    repair_bytes: int
+
+    def __post_init__(self):
+        if (
+            type(self.context_tokens) is not int
+            or self.context_tokens < 1
+            or type(self.output_tokens) is not int
+            or self.output_tokens < 1
+            or type(self.repair_bytes) is not int
+            or self.repair_bytes < 0
+        ):
+            raise ValueError("Text budgets require positive context/output and nonnegative repair.")
+
+
+@dataclass(frozen=True, slots=True)
 class Prompt:
     """One request. ``operation`` names the runtime prompt and its price row;
     ``prompt_version`` is the version of the prompt text; ``selector`` says
@@ -50,6 +76,7 @@ class Prompt:
     user: str
     images: tuple[Image, ...] = ()
     selector: str = ""
+    text_budget: TextBudget | None = None
 
 
 @dataclass(frozen=True, slots=True)

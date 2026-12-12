@@ -89,6 +89,7 @@ import re
 import traceback
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
+from dataclasses import asdict
 from datetime import timedelta
 from decimal import ROUND_CEILING, Decimal, InvalidOperation
 from typing import Any
@@ -102,7 +103,7 @@ from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
 from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
-from travelbook.gateway import budget, config
+from travelbook.gateway import budget, config, runtime
 from travelbook.gateway.interface import (
     Answer,
     Completer,
@@ -319,19 +320,22 @@ def logical_key(
     """The fingerprint that names one logical call: the same value on the row
     of every attempt of it, whatever re-run of the job made the attempt. The
     format the answer is asked for is part of what the call is."""
+    extra = {
+        "schema": schema,
+        "max_output_tokens": bound,
+        "prompt_version": prompt.prompt_version,
+        "selector": prompt.selector,
+        "response_format": response_format,
+    }
+    if prompt.text_budget is not None:
+        extra["text_budget"] = asdict(prompt.text_budget)
     return fingerprint(
         prompt.operation,
         model,
         prompt.system,
         prompt.user,
         prompt.images,
-        extra={
-            "schema": schema,
-            "max_output_tokens": bound,
-            "prompt_version": prompt.prompt_version,
-            "selector": prompt.selector,
-            "response_format": response_format,
-        },
+        extra=extra,
     )
 
 
@@ -637,6 +641,7 @@ class _Completer:
         # part of what the logical call is, so it feeds both the fingerprint
         # and the request (PR-07).
         asked_format = asked_response_format()
+        runtime.verify_text_request(prompt, response_format=asked_format)
         digest = logical_key(
             prompt, schema=schema, model=model, bound=bound, response_format=asked_format
         )
@@ -702,6 +707,11 @@ class _Completer:
                 if offset > 0:
                     # 4. The one repair: the same request with the problems added.
                     note = repair_note(problems)
+                    if prompt.text_budget is not None:
+                        runtime.verify_text_request(prompt, response_format=asked_format)
+                        runtime.check_text_request(
+                            prompt, response_format=asked_format, repair=note
+                        )
                     built = messages(prompt.system, prompt.user, prompt.images, repair=note)
                 input_tokens, output_tokens = estimate(prompt, repair=note)
                 # 2. The row, prepared, with the estimate -- bounded like every
