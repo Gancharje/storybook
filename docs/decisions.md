@@ -4206,7 +4206,7 @@ payment. The request identity includes version, canonical manuscript
 and plan digests, snapshot/revision/corpus generation and effective
 execution configuration. Extend the existing gateway's text admission,
 post-reservation acquisition check and successful-response digest
-recording to this operation.
+recording to this operation (RR4: gateway extensions).
 
 Validate the schema first, then unit and nullable block locations,
 selectable citations and issue-specific evidence. A missing citation
@@ -4241,8 +4241,8 @@ change, extra semantic role, live call or quality certification.
 and downstream production eligibility must not be required to read
 the draft that needs review.
 
-**Decision.** Keep immutable reviews bound to the exact manuscript's
-accepted-input identity, actual request fingerprint, canonical response
+**Decision.** RR4 (review and repair lineage): keep immutable reviews bound to
+the exact manuscript's accepted-input identity, actual request fingerprint, canonical response
 digest and successful call UUID. Persist authenticated raw output and
 structural acceptance. A rewrite consumes the allocated allowance and
 pins the parent and accepted review identities; include their actual
@@ -4341,8 +4341,9 @@ Reconciliation tolerates deletion racing the trip lock.
 
 **Consequences.** Migration `editorial/0006_generation.py` adds the
 generation row and version-bound acknowledgement fields, with a
-populated reverse/forward test and no backfill. POST generate and GET
-publication accept both URL forms without redirects; mutation receipts,
+populated reverse/forward test and no backfill. RR2 (versioned API URLs):
+POST `/api/v1/trips/{id}/generate` and GET `/api/v1/trips/{id}/publication`
+accept both slash forms without redirects; mutation receipts,
 owner authorization and CSRF are preserved. Status GET never allocates
 work. The owner UI offers consent, bounded-backoff progress, retry of
 only the failed step or allocation, and escaped current/archival
