@@ -2,7 +2,7 @@
 
 from django.db import connection
 
-from travelbook.editorial import l5_write, l5_write_validation, manuscripts
+from travelbook.editorial import l5_write, manuscripts
 from travelbook.gateway import runtime
 from travelbook.jobs import registry
 from travelbook.jobs.interface import Job
@@ -45,12 +45,8 @@ def handler(job: Job):
                 trip=job.trip,
                 job=job,
                 schema=l5_write.SCHEMA,
-                validate=lambda output, _plan=plan, _unit=unit: l5_write_validation.problems(
-                    _plan,
-                    _unit.unit_ref,
-                    output,
-                    band_pin=_unit.band_pin,
-                    prior_outputs=_unit.prior_outputs,
+                validate=lambda output, _plan=plan, _unit=unit: manuscripts.writing_problems(
+                    _plan, _unit, output
                 ),
                 still_held=still_held,
             )

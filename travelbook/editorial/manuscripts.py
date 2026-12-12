@@ -19,8 +19,13 @@ from travelbook.contracts import loader
 from travelbook.contracts.problems import refusal
 from travelbook.core.errors import THROTTLED, ApiError, conflict, not_found, unprocessable
 from travelbook.core.refs import LocalIds, Ref
-from travelbook.editorial import l5_plan, l5_write, l5_write_validation, plans
-from travelbook.editorial.models import Manuscript, ManuscriptBlock
+from travelbook.editorial import l5_plan, l5_write, l5_write_validation, lineage, plans
+from travelbook.editorial.models import (
+    Manuscript,
+    ManuscriptBlock,
+    ManuscriptReview,
+    RewriteAllowance,
+)
 from travelbook.gateway import runtime
 from travelbook.jobs import services as jobs
 from travelbook.trips import services as trips
@@ -30,12 +35,13 @@ PENDING = "l5_write_pending"
 ADMISSION_FIELDS = ("context_tokens", "repair_bytes")
 
 
-def identity_of(plan, *, band_ranges=None, band_pin=None):
+def identity_of(plan, *, band_ranges=None, band_pin=None, allowance=None):
     """The immutable writing road, including the approved capacity pin."""
     context = l5_plan.context_of(plan.snapshot)
     pin = l5_write_validation.pin_bands(context, band_ranges=band_ranges, band_pin=band_pin)
     budget = runtime.text_budget(l5_write.OPERATION)
     return {
+        **({"rewrite": lineage.pin(allowance)} if allowance is not None else {}),
         "plan_id": str(plan.pk),
         "plan_input_hash": plan.input_hash,
         "revision": plan.revision,
@@ -97,8 +103,7 @@ def _pending(identity, prefix, prepared):
     }
 
 
-def _record(plan, row, identity, prepared, output, ids):
-    """Authenticate against the authoritative successful settlement, not a local hash."""
+def writing_problems(plan, prepared, output):
     found = l5_write_validation.problems(
         plan,
         prepared.unit_ref,
@@ -106,6 +111,14 @@ def _record(plan, row, identity, prepared, output, ids):
         band_pin=prepared.band_pin,
         prior_outputs=prepared.prior_outputs,
     )
+    if not found:
+        found = lineage.protected_rewrite_problems(plan, prepared.rewrite, output)
+    return found
+
+
+def _record(plan, row, identity, prepared, output, ids):
+    """Authenticate against the authoritative successful settlement, not a local hash."""
+    found = writing_problems(plan, prepared, output)
     if found:
         raise refusal(found)
     if not isinstance(ids, (list, tuple)):
@@ -176,7 +189,9 @@ def _recover(plan, row, identity, *, prospective=True, expected=None):
     total = len(plan.document["units"])
     if not isinstance(prefix, list) or len(prefix) > total:
         raise _checkpoint_error("The writing checkpoint is not an ordered unit prefix.")
-    assembly = l5_write.Assembly(plan, band_pin=_pin(identity))
+    assembly = l5_write.Assembly(
+        plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity)
+    )
     current = runtime.text_budget(l5_write.OPERATION)
     accepted = []
     seen = set()
@@ -285,7 +300,8 @@ def _fences(job, identity):
         plans.consumption_guard(job.trip, identity["plan_id"]) as plan,
         jobs.lease_fence(job) as row,
     ):
-        current_identity = identity_of(plan, band_pin=_pin(identity))
+        allowance = lineage.allowance_of(plan, identity) if "rewrite" in identity else None
+        current_identity = identity_of(plan, band_pin=_pin(identity), allowance=allowance)
         if (
             row.operation != l5_write.OPERATION
             or row.payload != identity
@@ -298,6 +314,14 @@ def _fences(job, identity):
             or accepted_identity(current_identity) != accepted_identity(identity)
         ):
             raise conflict("The job does not name this manuscript input.")
+        if allowance is not None:
+            latest = Manuscript.objects.filter(trip=job.trip).order_by("-version").first()
+            if latest is None or (
+                latest.pk != allowance.generation_id
+                and latest.input_hash != accepted_input_hash(identity)
+            ):
+                raise conflict("The parent manuscript is no longer current.")
+            rewrite_context(plan, identity)
         yield plan, row
 
 
@@ -332,6 +356,68 @@ def enqueue(trip, *, plan_id, band_ranges=None):
         )
         if existing is not None:
             return existing, False
+        return jobs.enqueue(
+            trip,
+            operation=l5_write.OPERATION,
+            payload=identity,
+            revision=identity["revision"],
+            prompt_version=identity["prompt_version"],
+            config_version=identity["config_version"],
+        )
+
+
+def rewrite_context(plan, identity):
+    return lineage.context_of(plan, identity)
+
+
+@transaction.atomic
+def enqueue_rewrite(trip, *, review_id):
+    """Spend the one automatic round before queueing, under the trip fence."""
+    review = ManuscriptReview.objects.filter(
+        pk=review_id, manuscript__trip=trip
+    ).select_related("manuscript__plan").first()
+    if review is None:
+        raise not_found()
+    parent = review.manuscript
+    with plans.consumption_guard(trip, parent.plan_id) as plan:
+        if "rewrite" in parent.identity:
+            raise unprocessable("rewrite_exhausted", "The automatic rewrite round is spent.")
+        lineage.authenticate(review)
+        if not review.acceptance["blocked"]:
+            raise conflict("A clear manuscript review does not require automatic rewriting.")
+        allowance = RewriteAllowance.objects.filter(generation=parent, round=1).first()
+        if allowance is not None:
+            if allowance.review_id != review.pk:
+                raise unprocessable("rewrite_exhausted", "The automatic rewrite round is spent.")
+        else:
+            active = current(trip)
+            if active is None or active.pk != parent.pk:
+                raise conflict("The reviewed manuscript is no longer current.")
+            current_review = lineage.current_review(parent)
+            if current_review is None or current_review.pk != review.pk:
+                raise conflict("The review is no longer current.")
+            allowance = RewriteAllowance(generation=parent, review=review)
+            allowance.writing_identity = accepted_identity(
+                identity_of(plan, band_pin=_pin(parent.identity), allowance=allowance)
+            )
+            allowance.save()
+        identity = allowance.writing_identity
+        existing = jobs.first_equivalent(
+            trip, l5_write.OPERATION, identity, ignored_fields=ADMISSION_FIELDS
+        )
+        if existing is not None:
+            return existing, False
+        active = current(trip)
+        if active is None or active.pk != parent.pk:
+            raise conflict("The reviewed manuscript is no longer current.")
+        if accepted_identity(
+            identity_of(plan, band_pin=_pin(parent.identity), allowance=allowance)
+        ) != identity:
+            raise conflict("The automatic rewrite execution identity changed.")
+        # Whole-writing preflight includes the actual parent and findings.
+        l5_write.preflight(
+            plan, band_pin=_pin(identity), rewrite=rewrite_context(plan, identity)
+        )
         return jobs.enqueue(
             trip,
             operation=l5_write.OPERATION,
@@ -462,7 +548,12 @@ def current(trip):
     if latest is None or latest.plan_id != plan.pk:
         return None
     try:
-        effective = identity_of(plan, band_pin=_pin(latest.identity))
+        allowance = (
+            lineage.allowance_of(plan, latest.identity) if "rewrite" in latest.identity else None
+        )
+        effective = identity_of(plan, band_pin=_pin(latest.identity), allowance=allowance)
+        if allowance is not None:
+            rewrite_context(plan, latest.identity)
         if accepted_identity(effective) != accepted_identity(
             latest.identity
         ) or latest.input_hash != accepted_input_hash(effective):
@@ -472,16 +563,32 @@ def current(trip):
     return latest
 
 
+@contextmanager
+def consumption_guard(trip, manuscript_id):
+    """Read the current draft under its plan/snapshot fence, before review eligibility."""
+    draft = Manuscript.objects.filter(trip=trip, pk=manuscript_id).first()
+    if draft is None:
+        raise conflict("No such manuscript draft.")
+    with plans.consumption_guard(trip, draft.plan_id):
+        active = current(trip)
+        if active is None or active.pk != draft.pk:
+            raise conflict("The manuscript draft is no longer current.")
+        yield active
+
+
+@transaction.atomic
 def component_is_current(trip, *, request_id):
     """Catalog's registered downstream eligibility check; fail closed."""
     try:
         manuscript = current(trip)
     except ApiError:
         return False
-    return (
-        manuscript is not None
-        and manuscript.blocks.filter(component__request_id=request_id).exists()
-    )
+    if manuscript is None or not manuscript.blocks.filter(
+        component__request_id=request_id
+    ).exists():
+        return False
+    review = lineage.current_review(manuscript)
+    return review is not None and not review.acceptance["blocked"]
 
 
 @transaction.atomic

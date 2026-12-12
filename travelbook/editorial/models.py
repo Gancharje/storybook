@@ -317,3 +317,64 @@ class ManuscriptBlock(models.Model):
         if not self._state.adding:
             raise RuntimeError("A manuscript block is written once.")
         super().save(*args, **kwargs)
+
+
+class ManuscriptReview(models.Model):
+    """One immutable authenticated review of a particular accepted draft."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    manuscript = models.ForeignKey(Manuscript, on_delete=models.CASCADE, related_name="reviews")
+    job_id = models.UUIDField(unique=True)
+    identity = models.JSONField()
+    input_hash = models.CharField(max_length=64)
+    admission = models.JSONField()
+    model_call_id = models.UUIDField(unique=True)
+    response_digest = models.CharField(max_length=64)
+    output = models.JSONField()
+    acceptance = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["manuscript", "input_hash"], name="editorial_review_input"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    input_hash__regex=r"^[0-9a-f]{64}$",
+                    response_digest__regex=r"^[0-9a-f]{64}$",
+                ),
+                name="editorial_review_hashes",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A manuscript review is written once.")
+        super().save(*args, **kwargs)
+
+
+class RewriteAllowance(models.Model):
+    """A spent automatic rewrite slot, independent of delivery or receipt."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    generation = models.ForeignKey(
+        Manuscript, on_delete=models.CASCADE, related_name="rewrite_allowances"
+    )
+    review = models.OneToOneField(ManuscriptReview, on_delete=models.CASCADE)
+    round = models.PositiveIntegerField(default=1)
+    writing_identity = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["generation", "round"], name="editorial_rewrite_round"
+            ),
+            models.CheckConstraint(condition=models.Q(round=1), name="editorial_rewrite_one"),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise RuntimeError("A rewrite allowance is written once.")
+        super().save(*args, **kwargs)

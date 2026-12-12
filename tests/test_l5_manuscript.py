@@ -24,7 +24,16 @@ from travelbook.catalog import services as catalog
 from travelbook.catalog.models import Component, ComponentRequest
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
-from travelbook.editorial import l5_write, l5_write_validation, manuscripts, plans, snapshot
+from travelbook.editorial import (
+    l5_review,
+    l5_review_validation,
+    l5_write,
+    l5_write_validation,
+    manuscripts,
+    plans,
+    reviews,
+    snapshot,
+)
 from travelbook.editorial.models import EditorialPlan, Manuscript, ManuscriptBlock
 from travelbook.gateway import runtime
 from travelbook.gateway.completer import make_completer
@@ -112,6 +121,42 @@ def checkpointed(writing_job, *, ranges=None):
     assert checkpoints[0]["model_call_ids"] == [str(result.model_call_id)]
     assert checkpoints[1]["model_call_ids"] == []
     return job, identity, checkpoints
+
+
+def settle_review(manuscript, output):
+    prompt = l5_review.build_prompt(manuscript)
+    identity = reviews.identity_of(manuscript, prompt=prompt)
+    job = Job.objects.create(
+        trip=manuscript.trip,
+        revision=manuscript.plan.revision,
+        operation="l5_review",
+        payload=identity,
+        input_hash=jobs.input_hash(identity),
+        prompt_version=identity["prompt_version"],
+        config_version=identity["config_version"],
+        max_attempts=3,
+    )
+    job = runner.claim(job.pk, "reviewer")
+    assert job is not None
+    script = Scripted(answer(json.dumps(output)))
+    with l5_review.request_frame():
+        result = make_completer(transport=script, guard=Guard())(
+            prompt,
+            trip=manuscript.trip,
+            job=job,
+            schema="l5_review",
+            validate=lambda data: l5_review_validation.problems(
+                manuscript.plan, manuscript.acceptance["units"], data
+            ),
+        )
+    return job, identity, prompt, result
+
+
+def reviewed(manuscript, output=None):
+    if output is None:
+        output = {"issues": [], "summary": "Synthetic clear review."}
+    job, identity, prompt, result = settle_review(manuscript, output)
+    return reviews.publish(job, identity, prompt, result.data, result.model_call_id)
 
 
 def test_publication_is_atomic_ordered_and_keeps_raw_response(writing_job):
@@ -408,6 +453,8 @@ def test_catalog_lifecycle_is_mutable_but_content_is_not(writing_job):
     assert component.review_status == "accepted" and request.status == "approved"
     assert component.text == WORDS
     ref = refs.Ref("component", str(component.pk))
+    assert not refs.resolve(trip.pk, ref, revision=plan.revision).ok
+    reviewed(manuscript)
     assert refs.resolve(trip.pk, ref, revision=plan.revision).ok
     Component.objects.filter(pk=component.pk).update(review_status="rejected", active=False)
     assert not refs.resolve(trip.pk, ref, revision=plan.revision).ok
@@ -522,7 +569,7 @@ def test_populated_manuscript_migration_round_trip(writing_job):
         assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
         assert not Component.objects.filter(pk=component_id).exists()
     finally:
-        call_command("migrate", "editorial", "0004_manuscript", verbosity=0)
+        call_command("migrate", "editorial", "0005_review_lineage", verbosity=0)
     assert not Manuscript.objects.exists()
     assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
     executor = MigrationExecutor(connection)
