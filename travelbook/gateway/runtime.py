@@ -24,10 +24,13 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from django.conf import settings
+from django.db.models import Q
 
-from travelbook.core.errors import conflict, unprocessable
+from travelbook.core.errors import ApiError, conflict, unprocessable
+from travelbook.core.refs import Ref
 from travelbook.gateway import budget, config, limiter
 from travelbook.gateway.interface import Completer, Guard, Prompt, TextBudget
 
@@ -92,6 +95,92 @@ def fixture_completer(
     else:
         transport = FixtureTransport(fixtures or ())
     return make_completer(transport=transport)
+
+
+# RS2: the durable refusal is the gateway's settled attempt, not a job
+# status or a best-effort PhotoAnalysis failure. No model data is stored.
+_PHOTO_REFUSALS = ("refused", "bad_request")
+_PHOTO_REFUSAL_MESSAGE = "The model provider refused this photo. It will not be asked again."
+
+
+def photo_identity(trip_id, asset_ref, content_hash):
+    """Stable identity of a particular original upload, independent of versions."""
+    ref = Ref.parse(asset_ref)
+    if (
+        ref.kind != "asset" or not isinstance(content_hash, str)
+        or len(content_hash) != 64 or set(content_hash) - set("0123456789abcdef")
+    ):
+        raise ValueError("A photo identity requires an asset reference and original SHA-256.")
+    return response_digest({
+        "trip": str(UUID(str(trip_id))), "asset": str(ref), "original": content_hash,
+    })
+
+
+def _photo_calls(trip_id, asset_ref, content_hash):
+    from travelbook.gateway.models import ModelCall
+
+    ref = Ref.parse(asset_ref)
+    # Legacy rows have no bound digest. A stored upload's ID is immutable;
+    # recognize either UUID spelling that the original job could have used.
+    legacy = Q(job__payload__asset_ref=str(ref))
+    try:
+        ident = UUID(ref.id)
+    except ValueError:
+        pass
+    else:
+        legacy |= Q(job__payload__asset_ref__iexact=f"asset:{ident}")
+        legacy |= Q(job__payload__asset_ref__iexact=f"asset:{ident.hex}")
+    return ModelCall.objects.filter(
+        job__trip_id=trip_id, job__operation="l1", operation="l1"
+    ).filter(
+        Q(photo_identity=photo_identity(trip_id, asset_ref, content_hash))
+        | (Q(photo_identity="") & legacy)
+    )
+
+
+def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
+    """Read settled terminal refusals for these active upload identities in one query."""
+    from travelbook.gateway.models import ModelCall
+
+    if not assets:
+        return {}
+    identities = {
+        photo_identity(trip_id, asset_ref, digest): asset_ref
+        for asset_ref, digest in assets.items()
+    }
+    rows = ModelCall.objects.filter(
+        job__trip_id=trip_id, job__operation="l1", operation="l1",
+        status="failed", error_category__in=_PHOTO_REFUSALS,
+        started_at__isnull=False, finished_at__isnull=False,
+    ).filter(Q(photo_identity__in=identities) | Q(photo_identity=""))
+    found = {}
+    for row in rows.order_by("finished_at", "pk").values(
+        "id", "photo_identity", "job__payload", "error_category"
+    ):
+        ref = identities.get(row["photo_identity"])
+        if not row["photo_identity"]:
+            try:
+                ref = str(Ref.parse(row["job__payload"].get("asset_ref")))
+            except (AttributeError, ValueError):
+                continue
+        if ref in assets:
+            found.setdefault(ref, {
+                "code": "provider_refused", "message": _PHOTO_REFUSAL_MESSAGE,
+                "problems": [], "category": row["error_category"],
+                "model_call_id": str(row["id"]),
+            })
+    return found
+
+
+def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
+    """Refuse a new provider attempt while the same photo's refusal stands."""
+    error = photo_refusals(trip_id, {asset_ref: content_hash}).get(asset_ref)
+    if error is not None:
+        raise ApiError(
+            error["code"], error["message"], 502,
+            {"category": error["category"], "model_call_id": error["model_call_id"]},
+            retryable=False, job_id=None if job_id is None else str(job_id),
+        )
 
 
 def call_rows_of(job_id: Any) -> dict[str, Any]:
@@ -361,6 +450,9 @@ __all__ = [
     "documented_context",
     "fixture_completer",
     "mode",
+    "photo_identity",
+    "photo_refusals",
+    "require_photo_admission",
     "request_fingerprint",
     "require_successful_calls",
     "response_digest",

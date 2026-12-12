@@ -2,11 +2,13 @@
 refuse, and that it leaves only with its job -- and so with its trip."""
 
 from decimal import Decimal
+from uuid import uuid4
 
 import pytest
 from django.db import IntegrityError, transaction
 from django.db.models import CharField, JSONField, TextField
 
+from travelbook.gateway import runtime
 from travelbook.gateway.models import ErrorCategory, ModelCall, Status
 from travelbook.gateway.transport import CATEGORIES
 from travelbook.jobs.models import Job
@@ -44,6 +46,7 @@ THE_COLUMNS = {
     "settled_at",
     # PR-16: a hash of the accepted JSON response, never the response itself.
     "response_digest",
+    "photo_identity",
 }
 
 # What may hold text: fixed vocabularies, ids, digests, versions -- and one
@@ -62,6 +65,7 @@ TEXT_COLUMNS = {
     "cost_source",
     "price_snapshot",
     "response_digest",
+    "photo_identity",
 }
 
 
@@ -299,3 +303,37 @@ def test_unknown_fate_and_nothing_run_are_kept_apart():
     assert ErrorCategory.OVERLOADED in NOT_RUN and ErrorCategory.OVERLOADED not in UNKNOWN_FATE
     assert {ErrorCategory.SERVER_ERROR, ErrorCategory.PROTOCOL} <= UNKNOWN_FATE
     assert {ErrorCategory.RATE_LIMITED, ErrorCategory.REFUSED, ErrorCategory.NO_FIXTURE} <= NOT_RUN
+
+
+@pytest.mark.django_db
+def test_photo_identity_is_a_digest_only_for_a_job_scoped_l1_attempt():
+    refused(photo_identity="a" * 64)
+    refused(operation="l1", photo_identity="not-a-digest")
+
+
+@pytest.mark.django_db
+def test_photo_prepared_reservation_is_unique_across_jobs(trip):
+    first = Job.objects.create(
+        trip=trip, revision=trip.current_revision, operation="l1",
+        input_hash="1" * 64, max_attempts=1,
+    )
+    second = Job.objects.create(
+        trip=trip, revision=trip.current_revision, operation="l1",
+        input_hash="2" * 64, max_attempts=1,
+    )
+    values = fields() | {"operation": "l1", "photo_identity": "a" * 64}
+    row = ModelCall.objects.create(**values, job=first)
+    with pytest.raises(IntegrityError) as caught, transaction.atomic():
+        ModelCall.objects.create(**values, job=second)
+    assert caught.value.__cause__.diag.constraint_name == "gateway_photo_one_prepared"
+    ModelCall.objects.filter(pk=row.pk).update(status="failed", error_category="overloaded")
+    assert ModelCall.objects.create(**values, job=second).pk
+
+
+def test_photo_identity_binds_trip_upload_and_original_not_versions():
+    trip, asset = uuid4(), uuid4()
+    digest = runtime.photo_identity(trip, f"asset:{asset}", "a" * 64)
+    assert digest == runtime.photo_identity(trip, f"asset:{asset.hex.upper()}", "a" * 64)
+    assert digest != runtime.photo_identity(uuid4(), f"asset:{asset}", "a" * 64)
+    assert digest != runtime.photo_identity(trip, f"asset:{uuid4()}", "a" * 64)
+    assert digest != runtime.photo_identity(trip, f"asset:{asset}", "b" * 64)

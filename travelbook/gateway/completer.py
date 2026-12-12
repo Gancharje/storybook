@@ -101,7 +101,8 @@ from travelbook.contracts import loader
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
-from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
+from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError, conflict
+from travelbook.core.refs import Ref
 from travelbook.gateway import budget, config, runtime
 from travelbook.gateway.interface import (
     Answer,
@@ -140,7 +141,7 @@ from travelbook.gateway.transport import (
     fingerprint,
     messages,
 )
-from travelbook.jobs import clock
+from travelbook.jobs import clock, registry
 from travelbook.jobs import services as jobs
 
 logger = logging.getLogger(__name__)
@@ -697,6 +698,7 @@ class _Completer:
                     digest=digest,
                     images=bool(prompt.images),
                     offset=offset,
+                    selector=prompt.selector,
                     still_held=still_held,
                     fields={
                         "job_id": job_pk,
@@ -753,7 +755,9 @@ class _Completer:
                 job_id=job_id,
             )
 
-    def _admit(self, *, job, job_id, operation, digest, images, offset, still_held, fields):
+    def _admit(
+        self, *, job, job_id, operation, digest, images, offset, selector, still_held, fields
+    ):
         """One short transaction, after the limiter's place and before transport.
 
         All admissions of a job serialize on its trip and job rows. A previous
@@ -764,9 +768,20 @@ class _Completer:
         remains the only way to free a successful reserved result.
         """
         failure = None
+        photo_scope = None
         with transaction.atomic():
             if job is not None:
-                jobs.lock_admission(job)
+                row = jobs.lock_admission(job)
+                if operation == "l1" and row.operation == "l1":
+                    photo_scope = registry.admission_scope(row)
+                    if photo_scope is None and "asset_ref" in row.payload:
+                        raise conflict("The photo is no longer ready for analysis.")
+                    if photo_scope is not None:
+                        if str(Ref.parse(selector)) != photo_scope[0]:
+                            raise conflict("The prompt does not name the admitted photo.")
+                        fields["photo_identity"] = runtime.photo_identity(
+                            row.trip_id, *photo_scope
+                        )
             if still_held is not None:
                 # The L5 callback takes the snapshot and acquisition fences.
                 # Its nested atomic blocks retain those locks until this
@@ -780,11 +795,19 @@ class _Completer:
                     # reserve/settle and the operator's budget commands.
                     budget._locked()
                 try:
-                    first, room = self._counted(operation, digest, job, job_id, images)
+                    first, room = self._counted(
+                        operation, digest, job, job_id, images, photo_scope=photo_scope
+                    )
                 except ApiError:
                     self._refuse_accepted(operation, digest, job, job_id)
+                    if photo_scope is not None:
+                        runtime.require_photo_admission(job.trip_id, *photo_scope, job_id=job_id)
                     raise
                 self._refuse_accepted(operation, digest, job, job_id)
+                if photo_scope is not None:
+                    # A different logical attempt can settle without the
+                    # trip lock. Re-read its terminal verdict after counting.
+                    runtime.require_photo_admission(job.trip_id, *photo_scope, job_id=job_id)
                 if job is None:
                     first += offset
                     room -= offset
@@ -794,7 +817,16 @@ class _Completer:
                 # refusal. No transport is possible on this exit.
                 failure = error
             else:
-                if operation in ("l5_plan", "l5_write", "l5_review") and still_held is not None:
+                if photo_scope is not None:
+                    # Hold the trip/job locks until the new reservation
+                    # commits. Recheck after reserve, rolling it back on
+                    # any refusal or identity change, before transport.
+                    row = jobs.lock_admission(job)
+                    if registry.admission_scope(row) != photo_scope:
+                        raise conflict("The original photo changed before admission.")
+                if (
+                    photo_scope is not None or operation in ("l5_plan", "l5_write", "l5_review")
+                ) and still_held is not None:
                     # Reservation may itself wait for the ledger lock. A
                     # lease can expire even while its row is locked. Abort
                     # outside the refusal handler to roll back the new row
@@ -874,7 +906,8 @@ class _Completer:
         return float(getattr(self.transport, "text_timeout", TEXT_TIMEOUT_SECONDS))
 
     def _counted(
-        self, operation: str, digest: str, job: Any, job_id: str | None, images: bool
+        self, operation: str, digest: str, job: Any, job_id: str | None, images: bool,
+        *, photo_scope=None,
     ) -> tuple[int, int]:
         """``(first attempt of this call, how many it may still make)`` for the
         logical call named by the job, the operation and the fingerprint.
@@ -908,6 +941,16 @@ class _Completer:
         now = timezone.now()
         timeout = timedelta(seconds=self._attempt_timeout(images))
         blocking = [row for row in previous if row.status == Status.PREPARED]
+        if photo_scope is not None:
+            # One in-flight reservation per photo, even when jobs have
+            # different logical keys, revisions or model configurations.
+            # Expiry uses the same started/never-started settlement rules.
+            by_id = {row.pk: row for row in blocking}
+            for row in runtime._photo_calls(job.trip_id, *photo_scope).filter(
+                status=Status.PREPARED
+            ):
+                by_id[row.pk] = row
+            blocking = list(by_id.values())
         if blocking:
             # A prepared row of the key always blocks: the new call writes
             # nothing and asks nothing while it stands. The moment the wait

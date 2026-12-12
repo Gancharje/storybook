@@ -44,6 +44,7 @@ from travelbook.contracts.reading import Reader
 from travelbook.core.errors import CONFLICT, ApiError, conflict
 from travelbook.core.refs import LocalIds, Ref
 from travelbook.core.storage import LocalStorage
+from travelbook.gateway import runtime
 from travelbook.knowledge import l1, refs, services
 from travelbook.knowledge.models import ObjectCandidate, Observation, PhotoAnalysis
 from travelbook.trips import corpus as trip_corpus
@@ -120,6 +121,28 @@ def active_asset(trip, asset_ref: str) -> object:
         "The photo is no longer waiting for an analysis.",
         {"asset_ref": asset_ref, "reason": "removed"},
     )
+
+
+def admission_scope(job):
+    """The photo identity a job may spend against, read by the jobs registry.
+
+    Jobs without a ready photo retain their existing handling of missing or
+    malformed inputs. The real L1 worker checks the ready asset before
+    transport; a gateway admission for a named photo must have this scope.
+    """
+    try:
+        ref = Ref.parse(job.payload.get("asset_ref"))
+    except (AttributeError, ValueError):
+        return None
+    if ref.kind != "asset":
+        return None
+    trip = job.trip
+    for asset in active_assets(trip):
+        if asset_ref_of(asset) == str(ref):
+            digest = content_hash_of(asset)
+            runtime.require_photo_admission(trip.pk, str(ref), digest, job_id=job.pk)
+            return str(ref), digest
+    return None
 
 
 def private_storage() -> LocalStorage:
@@ -466,6 +489,7 @@ class AssetState:
     asset_ref: str
     status: str
     error: Mapping[str, Any] | None = None
+    terminal: bool = False
 
 
 @dataclass(frozen=True)
@@ -500,9 +524,9 @@ class Coverage:
 
     @property
     def outstanding(self) -> tuple[str, ...]:
-        """The photos a run of L1 still has to process: those that failed, then
-        those without an attempt that counts. Never an accepted one."""
-        return tuple(state.asset_ref for state in self.failed) + self.pending
+        """The photos a run of L1 may still process: failed without durable
+        refusal, then pending. Refused photos still block the barrier."""
+        return tuple(state.asset_ref for state in self.failed if not state.terminal) + self.pending
 
 
 def _under(trip, versions: l1.Versions, status: str):
@@ -520,23 +544,38 @@ def coverage(trip, versions: l1.Versions) -> Coverage:
     still being normalised among them (waiting, so that the barrier cannot
     pass while a photo is not ready): what is accepted and the last failure
     per photo, in two queries, and the readiness from the trips services."""
-    accepted = set(_under(trip, versions, ACCEPTED).values_list("asset_ref", "content_hash"))
-    failures = dict(
-        _under(trip, versions, FAILED)
-        .order_by("asset_ref", "-created_at")
-        .distinct("asset_ref")
-        .values_list("asset_ref", "failure")
+    # Read the latest outcome of each identity/status in one query; the
+    # independent durable refusal census is one more, regardless of photos.
+    rows = (
+        PhotoAnalysis.objects.filter(
+            trip_id=trip.id, status__in=(ACCEPTED, FAILED),
+            prompt_version=versions.prompt_version, config_version=versions.config_version,
+        )
+        .order_by("asset_ref", "content_hash", "status", "-created_at", "-pk")
+        .distinct("asset_ref", "content_hash", "status")
+        .values_list("asset_ref", "content_hash", "status", "failure")
     )
-    ready = {asset_ref_of(asset) for asset in active_assets(trip)}
+    accepted, failures = set(), {}
+    for ref, digest, status, failure in rows:
+        if status == ACCEPTED:
+            accepted.add((ref, digest))
+        else:
+            failures[(ref, digest)] = failure
+    ready = {asset_ref_of(asset): content_hash_of(asset) for asset in active_assets(trip)}
+    refusals = runtime.photo_refusals(trip.pk, ready)
     states = []
     for asset in trips.assets_active(trip):
         asset_ref = asset_ref_of(asset)
         if asset_ref not in ready:
             states.append(AssetState(asset_ref, "pending"))
-        elif (asset_ref, content_hash_of(asset)) in accepted:
+            continue
+        identity = (asset_ref, ready[asset_ref])
+        if identity in accepted:
             states.append(AssetState(asset_ref, ACCEPTED))
-        elif asset_ref in failures:
-            states.append(AssetState(asset_ref, FAILED, failures[asset_ref]))
+        elif asset_ref in refusals:
+            states.append(AssetState(asset_ref, FAILED, refusals[asset_ref], terminal=True))
+        elif identity in failures:
+            states.append(AssetState(asset_ref, FAILED, failures[identity]))
         else:
             states.append(AssetState(asset_ref, "pending"))
     return Coverage(tuple(states))

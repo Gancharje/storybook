@@ -28,9 +28,11 @@ class KnowledgeConfig(AppConfig):
         # Say who runs the operations of L1. Both makers are called here, at
         # the worker's start: a blank model setting or id is refused now, and
         # the start ends with the error — never a per-job retry.
-        from travelbook.knowledge import l1_job
+        from travelbook.jobs import registry
+        from travelbook.knowledge import analysis, l1_job
 
         l1_job.register()
+        registry.register_admission(l1_job.OPERATION, analysis.admission_scope)
 
         # Say who runs the grouping of L2 (the integration with PR-05): the
         # same start that registers L1 registers it, and a blank model setting

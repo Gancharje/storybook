@@ -40,6 +40,7 @@ from travelbook.core import errors
 from travelbook.core.errors import ApiError
 from travelbook.core.refs import LocalIds, Ref, valid_id
 from travelbook.core.storage import InvalidKey, content_type, key_belongs_to, parse_key
+from travelbook.gateway import runtime
 from travelbook.gateway.interface import (
     Answer,
     Completer,
@@ -353,6 +354,11 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
         )
         if again is not None:
             return _result(asset_ref, analysis.Applied(again, LocalIds(), True))
+        # Already paid, valid checkpoints remain recoverable without asking.
+        # All other work stops before opening the proxy if the ledger refused
+        # this exact upload, regardless of the job or configuration.
+        if not isinstance(job.result, Mapping) or ANSWER_KEY not in job.result:
+            runtime.require_photo_admission(trip.pk, asset_ref, content_hash, job_id=job.id)
         sent = None
         try:
             image = proxy_image(trip, asset)
@@ -391,11 +397,20 @@ def make_handler(completer: Completer, *, model_id: str | None = None) -> Handle
                     )
                     return _result(asset_ref, applied)
 
+            runtime.require_photo_admission(trip.pk, asset_ref, content_hash, job_id=job.id)
+
             def still_held(job: Job) -> None:
-                # Run by the completer before every attempt, the repair
-                # included: the same read the handler opened with, so that a
-                # job whose revision moved on while it waited asks nothing.
+                # After the limiter and again after reservation, including
+                # repairs. A changed photo, revision or acquisition cannot
+                # send bytes belonging to the earlier admission.
                 trips.revision_in_force(trip, expected_revision=job.revision)
+                current = analysis.active_asset(trip, asset_ref)
+                if analysis.content_hash_of(current) != content_hash:
+                    raise errors.conflict("The original photo changed before admission.")
+                if job.lease_owner:
+                    with jobs_services.lease_fence(job):
+                        pass
+                runtime.require_photo_admission(trip.pk, asset_ref, content_hash, job_id=job.id)
 
             # The gateway's own frame for the output format: every attempt of
             # this logical call -- the repair included -- asks for bare JSON.
