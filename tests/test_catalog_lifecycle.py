@@ -28,6 +28,25 @@ from travelbook.trips import services as trips
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
+
+@pytest.fixture
+def isolated_evidence_boundary(monkeypatch):
+    """These database/identity tests use synthetic refs, not semantic facts.
+
+    Keep their independent mutation, concurrency and storage pins at the
+    lifecycle boundary. test_materialization_evidence exercises the real
+    registered knowledge owner, including rejection of forged inputs.
+    """
+    monkeypatch.setattr(
+        lifecycle, "_authenticate_evidence",
+        lambda trip, request, origin, supplied_hashes, *, data=None: None,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _lifecycle_only(isolated_evidence_boundary):
+    pass
+
 STATES = ("candidate", "approved", "queued", "ready", "failed", "excluded")
 PERMITTED = {
     ("candidate", "approved"),

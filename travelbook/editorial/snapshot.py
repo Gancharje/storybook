@@ -311,9 +311,8 @@ def _context(found):
         _diagnose(found, CONTEXT, "optional_missing")
 
 
-@transaction.atomic
-def project(trip) -> dict:
-    """Freeze a trip's material and account for every corpus ID, without writing rows."""
+def materialization_graph(trip) -> dict:
+    """Reuse the same currentness, correction and dependency graph under the trip lock."""
     trip_services.revision_in_force(trip)
     trips.generation(trip)
     photos = trips.photos(trip)
@@ -343,6 +342,28 @@ def project(trip) -> dict:
     protected = overlay.apply(rows, answers, kept["evidence"], kept["links"], history)
     current_evidence = _current_evidence_ids(kept["evidence_manifest"])
     issues = _available(rows, expected, kept["evidence"], current_evidence)
+    return {
+        "rows": rows,
+        "issues": issues,
+        "protected": protected,
+        "current_evidence": current_evidence,
+        "kept": kept,
+        "photos": photos,
+        "answers": answers,
+        "expected": expected,
+        "history": history,
+    }
+
+
+@transaction.atomic
+def project(trip) -> dict:
+    """Freeze a trip's material and account for every corpus ID, without writing rows."""
+    graph = materialization_graph(trip)
+    rows, issues = graph["rows"], graph["issues"]
+    protected, current_evidence = graph["protected"], graph["current_evidence"]
+    kept, photos = graph["kept"], graph["photos"]
+    answers, expected, history = graph["answers"], graph["expected"], graph["history"]
+    accepted = kept["accepted"]
     found = {"document": _document(trip), "source_index": {}, "diagnostics": []}
     doc = found["document"]
     doc["protected_refs"] = sorted(protected)

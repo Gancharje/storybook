@@ -12,7 +12,13 @@ from django.db.migrations.executor import MigrationExecutor
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
-from tests.test_catalog_lifecycle import finish, production_inputs, queue, request_of
+from tests.test_catalog_lifecycle import (
+    finish,
+    isolated_evidence_boundary as isolated_evidence_boundary,
+    production_inputs,
+    queue,
+    request_of,
+)
 from tests.test_editorial_snapshot import merge
 from tests.test_gateway_completer import Guard, Scripted
 from tests.test_gateway_transport import answer
@@ -49,6 +55,7 @@ from travelbook.gateway.models import ModelCall
 from travelbook.jobs import runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
+from travelbook.knowledge import services as knowledge_services
 from travelbook.knowledge.models import Memory
 
 pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
@@ -609,13 +616,17 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     )
     assert request.activation is None
     revision = plan.revision
+    inputs = production_inputs(request)
+    inputs["evidence_hashes"] = knowledge_services.materialization_evidence(
+        trip, request.pk, inputs["origin"], expected_revision=revision
+    )
     lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
     attempt = lifecycle.transition(
         trip,
         request.pk,
         "queued",
         expected_revision=revision,
-        production_inputs=production_inputs(request),
+        production_inputs=inputs,
     )
     lifecycle.transition(
         trip, request.pk, "failed", expected_revision=revision, attempt_id=attempt.pk
@@ -625,7 +636,7 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
         request.pk,
         "queued",
         expected_revision=revision,
-        production_inputs=production_inputs(request),
+        production_inputs=inputs,
     )
     assert snapshot.current(trip).pk == kept.pk
     assert plans.current(trip).pk == plan.pk
@@ -638,7 +649,7 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     assert restored.pk != kept.pk
 
 
-def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
+def test_catalog_migration_preserves_populated_manuscript_links(writing_job, isolated_evidence_boundary):
     job, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(job, identity)
     block = manuscript.blocks.get()
@@ -708,3 +719,26 @@ def test_catalog_dependency_change_invalidates_actual_snapshot_and_plan(writing_
     assert snapshot.current(trip) is None
     assert plans.current(trip) is None
     assert snapshot.project(trip)["source_index"][selected]["status"] == "diagnostic"
+
+
+def test_materialization_keeps_l5_review_gate_and_legacy_distinction(writing_job):
+    trip, kept, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    component = manuscript.blocks.get().component
+    request = component.request
+    with pytest.raises(ApiError) as caught:
+        knowledge_services.materialization_evidence(
+            trip, request.pk, "text", expected_revision=plan.revision
+        )
+    assert caught.value.code == "component_unavailable"
+    reviewed(manuscript)
+    assert knowledge_services.materialization_evidence(
+        trip, request.pk, "text", expected_revision=plan.revision
+    )
+    assert not ProductionRecord.objects.filter(component=component).exists()
+    assert refs.resolve(
+        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
+    ).ok
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk

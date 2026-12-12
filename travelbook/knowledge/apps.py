@@ -19,9 +19,11 @@ class KnowledgeConfig(AppConfig):
 
     def ready(self):
         # Say who answers for the references this module owns.
-        from travelbook.knowledge import refs
+        from travelbook.catalog.lifecycle import register_evidence_owner
+        from travelbook.knowledge import refs, services
 
         refs.register_resolvers()
+        register_evidence_owner(services._materialization_evidence)
 
         # Say who runs the operations of L1. Both makers are called here, at
         # the worker's start: a blank model setting or id is refused now, and

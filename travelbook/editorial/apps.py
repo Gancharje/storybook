@@ -16,8 +16,10 @@ class EditorialConfig(AppConfig):
             l5_review_job,
             l5_write_job,
             manuscripts,
+            snapshot,
         )
         from travelbook.editorial.refs import unit
+        from travelbook.knowledge.materialization import register_graph_reader
 
         l5_job.register()
         l5_write_job.register()
@@ -25,3 +27,4 @@ class EditorialConfig(AppConfig):
         generation.register()
         refs.register("unit", unit)
         register_manuscript_eligibility(manuscripts.component_is_current)
+        register_graph_reader(snapshot.materialization_graph)

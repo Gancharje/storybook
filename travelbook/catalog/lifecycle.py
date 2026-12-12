@@ -45,6 +45,25 @@ TRANSITIONS = frozenset(
 )
 
 
+# Knowledge owns semantic evidence. Registration avoids a reverse module import.
+_evidence_owner = None
+
+
+def register_evidence_owner(check):
+    global _evidence_owner
+    if _evidence_owner is not None and _evidence_owner is not check:
+        raise RuntimeError("The materialization evidence owner is already registered.")
+    _evidence_owner = check
+
+
+def _authenticate_evidence(trip, request, origin, supplied_hashes, *, data=None):
+    if _evidence_owner is None:
+        raise conflict("The materialization evidence owner is unavailable.")
+    actual = _evidence_owner(trip, request, origin, data=data)
+    if actual != supplied_hashes:
+        raise conflict("Production evidence no longer matches the admitted identity.")
+
+
 def permits(before: str, after: str) -> bool:
     return (before, after) in TRANSITIONS
 
@@ -121,6 +140,9 @@ def transition(
             "evidence_hashes",
         }:
             raise conflict("Queue admission requires the complete production input.")
+        _authenticate_evidence(
+            trip, request, production_inputs["origin"], production_inputs["evidence_hashes"]
+        )
         admitted_key = _identity(trip, request, **production_inputs)
     elif production_inputs is not None:
         raise conflict("Production inputs belong to queue admission.")
@@ -282,6 +304,7 @@ def complete(
                 or provenance_value.get("producer") != request.producer
             ):
                 raise _invalid()
+            _authenticate_evidence(trip, request, origin, evidence_hashes, data=data)
             try:
                 current_key = _identity(
                     trip, request, origin, production_version, configuration_hash, evidence_hashes
