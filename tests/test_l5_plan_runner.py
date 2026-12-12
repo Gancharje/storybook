@@ -49,8 +49,18 @@ def reply(output):
     return answer(json.dumps(output), usage=Usage(1000, 200))
 
 
-def scripted_handler(monkeypatch, transport, *, cap=None):
-    guard = BudgetGuard(Caps(cap, None, None, None, None))
+def scripted_handler(monkeypatch, transport, *, cap=Decimal("1.00")):
+    # A finite synthetic project cap is required even with scripted transport.
+    # No settings or live credentials authorize these test-only reservations.
+    guard = BudgetGuard(
+        caps=Caps(
+            project_usd=cap,
+            development_usd=None,
+            max_calls=None,
+            max_tokens=None,
+            stage_usd=None,
+        )
+    )
     complete = make_completer(transport=transport, guard=guard)
     monkeypatch.setattr(runtime, "default_completer", lambda: complete)
 
@@ -267,13 +277,25 @@ def test_oversize_input_never_reaches_gateway(prepared, monkeypatch):
     assert caught.value.code == "no_fit"
 
 
-def test_budget_refusal_pauses_without_transport(prepared, monkeypatch):
+@pytest.mark.parametrize(
+    "cap,reason",
+    (
+        (None, "no project budget is configured"),
+        (Decimal(0), "The budget has no room"),
+    ),
+    ids=("unset", "exhausted"),
+)
+def test_budget_refusal_pauses_without_transport(prepared, monkeypatch, cap, reason):
     job = queued(prepared)
     script = Scripted()
-    scripted_handler(monkeypatch, script, cap=Decimal(0))
+    scripted_handler(monkeypatch, script, cap=cap)
     assert runner.execute(job.pk) == "paused"
+    job.refresh_from_db()
+    assert reason in job.reason
     assert not script.requests
-    assert calls(job).get().error_category == "budget"
+    call = calls(job).get()
+    assert call.error_category == "budget" and call.reserved_at is None
+    assert not BudgetLedger.objects.filter(paid_attempts__gt=0).exists()
     no_publication()
 
 
@@ -329,7 +351,10 @@ def test_runner_repairs_under_unchanged_fences_then_checkpoints_success(prepared
     assert successful.response_digest == runtime.response_digest(output)
     assert failed.request_fingerprint == successful.request_fingerprint
     assert EditorialPlan.objects.get().model_call_ids == [str(successful.pk)]
-    assert BudgetLedger.objects.get().paid_attempts == 2
+    assert all(call.reserved_at and call.settled_at for call in (failed, successful))
+    ledger = BudgetLedger.objects.get()
+    assert ledger.paid_attempts == 2
+    assert ledger.spent_usd > 0 and ledger.reserved_usd == 0
 
 
 def test_concurrent_enqueue_serializes_the_same_logical_job(prepared):
