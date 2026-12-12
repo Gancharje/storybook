@@ -354,7 +354,7 @@ def _coverage(check, units, records):
     check.finish()
 
 
-def validate(plan, unit_ref, output, *, band_ranges=None, band_pin=None):
+def validate(plan, unit_ref, output, *, band_ranges=None, band_pin=None, prior_outputs=()):
     """Validate one response; return hard problems separately from findings.
 
     The caller supplies a structurally accepted plan. Invalid schema must
@@ -373,13 +373,29 @@ def validate(plan, unit_ref, output, *, band_ranges=None, band_pin=None):
     check = l5_validation._PlanCheck(context, plan.document, found)
     record = _unit_record(check, unit, output, found, band_pin)
     if not found:
-        _coverage(check, units, {unit_ref: record})
+        records = {unit_ref: record}
+        # Only the authenticated, contiguous earlier responses belong here.
+        # All still-unwritten units retain their planned coverage.
+        for earlier, previous in zip(units, prior_outputs):
+            if _unit_ref(earlier) == unit_ref:
+                found.add("$.unit_ref", "unit_order", "Prior writing must precede this unit.")
+                break
+            schema = loader.schema_problems("l5_write", previous)
+            if schema:
+                found.extend(schema)
+                break
+            records[_unit_ref(earlier)] = _unit_record(check, earlier, previous, found, band_pin)
+        if not found:
+            _coverage(check, units, records)
     return Acceptance(tuple(found), None if found else record)
 
 
-def problems(plan, unit_ref, output, *, band_ranges=None, band_pin=None):
+def problems(plan, unit_ref, output, *, band_ranges=None, band_pin=None, prior_outputs=()):
     """Gateway validator: only hard failures may cause a paid repair."""
-    result = validate(plan, unit_ref, output, band_ranges=band_ranges, band_pin=band_pin)
+    result = validate(
+        plan, unit_ref, output,
+        band_ranges=band_ranges, band_pin=band_pin, prior_outputs=prior_outputs,
+    )
     return list(result.problems)
 
 

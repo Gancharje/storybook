@@ -12,6 +12,7 @@ from django.db import connection, transaction
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
+from tests.test_editorial_corrections import apply, flag
 from tests.test_gateway_completer import Scripted
 from tests.test_gateway_transport import answer
 from tests.test_interview_kit import book as book
@@ -22,7 +23,14 @@ from tests.test_l5_plan_persistence import ready
 from tests.test_l5_plan_runner import WorkerDied, reclaim, reply, scripted_handler
 from tests.test_l5_plan_runner import no_broker as no_broker
 from travelbook.catalog.models import Component, ComponentRequest
-from travelbook.editorial import l5_write, l5_write_job, l5_write_validation, manuscripts, plans
+from travelbook.editorial import (
+    l5_write,
+    l5_write_job,
+    l5_write_validation,
+    manuscripts,
+    plans,
+    snapshot,
+)
 from travelbook.editorial.models import Manuscript, ManuscriptBlock
 from travelbook.gateway import budget, limiter, runtime
 from travelbook.gateway.budget import BudgetGuard
@@ -450,3 +458,174 @@ def test_settlement_between_count_reads_cannot_buy_same_unit_again(writing, monk
     finally:
         release.set()
         worker.join(10)
+
+
+def test_unfinished_equivalent_job_waits_for_authoritative_prefix(writing, monkeypatch):
+    trip, plan, _ = writing
+    job = queued(writing)
+    script = Scripted(*responses(writing))
+    scripted_handler(monkeypatch, script)
+    crash_after_first(job, monkeypatch)
+    reclaim(job, monkeypatch)
+    identity = manuscripts.identity_of(plan)
+    duplicate = Job.objects.create(
+        trip=trip,
+        revision=plan.revision,
+        operation="l5_write",
+        input_hash=jobs.input_hash(identity),
+        payload=identity,
+        prompt_version=identity["prompt_version"],
+        config_version=identity["config_version"],
+        max_attempts=3,
+    )
+    assert runner.execute(duplicate.pk, token="duplicate") == "failed"
+    duplicate.refresh_from_db()
+    assert duplicate.error_code == "busy" and duplicate.retryable
+    assert not calls(duplicate).exists()
+    assert len(script.requests) == paid() == 1
+    assert runner.execute(job.pk, token="authoritative") == "succeeded"
+    assert len(script.requests) == paid() == 2
+    due = duplicate.retry_after + timedelta(seconds=1)
+    monkeypatch.setattr(clock, "now", lambda: due)
+    assert reconcile.reconcile(now=due)["resumed"] >= 1
+    assert runner.execute(duplicate.pk, token="duplicate-retry") == "succeeded"
+    assert not calls(duplicate).exists() and paid() == 2
+    assert Manuscript.objects.count() == 1
+
+
+def test_accumulated_protection_repairs_last_omission(prepared, book, monkeypatch):
+    trip, _, document = prepared
+    document = deepcopy(document)
+    first = document["units"][0]
+    protected = first["texts"][0]["source_refs"][0]
+    optional = book.remember("A stone.").original_answer_refs[0]
+    apply(trip, flag(trip, protected, "protect", True))
+    kept = snapshot.materialize(trip)
+    first["source_refs"].append(optional)
+    first["texts"][0]["source_refs"].append(optional)
+    second = deepcopy(first)
+    second["local_id"] = "other"
+    second["texts"][0].update(local_id="other_story", scope_ref="unit:other")
+    document["units"].insert(1, second)
+    job, identity, _ = ready((trip, kept, document))
+    plan = plans.apply_checkpoint(job, identity)
+
+    def omission(unit, source):
+        return {
+            "unit_ref": f"unit:{unit['local_id']}",
+            "blocks": [
+                {
+                    "spec_local_id": unit["texts"][0]["local_id"],
+                    "text": "A stone.",
+                    "source_refs": [source],
+                    "visual_links": [],
+                    "exact_quote": False,
+                }
+            ],
+        }
+
+    a, b = omission(first, optional), omission(second, optional)
+    repaired = omission(second, protected)
+    assert not l5_write_validation.problems(plan, a["unit_ref"], a)
+    assert not l5_write_validation.problems(plan, b["unit_ref"], b)
+    job, made = manuscripts.enqueue(trip, plan_id=plan.pk)
+    assert made
+    script = Scripted(reply(a), reply(b), reply(repaired))
+    scripted_handler(monkeypatch, script)
+    assert runner.execute(job.pk) == "succeeded"
+    records = list(calls(job))
+    assert [row.status for row in records] == ["succeeded", "failed", "succeeded"]
+    assert records[1].request_fingerprint == records[2].request_fingerprint
+    assert not records[1].response_digest
+    assert Manuscript.objects.get().checkpoints[1]["output"] == repaired
+    assert len(script.requests) == paid() == 3
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_recovery_only_applies_current_limits_to_unpaid_units(writing, monkeypatch, complete):
+    job = queued(writing)
+    script = Scripted(*responses(writing))
+    scripted_handler(monkeypatch, script)
+    if complete:
+        def die(*args):
+            raise WorkerDied
+
+        with monkeypatch.context() as crashing:
+            crashing.setattr(manuscripts, "publish", die)
+            with pytest.raises(WorkerDied):
+                runner.execute(job.pk)
+    else:
+        crash_after_first(job, monkeypatch)
+    reclaim(job, monkeypatch)
+    old = runtime.text_budget
+    checked = []
+    check = runtime.check_text_request
+
+    def tighter(operation):
+        value = old(operation)
+        if operation == "l5_write":
+            return replace(value, context_tokens=1 if complete else value.context_tokens - 1)
+        return value
+
+    def observe(prompt, **kwargs):
+        if prompt.operation == "l5_write" and prompt.text_budget == tighter("l5_write"):
+            checked.append(prompt.selector)
+        return check(prompt, **kwargs)
+
+    monkeypatch.setattr(runtime, "text_budget", tighter)
+    monkeypatch.setattr(runtime, "check_text_request", observe)
+    assert runner.execute(job.pk, token="reclaimer") == "succeeded"
+    assert paid() == len(script.requests) == 2
+    assert "unit:z_story" not in checked
+    if complete:
+        assert not checked
+    else:
+        assert "unit:m_return" in checked
+
+
+def test_large_fitting_recovery_assembles_each_unit_once(prepared, monkeypatch):
+    trip, kept, document = prepared
+    document = deepcopy(document)
+    story = document["units"][0]
+    for i in range(1, 16):
+        unit = deepcopy(story)
+        unit["local_id"] = f"story_{i}"
+        unit["texts"][0].update(local_id=f"text_{i}", scope_ref=f"unit:story_{i}")
+        document["units"].append(unit)
+    job, identity, _ = ready((trip, kept, document))
+    plan = plans.apply_checkpoint(job, identity)
+    outputs = [
+        {
+            "unit_ref": f"unit:{unit['local_id']}",
+            "blocks": [
+                {
+                    "spec_local_id": spec["local_id"],
+                    "text": "Waiting.",
+                    "source_refs": spec["source_refs"],
+                    "visual_links": [],
+                    "exact_quote": False,
+                }
+                for spec in unit["texts"]
+            ],
+        }
+        for unit in document["units"]
+    ]
+    job, made = manuscripts.enqueue(trip, plan_id=plan.pk)
+    assert made
+    script = Scripted(*(reply(output) for output in outputs if output["blocks"]))
+    scripted_handler(monkeypatch, script)
+    original = l5_write._prompt
+    assembled = []
+
+    def count(*args, **kwargs):
+        assembled.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(l5_write, "_prompt", count)
+    assert runner.execute(job.pk) == "succeeded"
+    n = len(outputs)
+    # Prepare, two admission fences, checkpoint and final publication each
+    # reconstruct at most one prompt per unit per pass, not one whole batch
+    # for every recovered checkpoint.
+    assert len(assembled) <= 5 * n * (n + 2)
+    assert len(script.requests) == paid() == n - 1

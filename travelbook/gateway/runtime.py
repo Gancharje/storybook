@@ -172,6 +172,7 @@ def require_successful_calls(
     schema: str,
     model_call_ids: list[str],
     response_hash: str,
+    historical: bool = False,
 ) -> None:
     """Check authoritative provenance, using the same key as the completer.
 
@@ -189,7 +190,7 @@ def require_successful_calls(
     if not model_call_ids or len(model_call_ids) != len(set(model_call_ids)):
         raise unprocessable("invalid_call_provenance", "Supply distinct successful call IDs.")
     format_ = asked_response_format()
-    verify_text_request(prompt, response_format=format_)
+    verify_text_request(prompt, response_format=format_, historical=historical)
     fingerprint = request_fingerprint(prompt, schema=schema, response_format=format_)
     matching = {
         str(ident): digest
@@ -312,7 +313,9 @@ def check_text_request(
     return required
 
 
-def verify_text_request(prompt: Prompt, *, response_format: Mapping[str, Any] | None) -> None:
+def verify_text_request(
+    prompt: Prompt, *, response_format: Mapping[str, Any] | None, historical: bool = False
+) -> None:
     """Recheck the planned limits against the actual gateway configuration."""
     planned = prompt.text_budget
     if planned is None:
@@ -324,8 +327,13 @@ def verify_text_request(prompt: Prompt, *, response_format: Mapping[str, Any] | 
         planned.model != current.model
         or planned.config_version != current.config_version
         or planned.output_tokens != current.output_tokens
-        or planned.context_tokens > current.context_tokens
-        or planned.repair_bytes > current.repair_bytes
+        or (
+            not historical
+            and (
+                planned.context_tokens > current.context_tokens
+                or planned.repair_bytes > current.repair_bytes
+            )
+        )
     ):
         raise conflict("The model configuration changed since the text request was planned.")
     check_text_request(prompt, response_format=response_format)

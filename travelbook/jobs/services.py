@@ -522,6 +522,30 @@ def newest_of(trip, operation) -> dict | None:
     return None if row is None else {**_summary(row), "payload": row["payload"]}
 
 
+def first_equivalent(trip, operation, identity, *, ignored_fields=()):
+    """Read the oldest job of this logical input, including unfinished work.
+
+    The caller holds the trip fence. Legacy payloads may carry additional
+    admission-only fields, but never additional semantic input fields.
+    The original job remains authoritative across pause, failure and reclaim.
+    """
+    candidates = Job.objects.filter(
+        trip_id=trip.pk,
+        operation=operation,
+        revision=identity["revision"],
+        payload__contains=identity,
+    ).order_by("created_at", "pk")
+    return next(
+        (
+            row
+            for row in candidates
+            if {key: value for key, value in row.payload.items() if key not in ignored_fields}
+            == identity
+        ),
+        None,
+    )
+
+
 def running_before(trip, operation, job_id) -> bool:
     """Whether a job of ``operation`` on the trip that started before the job
     ``job_id`` did is running under a lease that has not run out -- read

@@ -8,6 +8,7 @@ The writing runner owns creation and incremental authentication of checkpoints.
 import hashlib
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import replace
 from uuid import UUID
 
 from django.db import transaction
@@ -26,6 +27,7 @@ from travelbook.trips import services as trips
 
 CHECKPOINT = "l5_write_units"
 PENDING = "l5_write_pending"
+ADMISSION_FIELDS = ("context_tokens", "repair_bytes")
 
 
 def identity_of(plan, *, band_ranges=None, band_pin=None):
@@ -58,7 +60,7 @@ def accepted_identity(identity):
     return {
         key: value
         for key, value in identity.items()
-        if key not in ("context_tokens", "repair_bytes")
+        if key not in ADMISSION_FIELDS
     }
 
 
@@ -102,7 +104,11 @@ def _pending(identity, prefix, prepared):
 def _record(plan, row, identity, prepared, output, ids):
     """Authenticate against the authoritative successful settlement, not a local hash."""
     found = l5_write_validation.problems(
-        plan, prepared.unit_ref, output, band_pin=prepared.band_pin
+        plan,
+        prepared.unit_ref,
+        output,
+        band_pin=prepared.band_pin,
+        prior_outputs=prepared.prior_outputs,
     )
     if found:
         raise refusal(found)
@@ -126,38 +132,65 @@ def _record(plan, row, identity, prepared, output, ids):
                 schema=l5_write.SCHEMA,
                 model_call_ids=calls,
                 response_hash=digest,
+                historical=True,
             )
     return {
         "input_hash": accepted_input_hash(identity),
         "position": prepared.position,
         "unit_ref": prepared.unit_ref,
         "request_fingerprint": _fingerprint(prepared),
+        "admission": _admission(prepared),
         "response_digest": digest,
         "model_call_ids": calls,
         "output": deepcopy(output),
     }
 
 
-def _recover(plan, row, identity):
-    """Authenticate the ordered committed prefix before deriving any next request.
+def _admission(prepared):
+    if prepared.prompt is None:
+        return None
+    limits = prepared.prompt.text_budget
+    return {key: getattr(limits, key) for key in ADMISSION_FIELDS}
 
-    Preflight includes every remaining unit, even when the first is empty.
-    Only a structurally and cryptographically verified output may contribute
-    a motif marker to the next unit. The pending pin is durable before payment.
+
+def _historical_budget(current, checkpoint, *, has_text):
+    if not isinstance(checkpoint, dict):
+        raise _checkpoint_error("The writing checkpoint is not an object.")
+    bounds = checkpoint.get("admission")
+    if not has_text:
+        if bounds is not None:
+            raise _checkpoint_error("An empty unit has no admission limits.")
+        return None
+    if not isinstance(bounds, dict) or set(bounds) != set(ADMISSION_FIELDS):
+        raise _checkpoint_error("The writing checkpoint has no recorded admission limits.")
+    try:
+        return replace(current, **bounds)
+    except (TypeError, ValueError):
+        raise _checkpoint_error("The writing checkpoint admission limits are invalid.") from None
+
+
+def _recover(plan, row, identity, *, prospective=True, expected=None):
+    """One incremental reconstruction pass, then one preflight of the unpaid suffix.
+
+    A completed request uses its recorded ceilings, not today's admission
+    ceilings. Only authenticated outputs may contribute to later requests.
+    Checkpointing a paid answer never requires a future request to fit.
     """
     prefix = row.result.get(CHECKPOINT, [])
     total = len(plan.document["units"])
     if not isinstance(prefix, list) or len(prefix) > total:
         raise _checkpoint_error("The writing checkpoint is not an ordered unit prefix.")
-    pin = _pin(identity)
-    accepted = {}
+    assembly = l5_write.Assembly(plan, band_pin=_pin(identity))
+    current = runtime.text_budget(l5_write.OPERATION)
+    accepted = []
     seen = set()
-    prepared = l5_write.preflight(plan, band_pin=pin)
     for position, checkpoint in enumerate(prefix):
-        unit = prepared[position]
+        limits = _historical_budget(
+            current, checkpoint, has_text=bool(assembly.units[position]["texts"])
+        )
+        unit = replace(assembly.build(limits), prior_outputs=tuple(accepted))
         if (
-            not isinstance(checkpoint, dict)
-            or checkpoint.get("position") != position
+            checkpoint.get("position") != position
             or checkpoint.get("unit_ref") != unit.unit_ref
             or checkpoint.get("input_hash") != accepted_input_hash(identity)
             or checkpoint.get("request_fingerprint") != _fingerprint(unit)
@@ -168,9 +201,22 @@ def _recover(plan, row, identity):
         if record != checkpoint or seen.intersection(record["model_call_ids"]):
             raise _checkpoint_error("The writing checkpoint provenance changed.")
         seen.update(record["model_call_ids"])
-        accepted[unit.unit_ref] = output
-        prepared = l5_write.preflight(plan, band_pin=pin, accepted_outputs=accepted)
-    next_unit = prepared[len(prefix)] if len(prefix) < total else None
+        accepted.append(output)
+        assembly.advance(unit, output)
+
+    next_unit = None
+    if len(prefix) < total:
+        # At checkpoint time reconstruct only the answered unit, using the
+        # exact request that was sent; admission is already in its past.
+        limits = current
+        if not prospective and expected is not None and expected.prompt is not None:
+            limits = expected.prompt.text_budget
+        next_unit = replace(assembly.build(limits), prior_outputs=tuple(accepted))
+        if prospective:
+            assembly.advance(next_unit)
+            while len(assembly.history) < total:
+                future = assembly.build(current)
+                assembly.advance(future)
     pending = row.result.get(PENDING)
     if pending is not None and pending != _pending(identity, prefix, next_unit):
         raise _checkpoint_error("The pending writing request or its accepted prefix changed.")
@@ -178,9 +224,10 @@ def _recover(plan, row, identity):
 
 
 def _validated(plan, row, identity):
-    checkpoints, next_unit = _recover(plan, row, identity)
-    if next_unit is not None:
+    prefix = row.result.get(CHECKPOINT)
+    if not isinstance(prefix, list) or len(prefix) != len(plan.document["units"]):
         raise _checkpoint_error("The job does not hold a complete manuscript checkpoint.")
+    checkpoints, _ = _recover(plan, row, identity, prospective=False)
     outputs = [record["output"] for record in checkpoints]
     result = l5_write_validation.validate_manuscript(plan, outputs, band_pin=_pin(identity))
     return checkpoints, result.acceptance_record()
@@ -284,6 +331,11 @@ def enqueue(trip, *, plan_id, band_ranges=None):
     """Enqueue one logical writing job, independent of local admission ceilings."""
     with plans.consumption_guard(trip, plan_id) as plan:
         identity = accepted_identity(identity_of(plan, band_ranges=band_ranges))
+        existing = jobs.first_equivalent(
+            trip, l5_write.OPERATION, identity, ignored_fields=ADMISSION_FIELDS
+        )
+        if existing is not None:
+            return existing, False
         return jobs.enqueue(
             trip,
             operation=l5_write.OPERATION,
@@ -295,10 +347,18 @@ def enqueue(trip, *, plan_id, band_ranges=None):
 
 
 def _serial(job, row):
-    if jobs.running_before(job.trip, l5_write.OPERATION, row.pk):
+    authority = jobs.first_equivalent(
+        job.trip,
+        l5_write.OPERATION,
+        accepted_identity(row.payload),
+        ignored_fields=ADMISSION_FIELDS,
+    )
+    if (
+        authority is not None and authority.pk != row.pk
+    ) or jobs.running_before(job.trip, l5_write.OPERATION, row.pk):
         raise ApiError(
             "busy",
-            "An earlier literary writing job on this trip is still running.",
+            "An earlier literary writing job on this trip owns unfinished work.",
             THROTTLED,
             {"retry_after_seconds": 1.0},
             retryable=True,
@@ -355,7 +415,8 @@ def checkpoint(job, identity, expected, output, model_call_ids):
     with _fences(job, identity) as (plan, row):
         if _find(plan, row, identity) is not None:
             raise conflict("A manuscript is already kept for this input.")
-        prefix, unit = _recover(plan, row, identity)
+        _serial(job, row)
+        prefix, unit = _recover(plan, row, identity, prospective=False, expected=expected)
         _next_matches(identity, prefix, unit, expected, row)
         record = _record(plan, row, identity, unit, output, model_call_ids)
         if any(set(record["model_call_ids"]) & set(cp["model_call_ids"]) for cp in prefix):
@@ -376,6 +437,7 @@ def publish(job, identity):
         existing = _find(plan, row, identity)
         if existing is not None:
             return existing
+        _serial(job, row)
         checkpoints, acceptance = _validated(plan, row, identity)
         latest = Manuscript.objects.filter(trip=job.trip).aggregate(maximum=Max("version"))
         manuscript = Manuscript.objects.create(

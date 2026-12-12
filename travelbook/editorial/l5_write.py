@@ -48,6 +48,7 @@ class PreparedUnit:
     ready: bool
     completed: bool
     band_pin: l5_write_validation.BandPin
+    prior_outputs: tuple = ()
 
     @property
     def payment_ready(self) -> bool:
@@ -266,6 +267,49 @@ def _prompt(plan, position, relevant, history, budget, band_pin):
     return built
 
 
+class Assembly:
+    """One ordered reconstruction pass; advance only after authenticating a unit."""
+
+    def __init__(self, plan, *, band_ranges=None, band_pin=None):
+        self.plan = plan
+        self.units = plan.document["units"]
+        _require(bool(self.units) and all(valid_id(unit["local_id"]) for unit in self.units))
+        self.refs = {_unit_ref(unit) for unit in self.units}
+        _require(len(self.refs) == len(self.units))
+        context = l5_plan.context_of(plan.snapshot)
+        self.pin = l5_write_validation.pin_bands(
+            context, band_ranges=band_ranges, band_pin=band_pin
+        )
+        l5_write_validation.require_quote_inputs(context, plan.document)
+        self.relevant = _Relevant(context, self.units)
+        self.history = []
+        self.ready = True
+
+    def build(self, budget, *, completed=False):
+        position = len(self.history)
+        unit = self.units[position]
+        ref = _unit_ref(unit)
+        if not unit["texts"]:
+            return PreparedUnit(position, ref, None, True, True, self.pin)
+        if budget is None:
+            budget = runtime.text_budget(OPERATION)
+        prompt = _prompt(self.plan, position, self.relevant, self.history, budget, self.pin)
+        return PreparedUnit(position, ref, prompt, self.ready, completed, self.pin)
+
+    def advance(self, prepared, output=None):
+        _require(prepared.position == len(self.history))
+        if prepared.prompt is None:
+            _require(output is None or output == prepared.empty_record["output"])
+            state = "none"
+        elif output is not None:
+            _require(self.ready and output["unit_ref"] == prepared.unit_ref)
+            state = _motif_state(self.plan.document["motif"], output)
+        else:
+            self.ready = False
+            state = "open"
+        self.history.append({"unit_ref": prepared.unit_ref, "state": state})
+
+
 def preflight(
     plan,
     *,
@@ -274,50 +318,20 @@ def preflight(
     band_ranges=None,
     band_pin: l5_write_validation.BandPin | None = None,
 ) -> tuple[PreparedUnit, ...]:
-    """Return all ordered requests or refuse the entire purchase before calls.
+    """Build every request; equal-length open/used/none markers bound future inputs.
 
-    The caller supplies only the already revalidated, accepted prefix. Empty
-    units are complete locally. For future units the prior motif markers are
-    "open", replaced after acceptance by "used" or "none". All three are
-    exactly four ASCII bytes, including in the escaped request body; thus the
-    first preflight accounts for the complete eventual serialized request,
-    not an estimate of unknown-length prose. Rebuild before each call and
-    require payment_ready=True; the eventual request has the same preflight size.
-    Reclaim and persistence must supply the original band_pin rather than
-    selecting new ranges. Mandatory quotation inputs are checked globally.
+    Accepted outputs must have been authenticated by the caller. Recovery
+    instead uses Assembly directly, advancing only after checking each call.
     """
-    units = plan.document["units"]
-    _require(bool(units) and all(valid_id(unit["local_id"]) for unit in units))
-    refs = {_unit_ref(unit) for unit in units}
-    _require(len(refs) == len(units))
+    assembly = Assembly(plan, band_ranges=band_ranges, band_pin=band_pin)
     outputs = {} if accepted_outputs is None else accepted_outputs
-    _require(outputs.keys() <= refs)
-    context = l5_plan.context_of(plan.snapshot)
-    band_pin = l5_write_validation.pin_bands(context, band_ranges=band_ranges, band_pin=band_pin)
-    l5_write_validation.require_quote_inputs(context, plan.document)
-    relevant = _Relevant(context, units)
-    if budget is None and any(unit["texts"] for unit in units):
+    _require(outputs.keys() <= assembly.refs)
+    if budget is None and any(unit["texts"] for unit in assembly.units):
         budget = runtime.text_budget(OPERATION)
-    history = []
     prepared = []
-    ready = True
-    motif = plan.document["motif"]
-    for position, unit in enumerate(units):
+    for unit in assembly.units:
         ref = _unit_ref(unit)
-        if not unit["texts"]:
-            expected = {"unit_ref": ref, "blocks": []}
-            _require(ref not in outputs or outputs[ref] == expected)
-            prepared.append(PreparedUnit(position, ref, None, True, True, band_pin))
-            state = "none"
-        else:
-            built = _prompt(plan, position, relevant, history, budget, band_pin)
-            prepared.append(PreparedUnit(position, ref, built, ready, ref in outputs, band_pin))
-            if ref in outputs:
-                output = outputs[ref]
-                _require(ready and output["unit_ref"] == ref)
-                state = _motif_state(motif, output)
-            else:
-                ready = False
-                state = "open"
-        history.append({"unit_ref": ref, "state": state})
+        built = assembly.build(budget, completed=ref in outputs)
+        prepared.append(built)
+        assembly.advance(built, outputs.get(ref))
     return tuple(prepared)
