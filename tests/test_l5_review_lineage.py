@@ -311,7 +311,10 @@ def test_lifecycle_rejection_before_review_refuses_unpaid(two_block_draft, lifec
     before = ModelCall.objects.count()
     if lifecycle == "excluded":
         catalog_lifecycle.transition(
-            draft.trip, block.component.request_id, "excluded", expected_revision=draft.plan.revision
+            draft.trip,
+            block.component.request_id,
+            "excluded",
+            expected_revision=draft.plan.revision,
         )
     elif lifecycle == "inactive":
         Component.objects.filter(pk=block.component_id).update(active=False)

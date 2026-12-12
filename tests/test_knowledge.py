@@ -578,7 +578,9 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     ObjectCandidate.objects.filter(pk=candidate.pk).update(active=False)
     Claim.objects.filter(pk=claim.pk).update(status=Claim.Status.RETRACTED)
     Memory.objects.filter(pk=memory.pk).update(active=False)
-    lifecycle.transition(trip, scene.pk, RequestStatus.EXCLUDED, expected_revision=trip.current_revision)
+    lifecycle.transition(
+        trip, scene.pk, RequestStatus.EXCLUDED, expected_revision=trip.current_revision
+    )
     Component.objects.filter(pk=component.pk).update(review_status=ReviewStatus.REJECTED)
 
     for record in everything:

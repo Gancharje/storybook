@@ -250,8 +250,9 @@ class LifecycleEvent(models.Model):
     before = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
     after = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
     sequence = models.PositiveIntegerField()
-    # Null only for legacy events and non-queue transitions.
-    admitted_key = models.CharField(max_length=HASH_LENGTH, null=True, blank=True)
+    # Null only for legacy events and non-queue transitions. SQL NULL is
+    # distinct from an empty string here: it marks "no admission happened".
+    admitted_key = models.CharField(max_length=HASH_LENGTH, null=True, blank=True)  # noqa: DJ001
     attempt = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

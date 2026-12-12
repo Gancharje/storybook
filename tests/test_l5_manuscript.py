@@ -23,7 +23,13 @@ from tests.test_l5_plan_persistence import ready
 from travelbook.catalog import corpus as catalog_corpus
 from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
-from travelbook.catalog.models import Component, ComponentRequest, LifecycleEvent, ProductionRecord, Replacement
+from travelbook.catalog.models import (
+    Component,
+    ComponentRequest,
+    LifecycleEvent,
+    ProductionRecord,
+    Replacement,
+)
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.editorial import (
@@ -605,14 +611,20 @@ def test_catalog_operational_transitions_preserve_current_plan(writing_job):
     revision = plan.revision
     lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
     attempt = lifecycle.transition(
-        trip, request.pk, "queued", expected_revision=revision,
+        trip,
+        request.pk,
+        "queued",
+        expected_revision=revision,
         production_inputs=production_inputs(request),
     )
     lifecycle.transition(
         trip, request.pk, "failed", expected_revision=revision, attempt_id=attempt.pk
     )
     lifecycle.transition(
-        trip, request.pk, "queued", expected_revision=revision,
+        trip,
+        request.pk,
+        "queued",
+        expected_revision=revision,
         production_inputs=production_inputs(request),
     )
     assert snapshot.current(trip).pk == kept.pk
@@ -653,13 +665,17 @@ def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
         manuscript.trip, request.pk, "excluded", expected_revision=manuscript.plan.revision
     )
     successor = lifecycle.replace_excluded(
-        manuscript.trip.owner, manuscript.trip_id, request.pk,
+        manuscript.trip.owner,
+        manuscript.trip_id,
+        request.pk,
         expected_revision=manuscript.plan.revision,
     )
     second = finish(manuscript.trip, successor, queue(manuscript.trip, successor))
     assert Replacement.objects.filter(predecessor=request, successor=successor).exists()
     assert ProductionRecord.objects.filter(component_id__in=[component.pk, second.pk]).count() == 2
-    new_content = list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values())
+    new_content = list(
+        Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values()
+    )
     try:
         call_command("migrate", "catalog", "0001_initial", verbosity=0)
         assert_preserved()
@@ -673,7 +689,10 @@ def test_catalog_migration_preserves_populated_manuscript_links(writing_job):
     assert not ProductionRecord.objects.exists()
     assert not Replacement.objects.exists()
     assert not LifecycleEvent.objects.exists()
-    assert list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values()) == new_content
+    assert (
+        list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values())
+        == new_content
+    )
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
 

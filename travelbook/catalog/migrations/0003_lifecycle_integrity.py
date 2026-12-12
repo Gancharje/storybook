@@ -222,7 +222,7 @@ CREATE TRIGGER catalog_production_delete BEFORE DELETE ON catalog_productionreco
 -- foreign keys are deferred. The inactive-trip cleanup path remains valid.
 CREATE FUNCTION catalog_history_parent_guard() RETURNS trigger
 SET search_path = pg_catalog, public
-LANGUAGE plpgsql AS $
+LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_TABLE_NAME = 'catalog_component' THEN
         IF EXISTS (
@@ -248,7 +248,7 @@ BEGIN
     END IF;
     RETURN OLD;
 END
-$;
+$$;
 CREATE TRIGGER zz_catalog_request_delete BEFORE DELETE ON catalog_componentrequest
     FOR EACH ROW EXECUTE FUNCTION catalog_history_parent_guard();
 CREATE TRIGGER zz_catalog_component_delete BEFORE DELETE ON catalog_component

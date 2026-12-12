@@ -115,7 +115,10 @@ def transition(
     admitted_key = None
     if after == RequestStatus.QUEUED:
         if not isinstance(production_inputs, dict) or set(production_inputs) != {
-            "origin", "production_version", "configuration_hash", "evidence_hashes"
+            "origin",
+            "production_version",
+            "configuration_hash",
+            "evidence_hashes",
         }:
             raise conflict("Queue admission requires the complete production input.")
         admitted_key = _identity(trip, request, **production_inputs)
@@ -280,7 +283,9 @@ def complete(
                     trip, request, origin, production_version, configuration_hash, evidence_hashes
                 )
             except ValueError:
-                raise conflict("Production input no longer matches the admitted identity.") from None
+                raise conflict(
+                    "Production input no longer matches the admitted identity."
+                ) from None
             if not attempt.admitted_key or current_key != attempt.admitted_key:
                 raise conflict("Production input no longer matches the admitted identity.")
             key = attempt.admitted_key

@@ -11,7 +11,6 @@ from PIL import Image
 
 from tests.l1 import delete_trip
 from tests.test_jobs_support import in_background
-
 from travelbook.catalog import corpus, lifecycle, services
 from travelbook.catalog.models import (
     Component,
@@ -67,28 +66,32 @@ def request_of(trip, *, kind="V01", status="candidate", **changes):
 
 def production_inputs(request):
     references = {
-        request.subject_ref, request.scope_ref, *request.source_refs,
-        *request.dependencies, *corpus.payload_refs(request.payload),
+        request.subject_ref,
+        request.scope_ref,
+        *request.source_refs,
+        *request.dependencies,
+        *corpus.payload_refs(request.payload),
     } - {"funnel:trip_context"}
     return {
         "origin": {"V02": "photo_crop", "T01": "text"}.get(request.type, "document"),
         "production_version": "photo-v1",
         "configuration_hash": "d" * 64,
-        "evidence_hashes": {ref: "a" * 64 for ref in references},
+        "evidence_hashes": dict.fromkeys(references, "a" * 64),
     }
 
 
 def enqueue(trip, request):
     return lifecycle.transition(
-        trip, request.pk, "queued", expected_revision=request.revision.number,
+        trip,
+        request.pk,
+        "queued",
+        expected_revision=request.revision.number,
         production_inputs=production_inputs(request),
     )
 
 
 def queue(trip, request):
-    lifecycle.transition(
-        trip, request.pk, "approved", expected_revision=request.revision.number
-    )
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=request.revision.number)
     return enqueue(trip, request)
 
 
@@ -327,14 +330,23 @@ def test_history_deletion_and_foreign_attempt_refused(trip):
     # Both attempts are current and the supplied cache key matches the
     # foreign attempt. The only invalid relationship is its request owner.
     staged = Component.objects.create(
-        request=other, type=other.type, role=other.role, subject_ref=other.subject_ref,
-        origin="document", file_key="legacy.png", content_hash="a" * 64,
-        provenance={}, review_status="pending",
+        request=other,
+        type=other.type,
+        role=other.role,
+        subject_ref=other.subject_ref,
+        origin="document",
+        file_key="legacy.png",
+        content_hash="a" * 64,
+        provenance={},
+        review_status="pending",
     )
     with pytest.raises(DatabaseError) as caught, transaction.atomic():
         ProductionRecord.objects.create(
-            component=staged, attempt=attempt, cache_key=attempt.admitted_key,
-            production_version="photo-v1", configuration_hash="d" * 64,
+            component=staged,
+            attempt=attempt,
+            cache_key=attempt.admitted_key,
+            production_version="photo-v1",
+            configuration_hash="d" * 64,
         )
     assert_refused(caught, "23514", "catalog_production_attempt")
     component = finish(trip, request, attempt)
@@ -391,10 +403,15 @@ def test_exact_database_types_and_origins(trip):
     assert_refused(caught, "23514", "catalog_request_exact_type")
     request = request_of(trip)
     values = {
-        "request": request, "type": "V99", "role": request.role,
-        "subject_ref": request.subject_ref, "origin": "document",
-        "file_key": "legacy.png", "content_hash": "a" * 64,
-        "provenance": {}, "review_status": "pending",
+        "request": request,
+        "type": "V99",
+        "role": request.role,
+        "subject_ref": request.subject_ref,
+        "origin": "document",
+        "file_key": "legacy.png",
+        "content_hash": "a" * 64,
+        "provenance": {},
+        "review_status": "pending",
     }
     with pytest.raises(DatabaseError) as caught, transaction.atomic():
         Component.objects.create(**values)
