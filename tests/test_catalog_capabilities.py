@@ -1,6 +1,7 @@
 """Offline pins for the capability registry, separate from the frozen contract."""
 
 from copy import deepcopy
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
@@ -153,6 +154,9 @@ def identity(**changes):
         "subject_ref": OBJECT,
         "scope_ref": SCOPE,
         "payload": DETAIL,
+        "description": "Detail of a cup",
+        "visual_constraints": ("Keep the cup", "Keep the color"),
+        "allowed_representation": "crop",
         "source_refs": (ASSET,),
         "dependencies": (CLAIM,),
         "evidence_hashes": {ASSET: "a" * 64, OBJECT: "b" * 64, CLAIM: "c" * 64},
@@ -239,5 +243,140 @@ def test_cache_identity_binds_origin_and_canonical_payload():
     ],
 )
 def test_cache_identity_refuses_invalid_or_incomplete_inputs(change):
+    with pytest.raises(ValueError):
+        identity(**change)
+
+
+# Every permitted and forbidden origin, not merely representative types.
+EXPECTED_ORIGINS = {
+    "V01": ("document", "photo_crop"),
+    "V02": ("photo_crop",),
+    "V03": ("generated",),
+    "V04": ("generated",),
+    "V05": ("generated",),
+    "V06": ("photo_crop", "generated"),
+    "V07": ("document", "photo_crop"),
+    "V08": ("generated",),
+    "V09": ("generated",),
+    "V10": ("photo_crop",),
+    "V11": ("diagram",),
+    "V12": ("document", "photo_crop"),
+    **{f"I{i:02}": ("diagram",) for i in range(1, 10)},
+    **{f"T{i:02}": ("text",) for i in range(1, 11)},
+    **{f"D{i:02}": ("decorative",) for i in range(1, 9)},
+}
+ALL_ORIGINS = ("document", "photo_crop", "diagram", "generated", "decorative", "text")
+OTHER_OBJECT = "object:20000000-0000-0000-0000-000000000007"
+FULL_HASHES = {
+    ASSET: "a" * 64,
+    OBJECT: "b" * 64,
+    CLAIM: "c" * 64,
+    ANSWER: "d" * 64,
+    TOPIC: "e" * 64,
+    OTHER_OBJECT: "f" * 64,
+}
+
+
+@pytest.mark.parametrize("kind", EXPECTED_ORIGINS)
+def test_complete_origin_matrix(kind):
+    assert capabilities.entries()[kind].origins == EXPECTED_ORIGINS[kind]
+    for origin in ALL_ORIGINS:
+        assert capabilities.allows_origin(kind, origin) == (origin in EXPECTED_ORIGINS[kind])
+    assert not capabilities.allows_origin(kind, "unknown")
+
+
+def irregular(ref):
+    kind, ident = ref.split(":")
+    digits = ident.replace("-", "")
+    return f"{kind}:{digits[:1]}-{digits[1:]}"
+
+
+@pytest.mark.parametrize(
+    "field",
+    ("subject_ref", "scope_ref", "source_refs", "dependencies", "payload", "evidence_hashes"),
+)
+def test_irregular_uuid_is_canonical_in_every_reference_location(field):
+    original = {
+        "component_type": "I07",
+        "role": "chart",
+        "origin": "diagram",
+        "subject_ref": OBJECT,
+        "scope_ref": TOPIC,
+        "source_refs": (ASSET,),
+        "dependencies": (ANSWER,),
+        "payload": SAMPLES["I07"],
+        "evidence_hashes": FULL_HASHES,
+    }
+    changed = deepcopy(original)
+    if field == "payload":
+        changed[field]["items"][0]["claim_ref"] = irregular(CLAIM)
+    elif field == "evidence_hashes":
+        changed[field] = {irregular(ref): digest for ref, digest in FULL_HASHES.items()}
+    elif field in ("source_refs", "dependencies"):
+        changed[field] = tuple(map(irregular, original[field]))
+    else:
+        changed[field] = irregular(original[field])
+    assert identity(**original) == identity(**changed)
+
+
+def test_irregular_uuid_alias_cannot_duplicate_evidence():
+    with pytest.raises(ValueError, match="duplicate canonical evidence"):
+        identity(evidence_hashes={**FULL_HASHES, irregular(CLAIM): "c" * 64})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"component_type": "V02"},
+        {"subject_ref": OTHER_OBJECT},
+        {"scope_ref": TOPIC},
+        {"source_refs": (ANSWER,)},
+        {"dependencies": (ANSWER,)},
+        {"payload": {**DETAIL, "object_ref": OTHER_OBJECT}},
+        {"description": "Different detail"},
+        {"visual_constraints": ("Keep the cup", "Use monochrome")},
+        {"visual_constraints": ("Keep the color", "Keep the cup")},
+        {"allowed_representation": "contain"},
+        {"evidence_hashes": {**FULL_HASHES, ANSWER: "0" * 64}},
+    ],
+)
+def test_each_cache_input_changes_identity_independently(change):
+    original = {"evidence_hashes": FULL_HASHES}
+    assert identity(**original) != identity(**(original | change))
+
+
+def test_cache_identity_binds_capability_version(monkeypatch):
+    original = identity()
+    entries = dict(capabilities.entries())
+    entries["V10"] = replace(entries["V10"], version="v-next")
+    monkeypatch.setattr(capabilities, "entries", lambda: entries)
+    assert identity() != original
+
+
+def test_cache_identity_binds_nested_value_and_order_independently():
+    original = {
+        "component_type": "I07",
+        "role": "chart",
+        "origin": "diagram",
+        "payload": SAMPLES["I07"],
+        "evidence_hashes": FULL_HASHES,
+    }
+    changed = deepcopy(original["payload"])
+    changed["items"][0]["value"] = 4
+    reversed_items = {**original["payload"], "items": list(reversed(original["payload"]["items"]))}
+    assert identity(**original) != identity(**(original | {"payload": changed}))
+    assert identity(**original) != identity(**(original | {"payload": reversed_items}))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"description": "bad\x00text"},
+        {"visual_constraints": ("bad\u202etext",)},
+        {"allowed_representation": "bad\x00text"},
+        {"visual_constraints": "not an array"},
+    ],
+)
+def test_cache_identity_refuses_invalid_production_instructions(change):
     with pytest.raises(ValueError):
         identity(**change)

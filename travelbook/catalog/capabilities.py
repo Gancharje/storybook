@@ -138,7 +138,7 @@ def _canonical_ref(value: str) -> str:
     ref = Ref.parse(value)
     if ref not in RESERVED:
         try:
-            UUID(ref.id)
+            return str(Ref(ref.kind, str(UUID(ref.id))))
         except ValueError as error:
             raise ValueError("cache identity requires a canonical persisted reference") from error
     return str(ref)
@@ -174,6 +174,9 @@ def cache_identity(
     subject_ref: str,
     scope_ref: str,
     payload: dict,
+    description: str,
+    visual_constraints: tuple[str, ...],
+    allowed_representation: str,
     source_refs: tuple[str, ...],
     dependencies: tuple[str, ...],
     evidence_hashes: Mapping[str, str],
@@ -187,7 +190,11 @@ def cache_identity(
     (not just IDs). Check the direct references here so an omitted direct
     input cannot accidentally alias a different cache entry. The later
     evidence service owns closure completeness, scope and authorization.
-    Configuration is supplied as a digest, never raw provider credentials.
+    The request's separate visual instructions are bound directly. The caller
+    must compute configuration_hash on the server from the complete effective
+    production configuration, including the requested aspect, target pixel
+    dimensions, provider/model settings and any other consumed options.
+    Do not use a client-supplied digest or include raw provider credentials.
     """
     if not registry.allows(component_type, role) or not allows_origin(component_type, origin):
         raise ValueError("invalid component type, role or origin")
@@ -203,6 +210,11 @@ def cache_identity(
         or unstorable(production_version)
     ):
         raise ValueError("production version is required")
+    if not isinstance(visual_constraints, (tuple, list)):
+        raise ValueError("visual constraints must be an ordered array")
+    instructions = (description, allowed_representation, *visual_constraints)
+    if any(not isinstance(value, str) or unstorable(value) for value in instructions):
+        raise ValueError("invalid production instructions")
     canonical = _canonical_payload(payload)
     subject = _canonical_ref(subject_ref)
     scope = _canonical_ref(scope_ref)
@@ -228,6 +240,9 @@ def cache_identity(
         "subject": subject,
         "scope": scope,
         "payload": canonical,
+        "description": description,
+        "visual_constraints": visual_constraints,
+        "allowed_representation": allowed_representation,
         "sources": sources,
         "dependencies": depends,
         "evidence": hashes,
