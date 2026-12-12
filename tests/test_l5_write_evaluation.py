@@ -106,9 +106,7 @@ def test_pe19_dev_review_contract_fixture():
         "topic",
         "topic:water",
         ["answer:optional"],
-        [
-            text_spec("quote", "T06", "quote", "topic:water", "topic:water", ["answer:optional"])
-        ],
+        [text_spec("quote", "T06", "quote", "topic:water", "topic:water", ["answer:optional"])],
     )
     plan.document["units"].insert(0, quote)
     assert l5_validation.problems(plan.snapshot, plan.document) == []

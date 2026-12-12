@@ -287,6 +287,7 @@ def test_band_findings_are_advisory_and_recorded_without_truncation(quote_plan):
     assert unmeasured.problems == ()
     assert unmeasured.acceptance_record()["findings"][0]["code"] == "word_band_unmeasured"
 
+
 def test_manuscript_rechecks_shared_protected_coverage():
     plan = protected_plan()
     other = deepcopy(plan.document["units"][0])
