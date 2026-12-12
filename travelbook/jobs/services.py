@@ -408,7 +408,15 @@ def lock_admission(job) -> None:
     and its domain-specific input fence. Never hold these locks in transport.
     """
     state, row = _locked(job.trip, job.id)
-    _in_force(state, row)
+    revision, active = state
+    if not active:
+        raise conflict(DELETED_MESSAGE)
+    if row.revision != revision:
+        # Keep the existing payment hook's revision conflict contract.
+        raise conflict(
+            "The trip changed since this result was made.",
+            {"revision": revision, "expected_revision": row.revision},
+        )
 
 
 @contextmanager
