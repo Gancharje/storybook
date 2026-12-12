@@ -106,7 +106,7 @@ def frozen(count=1):
             (f"object:o{i}", ["objects", 0]),
         ):
             index[ident] = {"status": "material", "path": [*path, *suffix]}
-    document["corpus_content_hashes"] = {ident: "c" * 64 for ident in index}
+    document["corpus_content_hashes"] = dict.fromkeys(index, "c" * 64)
     return SimpleNamespace(
         pk="snapshot-1",
         version=1,
@@ -188,13 +188,14 @@ def test_l5_plan_reads_real_snapshot_and_keeps_excluded_original_private(book, b
     built = plan_module().build_prompt(kept, budget=budget)
     context = json.loads(built.user)
     manifest = context["manifest"]
-    assert INPUT_FIELDS <= context.keys()
+    assert context.keys() >= INPUT_FIELDS
     assert set(manifest["sources"]) == expected_refs(trip)
     assert set(manifest["evidence"]) == {
         str(ident) for ident in Evidence.objects.filter(trip=trip).values_list("pk", flat=True)
     }
     assert set(manifest["topic_links"]) == {
-        f"relation:{ident}" for ident in Relation.objects.filter(trip=trip).values_list("pk", flat=True)
+        f"relation:{ident}"
+        for ident in Relation.objects.filter(trip=trip).values_list("pk", flat=True)
     }
     assert selectable_document_refs(context) == {
         ident for ident, entry in kept.source_index.items() if entry["status"] == "material"
