@@ -144,9 +144,7 @@ def _superseded(flow, row=None):
         if allowance is not None:
             # This exception is only for the exact allocated replacement;
             # normal transition recovery still authenticates the link and calls.
-            return latest.input_hash != manuscripts.accepted_input_hash(
-                allowance.writing_identity
-            )
+            return latest.input_hash != manuscripts.accepted_input_hash(allowance.writing_identity)
     return True
 
 
