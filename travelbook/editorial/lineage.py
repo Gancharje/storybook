@@ -80,6 +80,7 @@ def unchanged_blockers(parent, replacement, previous):
         if finding["blocking"] and _issue_content(before, finding) == _issue_content(after, finding)
     ]
 
+
 def authenticate(review):
     """Reconstruct the original request with historical admission limits."""
     budget = replace(runtime.text_budget(l5_review.OPERATION), **review.admission)

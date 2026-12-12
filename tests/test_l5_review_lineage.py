@@ -27,7 +27,7 @@ from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_runner import no_broker as no_broker
 from tests.test_l5_review_assembly import draft as synthetic_draft
 from tests.test_l5_review_validation import issue, response
-from tests.test_l5_write_validation import block, output, protected_plan
+from tests.test_l5_write_validation import output, protected_plan
 from tests.test_l5_write_runner import queued, responses
 from tests.test_l5_write_runner import writing as writing
 from travelbook.catalog.models import Component, ComponentRequest
@@ -293,10 +293,10 @@ def two_block_draft(writing, no_broker, monkeypatch):
 
 
 def assert_whole_ineligible(draft):
-    for block in draft.blocks.select_related("component"):
+    for manuscript_block in draft.blocks.select_related("component"):
         for kind, pk in (
-            ("component", block.component_id),
-            ("request", block.component.request_id),
+            ("component", manuscript_block.component_id),
+            ("request", manuscript_block.component.request_id),
         ):
             assert not refs.resolve(
                 draft.trip_id, refs.Ref(kind, str(pk)), revision=draft.plan.revision
@@ -348,10 +348,10 @@ def test_lifecycle_rejection_after_clear_review_invalidates_every_block(two_bloc
     draft = two_block_draft
     record = reviewed(draft)
     assert not record.acceptance["blocked"]
-    for block in draft.blocks.all():
+    for manuscript_block in draft.blocks.all():
         assert refs.resolve(
             draft.trip_id,
-            refs.Ref("component", str(block.component_id)),
+            refs.Ref("component", str(manuscript_block.component_id)),
             revision=draft.plan.revision,
         ).ok
     Component.objects.filter(pk=draft.blocks.first().component_id).update(review_status="rejected")
@@ -381,8 +381,9 @@ def test_consumption_fence_serializes_catalog_lifecycle_writes(two_block_draft):
             assert isinstance(thread.outcome, DatabaseError)
             assert thread.outcome.__cause__.sqlstate == "55P03"
     Component.objects.filter(pk=block.component_id).update(review_status="rejected")
-    with pytest.raises(ApiError, match="lifecycle"), manuscripts.consumption_guard(
-        draft.trip, draft.pk
+    with (
+        pytest.raises(ApiError, match="lifecycle"),
+        manuscripts.consumption_guard(draft.trip, draft.pk),
     ):
         pytest.fail("A rejected component cannot enter review.")
 
