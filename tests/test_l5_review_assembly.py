@@ -101,7 +101,10 @@ def test_whole_review_keeps_order_and_all_selectable_evidence(budget):
     assert data["drafted_units"] == before["units"]
     assert data["global_plan"] == written.plan.document
     assert data["manifest"]["drafted_units"] == [
-        {"unit_ref": item["unit_ref"], "spec_local_ids": [b["spec_local_id"] for b in item["blocks"]]}
+        {
+            "unit_ref": item["unit_ref"],
+            "spec_local_ids": [b["spec_local_id"] for b in item["blocks"]],
+        }
         for item in before["units"]
     ]
     assert len(data["photo_descriptions"]) == 200
