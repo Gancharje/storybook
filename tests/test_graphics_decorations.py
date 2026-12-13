@@ -1,7 +1,9 @@
 """Template-owned decorations: exact placements, clipping and credential refusal."""
 
+import json
 from copy import deepcopy
 from dataclasses import replace
+from shutil import copytree
 
 import pytest
 
@@ -87,3 +89,45 @@ def test_decoration_reuse_requires_exact_template_and_asset_identity():
     )
     with pytest.raises(svg.GraphicUnavailable):
         decorations.reconstruct(TEMPLATE, "clipped", "arrow", original)
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [*(f"D{i:02}.json" for i in range(1, 9)), "styles.json", "placements.json"],
+)
+def test_decoration_refuses_substituted_asset_bytes(tmp_path, monkeypatch, filename):
+    copied = tmp_path / "assets"
+    copytree(decorations.ASSETS, copied)
+    monkeypatch.setattr(decorations, "ASSETS", copied)
+    original = decorations.prepare(TEMPLATE, "base", "arrow")
+    assert decorations.reconstruct(TEMPLATE, "base", "arrow", original) == original
+
+    path = copied / filename
+    document = json.loads(path.read_bytes())
+    if filename == "styles.json":
+        document["paper-v1"]["ink"] = "#123456"
+    elif filename == "placements.json":
+        # A valid, nonconflicting z-order change, not a malformed placement.
+        document["variants"]["base"]["placements"][0]["z"] = 11
+    else:
+        # Valid local polygon data with the original type, version and tone.
+        document["polygons"][0]["points"] = [[100, 100], [900, 100], [500, 900]]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(svg.GraphicUnavailable, match="checksum"):
+        decorations.prepare(TEMPLATE, "base", "arrow")
+    with pytest.raises(svg.GraphicUnavailable, match="checksum"):
+        decorations.reconstruct(TEMPLATE, "base", "arrow", original)
+
+
+@pytest.mark.parametrize("filename", ["manifest.json", "LICENSE.txt"])
+def test_decoration_refuses_substituted_manifest_or_license(tmp_path, monkeypatch, filename):
+    copied = tmp_path / "assets"
+    copytree(decorations.ASSETS, copied)
+    monkeypatch.setattr(decorations, "ASSETS", copied)
+    original = decorations.prepare(TEMPLATE, "base", "arrow")
+    path = copied / filename
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(svg.GraphicUnavailable, match="checksum"):
+        decorations.prepare(TEMPLATE, "base", "arrow")
+    with pytest.raises(svg.GraphicUnavailable, match="checksum"):
+        decorations.reconstruct(TEMPLATE, "base", "arrow", original)

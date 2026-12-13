@@ -7,8 +7,9 @@ from math import ceil, floor, isfinite
 
 import pypdfium2
 from fontTools.ttLib import TTFont as FontFile
+from PIL import Image, ImageChops
 from reportlab.graphics import renderPDF
-from reportlab.graphics.shapes import Group, String
+from reportlab.graphics.shapes import Drawing, Group, String
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from svglib.svglib import svg2rlg
@@ -156,6 +157,64 @@ def _check_glyphs(textpage, expected):
             raise svg.GraphicUnavailable("Rendered glyph geometry differs.")
 
 
+def _text_reference(drawing, runs):
+    """Render only the verified text runs, without any covering graphics.
+
+    Use the same physical page, font bytes, transformed baselines and PDFium
+    raster scale. The reference has no clipping paths or later paint layers.
+    This is an in-process comparison, not a platform-dependent golden image.
+    """
+    reference = Drawing(drawing.width, drawing.height)
+    for run, matrix in runs:
+        group = Group()
+        group.transform = matrix
+        group.add(run)
+        reference.add(group)
+    doc = pypdfium2.PdfDocument(renderPDF.drawToString(reference))
+    try:
+        page = doc[0]
+        try:
+            bitmap = page.render(scale=1)
+            try:
+                return bitmap.to_pil().convert("RGB")
+            finally:
+                bitmap.close()
+        finally:
+            page.close()
+    finally:
+        doc.close()
+
+
+def _check_visibility(image, reference, positioned, height):
+    """Check actual ink and inter-glyph whitespace in each expected run.
+
+    Local graphics use clear white text zones. Refuse rather than certify
+    an unapproved background, clipping, or occlusion inside the ink extent.
+    A small channel tolerance permits raster rounding, not missing strokes.
+    """
+    if image.size != reference.size:
+        raise svg.GraphicUnavailable("Text visibility proof dimensions differ.")
+    for _, (left, bottom, right, top) in positioned:
+        box = (
+            max(0, floor(left) - 2),
+            max(0, floor(height * PT_PER_MM - top) - 2),
+            min(image.width, ceil(right) + 2),
+            min(image.height, ceil(height * PT_PER_MM - bottom) + 2),
+        )
+        with reference.crop(box) as expected, image.crop(box) as actual:
+            with Image.new("RGB", expected.size, "white") as white:
+                ink = ImageChops.difference(expected, white).getbbox()
+            if ink is None:
+                raise svg.GraphicUnavailable("Blank rendered text region.")
+            # Compare inside the isolated glyph extent, including counters
+            # and spaces. A dark covering bar can fill those white pixels;
+            # a white covering bar removes ink. Both must fail.
+            with expected.crop(ink) as wanted, actual.crop(ink) as visible:
+                with ImageChops.difference(wanted, visible) as delta:
+                    if any(high > 16 for _, high in delta.getextrema()):
+                        raise svg.GraphicUnavailable("Rendered text is occluded or differs.")
+
+
 def proof(data, manifest):
     """Convert the validated SVG, bind actual text runs to exact font bytes,
     then render PDF pixels. No system font is accepted as the proof face.
@@ -212,18 +271,12 @@ def proof(data, manifest):
                     textpage.close()
                 bitmap = page.render(scale=1)
                 try:
-                    image = bitmap.to_pil().convert("RGB")
-                    for _, (left, bottom, right, top) in positioned:
-                        region = image.crop(
-                            (
-                                max(0, floor(left)),
-                                max(0, floor(height * PT_PER_MM - top)),
-                                min(image.width, ceil(right)),
-                                min(image.height, ceil(height * PT_PER_MM - bottom)),
-                            )
-                        )
-                        if region.getextrema() == ((255, 255),) * 3:
-                            raise svg.GraphicUnavailable("Blank rendered text region.")
+                    if positioned:
+                        with (
+                            bitmap.to_pil().convert("RGB") as image,
+                            _text_reference(drawing, runs) as reference,
+                        ):
+                            _check_visibility(image, reference, positioned, height)
                 finally:
                     bitmap.close()
             finally:

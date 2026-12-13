@@ -267,3 +267,25 @@ def test_effective_identity_changes_and_refuses_reuse(monkeypatch):
     assert changed.data == original.data
     assert changed.manifest["configuration_hash"] != original.manifest["configuration_hash"]
     assert not identity.matches(original.manifest, changed.manifest)
+
+
+@pytest.mark.parametrize("fill", ["#ffffff", "#243238", "#a95e48"])
+def test_partial_text_occlusion_is_refused(fill):
+    font = typography.face("Lato")
+    root = svg.canvas(100, 40)
+    typography.line(root, font, "Latin and Cyrillic — Кириллица", 5, 15, 4, 90)
+    manifest = {"font_hashes": {"Lato": font.digest}}
+    assert typography.proof(svg.encode(root), manifest)
+    # Cover the upper half of the first few glyphs, leaving the rest visible.
+    # The PDF's text objects and extraction still contain the entire string.
+    svg.child(root, "rect", x="5", y="11", width="10", height="3", fill=fill)
+    with pytest.raises(svg.GraphicUnavailable, match="occlu"):
+        typography.proof(svg.encode(root), manifest)
+
+
+def test_nonoverlapping_shape_preserves_text_visibility():
+    font = typography.face("Lato")
+    root = svg.canvas(100, 40)
+    typography.line(root, font, "Latin — Кириллица", 5, 15, 4, 90)
+    svg.child(root, "rect", x="5", y="20", width="10", height="3", fill="#243238")
+    assert typography.proof(svg.encode(root), {"font_hashes": {"Lato": font.digest}})
