@@ -904,6 +904,55 @@ def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=fr
     return evidence.finish()
 
 
+def artifact_preparation_requirements(trip, request):
+    """Read pre-existing semantic permissions, never mint production evidence.
+
+    The legacy verified_artifact proof must authenticate the uploaded original
+    itself. The separately host-verified legibility observation names the
+    minimum full-frame raster dimensions at which it was inspected. Neither
+    permission nor a legibility assertion is derived from the image encoder.
+    """
+    _require(request.type == "V12" and request.status in ("approved", "queued", "ready"),
+             "A real artifact requires an admitted request.")
+    _require(_graph_reader is not None, "The currentness graph is unavailable.")
+    graph = _graph_reader(trip)
+    hashes = checked_hashes(trip, request, "document", graph=graph)
+    evidence = _Evidence(trip, request, graph, frozenset())
+    photo = request.payload["asset_id"]
+    original = evidence.asset(photo)
+    obj = request.payload["object_ref"]
+    facts = {"asset_ref": photo, "object_ref": obj, "content_hash": original.content_hash}
+    evidence.proof(
+        evidence.root, "verified_artifact",
+        {"kind": "verified_artifact", **facts, "rights_confirmed": True},
+        source_refs={photo},
+    )
+    candidates = [
+        edge["original_data"] for edge in evidence.edges(evidence.root)
+        if edge["status"] == "verified" and edge["provenance"].get("producer") == "host"
+        and isinstance(edge["original_data"], dict)
+        and edge["original_data"].get("kind") == "verified_artifact_legibility"
+    ]
+    _require(candidates, "The artifact has no verified legibility evidence.")
+    minimum = candidates[0].get("minimum_content_pixels")
+    _require(
+        isinstance(minimum, list) and len(minimum) == 2
+        and all(type(n) is int and n > 0 for n in minimum)
+        and minimum[0] <= original.width and minimum[1] <= original.height,
+        "The verified artifact legibility dimensions are invalid.",
+    )
+    evidence.proof(
+        evidence.root, "verified_artifact_legibility",
+        {"kind": "verified_artifact_legibility", **facts, "minimum_content_pixels": minimum},
+        source_refs={photo},
+    )
+    return {
+        **facts,
+        "minimum_content_pixels": tuple(minimum),
+        "evidence_hash": _hash({"semantic": hashes, "permissions": evidence.proofs}),
+    }
+
+
 def reachability_diagnostics(trip, requests):
     """Reuse the current evidence predicates, without certifying production.
 

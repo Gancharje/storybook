@@ -1,7 +1,7 @@
 """Local artwork adapter, without publication or spending authority.
 
-The request and source descriptors are server-owned snapshots. Batch A prepares
-a single-photo raster; durable approval, authorization and reuse belong to
+The request and source descriptors are server-owned snapshots. Local producers
+prepare actual rasters; durable approval, authorization and reuse belong to
 the lifecycle integration. The bounded memo is scoped to one request object,
 never shared across trips or persisted as a production record.
 """
@@ -33,12 +33,14 @@ MAX_WORKING_BYTES = 1536 * 1024 * 1024
 MAX_ICC_BYTES = 1024 * 1024
 MAX_PROTECTION_BOXES = 200
 
-PRODUCTION_VERSION = "local-photo-v1"
+PRODUCTION_VERSION = "local-photo-v2"
 PADDING = (255, 255, 255)
 RESAMPLING = "lanczos"
 ENCODING = "rgb-png-compress-6"
 COLOR_POLICY = "icc-to-srgb-or-untagged-rgb-white-v1"
 MONTAGE_VERSION = "fixed-cells-v1"
+MONTAGE_GUTTER = 8
+LOCAL_TYPES = ("V01", "V06", "V07", "V10", "V12")
 BACKEND_VERSION = "pillow-local-v1"
 WEIGHTS_VERSION = "none"
 
@@ -101,7 +103,7 @@ def validate_source_count(count):
         )
 
 
-def validate_working_size(source_size, target_pixels):
+def validate_working_size(source_size, target_pixels, *, resident_bytes=0):
     """Conservative per-operation buffer admission, not a measured RSS guarantee.
 
     Source decode, EXIF transpose, white/alpha composition, ICC conversion,
@@ -114,7 +116,10 @@ def validate_working_size(source_size, target_pixels):
     canvas = target_pixels[0] * target_pixels[1]
     if source_pixels > MAX_INPUT_PIXELS or source_pixels < 1:
         raise refused("input_limit", "The original exceeds the input pixel limit.")
-    estimate = 24 * source_pixels + 16 * canvas + 2 * MAX_INPUT_BYTES + 2 * MAX_ENCODED_BYTES
+    estimate = (
+        24 * source_pixels + 16 * canvas + 2 * MAX_INPUT_BYTES + 2 * MAX_ENCODED_BYTES
+        + resident_bytes
+    )
     if estimate > MAX_WORKING_BYTES:
         raise refused("working_limit", "The artwork exceeds the working buffer allowance.")
 
@@ -154,6 +159,7 @@ class EffectiveConfiguration:
     encoding: str
     color_policy: str
     montage_version: str
+    montage_gutter: int
     constraints: tuple[PhotoConstraints, ...]
     backend_version: str
     weights_version: str
@@ -187,6 +193,7 @@ def effective_configuration(aspect, target_pixels, constraints) -> EffectiveConf
         encoding=ENCODING,
         color_policy=COLOR_POLICY,
         montage_version=MONTAGE_VERSION,
+        montage_gutter=MONTAGE_GUTTER,
         constraints=constraints,
         backend_version=BACKEND_VERSION,
         weights_version=WEIGHTS_VERSION,
@@ -230,20 +237,75 @@ class Geometry:
 
 
 @dataclass(frozen=True)
-class Artifact:
-    """Prepared bytes, not a catalog Component or a claim of publication."""
-
-    data: bytes = field(repr=False)
-    content_hash: str
-    configuration_hash: str
-    input_identity: str
+class SourcePlacement:
+    """One exact original and its cell; local and canvas coordinates are distinct."""
     source_ref: str
     original_hash: str
     proxy_hash: str
     source_dimensions: Size
     orientation: int
     color_policy: str
+    cell_rectangle: Rect
     geometry: Geometry
+
+    @property
+    def destination_rectangle(self) -> Rect:
+        x, y = self.cell_rectangle[:2]
+        x0, y0, x1, y1 = self.geometry.destination_rectangle
+        return x + x0, y + y0, x + x1, y + y1
+
+
+@dataclass(frozen=True)
+class Artifact:
+    """Prepared bytes, not a catalog Component or a claim of publication."""
+    data: bytes = field(repr=False)
+    content_hash: str
+    configuration_hash: str
+    input_identity: str
+    request_id: str
+    component_type: str
+    representation: str
+    output_dimensions: Size
+    cells: tuple[SourcePlacement, ...]
+    anchor_ref: str | None = None
+    artifact_evidence_hash: str | None = None
+
+    @property
+    def source_refs(self):
+        return tuple(cell.source_ref for cell in self.cells)
+
+    @property
+    def _single(self):
+        # Even a one-cell montage is a montage, not a documentary single.
+        return self.cells[0] if self.representation != "montage" and len(self.cells) == 1 else None
+
+    @property
+    def source_ref(self):
+        return self._single.source_ref if self._single else None
+
+    @property
+    def original_hash(self):
+        return self._single.original_hash if self._single else None
+
+    @property
+    def proxy_hash(self):
+        return self._single.proxy_hash if self._single else None
+
+    @property
+    def source_dimensions(self):
+        return self._single.source_dimensions if self._single else None
+
+    @property
+    def orientation(self):
+        return self._single.orientation if self._single else None
+
+    @property
+    def color_policy(self):
+        return self._single.color_policy if self._single else None
+
+    @property
+    def geometry(self):
+        return self._single.geometry if self._single else None
 
 
 class _Memo:
@@ -267,6 +329,11 @@ class ProductionRequest:
     component_type: str
     source_refs: tuple[str, ...]
     request_digest: str
+    # The V10 anchor is the exact object named by the admitted request.
+    anchor_ref: str | None = None
+    # V12 reads current host verification through the knowledge owner. This
+    # trusted server object is not serialized and is never supplied by a model.
+    evidence_trip: object | None = field(default=None, repr=False, compare=False)
     _memo: _Memo = field(default_factory=_Memo, init=False, repr=False, compare=False)
 
 
@@ -286,7 +353,7 @@ class Capabilities:
 def capabilities() -> Capabilities:
     """Installed preparation primitive only; not catalog readiness."""
     return Capabilities(
-        ("V01",),
+        LOCAL_TYPES,
         PRODUCTION_VERSION,
         MAX_INPUT_BYTES,
         MAX_INPUT_PIXELS,
@@ -298,16 +365,32 @@ def capabilities() -> Capabilities:
     )
 
 
+def _artifact_permissions(request, asset):
+    # The owner resolves persisted facts; a caller flag, a matching asset
+    # label, or merely readable pixels cannot establish documentary rights.
+    from travelbook.knowledge import services as knowledge
+
+    trip = request.evidence_trip
+    if trip is None or str(getattr(trip, "pk", "")) != request.trip_id:
+        raise refused("component_unavailable", "The artifact has no current documentary permission.")
+    facts = knowledge.artifact_preparation_requirements(
+        trip, request.request_id, expected_revision=request.revision
+    )
+    if facts["asset_ref"] != asset.asset_ref or facts["content_hash"] != asset.original_hash:
+        raise refused("component_unavailable", "The artifact differs from its verified original.")
+    return facts
+
+
 def produce(
     request, aspect, target_pixels, source_assets, constraints, idempotency_key
 ) -> Artifact:
     """Prepare a bounded deterministic raster, or raise a named refusal.
 
-    Exact retries in this request-local memo reauthenticate the two source
-    streams first. A changed input or effective configuration cannot reuse
-    the previous artifact. No catalog status or persistent file is written.
+    Exact retries reauthenticate every original/proxy and any documentary
+    permission first. A changed input cannot reuse a previous artifact.
+    This is request-local preparation, not lifecycle admission or publication.
     """
-    from travelbook.artwork import photos
+    from travelbook.artwork import local, photos
 
     configuration = effective_configuration(aspect, target_pixels, constraints)
     if not isinstance(source_assets, tuple):
@@ -324,16 +407,24 @@ def produce(
         or not _sha(request.request_digest)
     ):
         raise refused("invalid_request", "The production request identity is invalid.")
-    if request.component_type != "V01":
+    if request.component_type not in LOCAL_TYPES:
         raise refused("component_unavailable", "This local preparation capability is unavailable.")
     if (
-        len(source_assets) != 1
-        or len(constraints) != 1
+        len(source_assets) != len(constraints)
         or not all(isinstance(asset, SourceAsset) for asset in source_assets)
         or tuple(asset.asset_ref for asset in source_assets) != request.source_refs
         or not all(_asset_ref(ref) for ref in request.source_refs)
+        or len(set(request.source_refs)) != len(request.source_refs)
+        or (request.component_type != "V06" and len(source_assets) != 1)
     ):
         raise refused("invalid_sources", "The original sources differ from the request.")
+    if request.anchor_ref is not None and (
+        request.component_type != "V10"
+        or not isinstance(request.anchor_ref, str)
+        or not request.anchor_ref.startswith("object:")
+        or not _uuid(request.anchor_ref[7:])
+    ):
+        raise refused("invalid_request", "The artwork anchor identity is invalid.")
     if (
         not isinstance(idempotency_key, str)
         or not idempotency_key
@@ -341,12 +432,22 @@ def produce(
         or unstorable(idempotency_key)
     ):
         raise refused("invalid_idempotency_key", "The production idempotency key is invalid.")
-    asset = source_assets[0]
+    target = configuration.target_pixels
+    if request.component_type == "V06":
+        local.validate_montage(source_assets, target)
+    else:
+        photos.validate_source_size(source_assets[0].oriented_size)
+        validate_working_size(source_assets[0].oriented_size, target)
     config_hash = configuration_identity(configuration)
     with request._memo.lock:
-        # Never trust a descriptor's hash without checking the actual bytes,
-        # even on a memo hit. The previous artifact is the sole cache entry.
-        original, proxy = photos.read_source(asset)
+        # Permission is independently recovered on each delivery, including a
+        # memo hit. Do not retain a collection of original/proxy byte buffers.
+        permissions = (
+            _artifact_permissions(request, source_assets[0])
+            if request.component_type == "V12" else None
+        )
+        for asset in source_assets:
+            photos.read_source(asset)
         identity = _hash(
             {
                 "trip": request.trip_id,
@@ -355,10 +456,13 @@ def produce(
                 "corpus_generation": request.corpus_generation,
                 "type": request.component_type,
                 "request_digest": request.request_digest,
+                "anchor": request.anchor_ref,
                 "sources": [
                     (asset.asset_ref, asset.original_hash, asset.proxy_hash, asset.oriented_size)
+                    for asset in source_assets
                 ],
                 "configuration": config_hash,
+                "permissions": permissions,
                 "idempotency": idempotency_key,
             }
         )
@@ -367,25 +471,21 @@ def produce(
             return cached
         request._memo.artifact = None
         del cached
-        with photos.decoded_source(
-            asset, target_pixels=configuration.target_pixels, source_bytes=(original, proxy)
-        ) as decoded:
-            geometry = photos.plan_geometry(
-                decoded.image.size, configuration.target_pixels, constraints[0]
-            )
-            data = photos.render(decoded.image, geometry)
-            artifact = Artifact(
-                data=data,
-                content_hash=_digest(data),
-                configuration_hash=config_hash,
-                input_identity=identity,
-                source_ref=asset.asset_ref,
-                original_hash=asset.original_hash,
-                proxy_hash=asset.proxy_hash,
-                source_dimensions=decoded.image.size,
-                orientation=decoded.orientation,
-                color_policy=decoded.color_policy,
-                geometry=geometry,
-            )
+        data, cells, representation, anchor = local.prepare(
+            request, source_assets, target, constraints, permissions
+        )
+        artifact = Artifact(
+            data=data,
+            content_hash=_digest(data),
+            configuration_hash=config_hash,
+            input_identity=identity,
+            request_id=request.request_id,
+            component_type=request.component_type,
+            representation=representation,
+            output_dimensions=target,
+            cells=cells,
+            anchor_ref=anchor,
+            artifact_evidence_hash=permissions["evidence_hash"] if permissions else None,
+        )
         request._memo.artifact = artifact
         return artifact

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import warnings
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from io import BytesIO, UnsupportedOperation
 from math import ceil, floor, gcd, isfinite
@@ -50,7 +50,7 @@ def _bounded_read(opener, expected):
     return data
 
 
-def _source_size(size):
+def validate_source_size(size):
     if (
         not isinstance(size, tuple)
         or len(size) != 2
@@ -63,7 +63,7 @@ def _source_size(size):
 
 
 def read_source(asset: interface.SourceAsset):
-    _source_size(asset.oriented_size)
+    validate_source_size(asset.oriented_size)
     return (
         _bounded_read(asset.open_original, asset.original_hash),
         _bounded_read(asset.open_proxy, asset.proxy_hash),
@@ -82,7 +82,7 @@ def _header(image, kind, expected_size, target_pixels):
     if kind is None or image.format not in _FORMATS[kind]:
         raise _error("invalid_image", "The original is not a supported raster.")
     # Do this before verify(), load(), transpose or any image allocation.
-    _source_size(image.size)
+    validate_source_size(image.size)
     interface.validate_working_size(image.size, target_pixels)
     orientation = image.getexif().get(274, 1)
     if type(orientation) is not int or not 1 <= orientation <= 8:
@@ -161,7 +161,7 @@ def decoded_source(asset, *, target_pixels=(1, 1), source_bytes=None):
     regeneration releases its images before the color-managed decode.
     """
     target = interface.validate_target(target_pixels)
-    _source_size(asset.oriented_size)
+    validate_source_size(asset.oriented_size)
     interface.validate_working_size(asset.oriented_size, target)
     original, proxy = read_source(asset) if source_bytes is None else source_bytes
     _authenticate_bytes(asset, original, proxy)
@@ -224,7 +224,7 @@ def _box(bbox):
 def pixel_box(bbox, size) -> interface.Rect:
     """Outward rounding preserves all pixels intersecting the protected box."""
     x0, y0, x1, y1 = _box(bbox)
-    w, h = _source_size(size)
+    w, h = validate_source_size(size)
     return floor(x0 * w), floor(y0 * h), ceil(x1 * w), ceil(y1 * h)
 
 
@@ -282,7 +282,7 @@ def _position(length, crop, focal, boxes, axis):
 
 
 def plan_geometry(source_size, target_pixels, constraints, *, detail=False) -> interface.Geometry:
-    size = _source_size(source_size)
+    size = validate_source_size(source_size)
     target = interface.validate_target(target_pixels)
     validate_constraints(constraints)
     interface.validate_working_size(size, target)
@@ -319,6 +319,18 @@ def plan_geometry(source_size, target_pixels, constraints, *, detail=False) -> i
         focal = ((x0 + x1) / 2 * w, (y0 + y1) / 2 * h)
     else:
         focal = (Fraction(w, 2), Fraction(h, 2))
+    if detail:
+        # A detail is an actual tighter crop, not merely a full-frame cover.
+        # Use the smallest exact-aspect rectangle which can include every
+        # required box without enlarging the source pixels.
+        needed_w = max(tw, max(box[2] for box in boxes) - min(box[0] for box in boxes))
+        needed_h = max(th, max(box[3] for box in boxes) - min(box[1] for box in boxes))
+        required_factor = max(ceil(Fraction(needed_w, aw)), ceil(Fraction(needed_h, ah)))
+        if required_factor > factor:
+            return _contain(size, target, "protected_crop_fallback")
+        cw, ch = required_factor * aw, required_factor * ah
+        if (cw, ch) == size:
+            return _contain(size, target, "detail_not_distinct")
     x = _position(w, cw, focal[0], boxes, 0)
     y = _position(h, ch, focal[1], boxes, 1)
     if x is None or y is None:
@@ -350,14 +362,30 @@ class BoundedOutput(BytesIO):
         raise UnsupportedOperation("no file descriptor")
 
 
-def render(image, geometry: interface.Geometry) -> bytes:
-    """Render the measured rectangle into an explicit white canvas."""
+def detail_geometry(source_size, target_pixels, constraints, *, anchor_ref):
+    """Missing/unsafe detail returns an explicitly labeled full original."""
+    validate_constraints(constraints)
+    if anchor_ref is None or constraints.detail_box is None:
+        return replace(
+            plan_geometry(source_size, target_pixels, replace(constraints, fit="contain")),
+            fallback_reason="missing_anchor",
+        )
+    geometry = plan_geometry(source_size, target_pixels, constraints, detail=True)
+    return geometry
+
+
+def paste_cell(canvas, image, geometry: interface.Geometry, cell_rectangle):
+    """Paste a single independently checked cell; no encoded intermediate."""
     target = interface.validate_target(geometry.output_dimensions)
     interface.validate_working_size(image.size, target)
+    cx0, cy0, cx1, cy1 = cell_rectangle
     x0, y0, x1, y1 = geometry.source_rectangle
     dx0, dy0, dx1, dy1 = geometry.destination_rectangle
     if (
-        not 0 <= x0 < x1 <= image.width
+        not 0 <= cx0 < cx1 <= canvas.width
+        or not 0 <= cy0 < cy1 <= canvas.height
+        or (cx1 - cx0, cy1 - cy0) != target
+        or not 0 <= x0 < x1 <= image.width
         or not 0 <= y0 < y1 <= image.height
         or not 0 <= dx0 < dx1 <= target[0]
         or not 0 <= dy0 < dy1 <= target[1]
@@ -365,18 +393,31 @@ def render(image, geometry: interface.Geometry) -> bytes:
         or dx1 - dx0 > x1 - x0
         or dy1 - dy0 > y1 - y0
         or image.mode != "RGB"
+        or canvas.mode != "RGB"
         or geometry.padding != interface.PADDING
     ):
         raise _error("invalid_geometry", "The prepared image geometry is invalid.")
     with (
-        Image.new("RGB", target, geometry.padding) as canvas,
         image.crop(geometry.source_rectangle) as selected,
         selected.resize((dx1 - dx0, dy1 - dy0), Image.Resampling.LANCZOS) as scaled,
-        BoundedOutput(interface.MAX_ENCODED_BYTES) as output,
     ):
-        canvas.paste(scaled, (dx0, dy0))
+        canvas.paste(scaled, (cx0 + dx0, cy0 + dy0))
+
+
+def encode_canvas(canvas):
+    interface.validate_target(canvas.size)
+    with BoundedOutput(interface.MAX_ENCODED_BYTES) as output:
         canvas.save(output, "PNG", compress_level=6, optimize=False)
         return output.getvalue()
+
+
+def render(image, geometry: interface.Geometry) -> bytes:
+    """Render the measured rectangle into an explicit white canvas."""
+    target = interface.validate_target(geometry.output_dimensions)
+    interface.validate_working_size(image.size, target)
+    with Image.new("RGB", target, geometry.padding) as canvas:
+        paste_cell(canvas, image, geometry, (0, 0, *target))
+        return encode_canvas(canvas)
 
 
 def resolution_warning(geometry, content_mm):

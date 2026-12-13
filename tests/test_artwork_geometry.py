@@ -63,7 +63,7 @@ def test_adapter_identity_reuses_only_exact_input(monkeypatch):
     asset = source(picture())
     request = request_for(asset)
     first = produce(request, asset)
-    assert interface.capabilities().component_types == ("V01",)
+    assert interface.capabilities().component_types == ("V01", "V06", "V07", "V10", "V12")
     assert first.content_hash == digest(first.data)
     assert produce(request, asset) is first
     changed = produce(request, asset, size=(100, 100))
@@ -105,6 +105,7 @@ def test_configuration_identity_binds_every_effective_member():
         "encoding": "other",
         "color_policy": "other",
         "montage_version": "other",
+        "montage_gutter": 9,
         "constraints": (interface.PhotoConstraints(protected_boxes=((0, 0, 0.5, 0.5),)),),
         "backend_version": "other",
         "weights_version": "other",

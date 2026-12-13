@@ -1032,6 +1032,19 @@ def materialization_evidence(trip, request_id, origin, *, expected_revision):
     return _materialization_evidence(trip, request, origin)
 
 
+@transaction.atomic
+def artifact_preparation_requirements(trip, request_id, *, expected_revision):
+    """Read the knowledge owner's existing source-bound documentary permissions."""
+    from travelbook.core.errors import not_found
+    from travelbook.knowledge.materialization import artifact_preparation_requirements as read
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    request = catalog.request_for_materialization(trip, request_id, revision)
+    if request is None:
+        raise not_found()
+    return read(trip, request)
+
+
 def ref_of(request: ComponentRequest) -> Ref:
     """The canonical reference of a request: to declare it in a ``LocalIds``."""
     return request_ref(request)
