@@ -802,7 +802,9 @@ def test_generate_synthetic_production_examples(trip, approved, tmp_path, monkey
             assert cell["source_ref"] == asset
             assert source["original_hash"] == cell["original_hash"] == original.content_hash
             with storage.open(original.proxy_key) as proxy:
-                assert source["proxy_hash"] == cell["proxy_hash"] == sha256(proxy.read()).hexdigest()
+                assert (
+                    source["proxy_hash"] == cell["proxy_hash"] == sha256(proxy.read()).hexdigest()
+                )
             assert source["oriented_size"] == cell["source_dimensions"]
             sources.append(
                 {
@@ -876,7 +878,9 @@ def test_generate_synthetic_production_examples(trip, approved, tmp_path, monkey
         (directory / manifest_name).write_text(encoded, encoding="utf-8", newline="\n")
         saved = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
         assert saved == sanitized
-        assert sha256((directory / saved["output"]).read_bytes()).hexdigest() == saved["output_hash"]
+        assert (
+            sha256((directory / saved["output"]).read_bytes()).hexdigest() == saved["output_hash"]
+        )
         exported.update((output_name, manifest_name))
 
     assert len(exported) == 17
