@@ -303,7 +303,12 @@ def callout_request(facts):
     return approve(
         book.trip,
         make(
-            book, "I05", "callout", subject, scope, [answer],
+            book,
+            "I05",
+            "callout",
+            subject,
+            scope,
+            [answer],
             {"subject_ref": subject, "claim_ref": ref("claim", detail), "text": "Detail"},
         ),
     )
@@ -400,14 +405,20 @@ def schematic_job(facts):
         ("schematic_job", "schematic relation binding differs", "catalog_graphics_binding"),
     ],
 )
-def test_graphic_sql_guard_rejects_type_specific_substitution(request, fixture, message, constraint):
+def test_graphic_sql_guard_rejects_type_specific_substitution(
+    request, fixture, message, constraint
+):
     job = request.getfixturevalue(fixture)
     proposal = services.prepare(job)
     with transaction.atomic():
         row = lifecycle._locked(job.trip, request_id(job), job.revision)
         key = lifecycle._identity(
-            job.trip, row, proposal.origin, proposal.production_version,
-            proposal.configuration_hash, proposal.evidence_hashes,
+            job.trip,
+            row,
+            proposal.origin,
+            proposal.production_version,
+            proposal.configuration_hash,
+            proposal.evidence_hashes,
         )
         lifecycle._move(job.trip, row, "queued", admitted_key=key)
         fields = verified.values(row, key, proposal)
@@ -419,7 +430,10 @@ def test_graphic_sql_guard_rejects_type_specific_substitution(request, fixture, 
             # Keep the actual photo, subject, scope and placement but substitute
             # its authenticated production hash.
             facts["anchor"]["content_hash"] = "0" * 64
-            assert facts["anchor"] != fields["manifest"]["graphic"]["renderer_options"]["facts"]["anchor"]
+            assert (
+                facts["anchor"]
+                != fields["manifest"]["graphic"]["renderer_options"]["facts"]["anchor"]
+            )
         elif row.type == "I06":
             # Reorder all copies consistently: the common equality check
             # still holds, only the request's original order is violated.
@@ -432,7 +446,8 @@ def test_graphic_sql_guard_rejects_type_specific_substitution(request, fixture, 
             del graphic["evidence_hashes"][edge_source]
             assert all(
                 source in graphic["evidence_hashes"]
-                for node in row.payload["nodes"] for source in node["source_refs"]
+                for node in row.payload["nodes"]
+                for source in node["source_refs"]
             )
             assert facts["supported"] is True
         with pytest.raises(DatabaseError, match=message) as caught, transaction.atomic():
@@ -458,7 +473,11 @@ def test_durable_callout_publication_reuse_and_changed_placement(callout_job, cl
     # The alternative is a valid rendering, not merely an invalid rectangle.
     target = job.payload["target_pixels"]
     changed = preparation.prepare(
-        job.trip, request_id(job), job.revision, width=101.6, height=101.6,
+        job.trip,
+        request_id(job),
+        job.revision,
+        width=101.6,
+        height=101.6,
         displayed=displayed,
     )
     assert changed.data
@@ -476,9 +495,7 @@ def test_durable_callout_publication_reuse_and_changed_placement(callout_job, cl
     client.force_login(job.trip.owner)
     types = by_type(read_without_writes(client, job.trip))
     assert types["I05"]["status"] == "supported"
-    assert types["I05"]["routes"][0]["evidence_request_refs"] == [
-        ref("request", component.request)
-    ]
+    assert types["I05"]["routes"][0]["evidence_request_refs"] == [ref("request", component.request)]
 
 
 def test_durable_schematic_publication_reuse_and_invalidated_relation(schematic_job, monkeypatch):
@@ -521,7 +538,9 @@ def test_durable_schematic_publication_reuse_and_invalidated_relation(schematic_
         services.produce(job)
 
 
-def test_legacy_callout_does_not_enable_svg_reachability(facts, callout_request, client, monkeypatch):
+def test_legacy_callout_does_not_enable_svg_reachability(
+    facts, callout_request, client, monkeypatch
+):
     book, _, _ = facts
     trip = book.trip
     revision = trip.current_revision
@@ -534,19 +553,29 @@ def test_legacy_callout_does_not_enable_svg_reachability(facts, callout_request,
         ),
     }
     attempt = lifecycle.transition(
-        trip, callout_request.pk, "queued", expected_revision=revision,
+        trip,
+        callout_request.pk,
+        "queued",
+        expected_revision=revision,
         production_inputs=inputs,
     )
     component = lifecycle.complete(
-        trip, callout_request.pk, attempt_id=attempt.pk, expected_revision=revision,
-        data=png(), provenance_value={"producer": "host"}, **inputs,
+        trip,
+        callout_request.pk,
+        attempt_id=attempt.pk,
+        expected_revision=revision,
+        data=png(),
+        provenance_value={"producer": "host"},
+        **inputs,
     )
     assert component.file_key.endswith(".png")
     assert not ProductionVerification.objects.filter(request=callout_request).exists()
     # The legacy production is genuinely current, not merely a historical row.
     with transaction.atomic():
         _, production = lifecycle.current_production(
-            trip, "request", callout_request.pk,
+            trip,
+            "request",
+            callout_request.pk,
             lambda row, origin, data, **kw: knowledge._materialization_evidence(
                 trip, row, origin, data=data, **kw
             ),
