@@ -194,7 +194,10 @@ def effective_configuration(aspect, target_pixels, constraints) -> EffectiveConf
         encoder_version="/".join(
             (
                 f"pillow:{pillow_version}",
-                *(f"{name}:{features.version(name)}" for name in ("jpg", "zlib", "webp", "littlecms2")),
+                *(
+                    f"{name}:{features.version(name)}"
+                    for name in ("jpg", "zlib", "webp", "littlecms2")
+                ),
             )
         ),
         resource_limits=(

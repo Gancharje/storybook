@@ -314,6 +314,7 @@ def test_missing_detail_anchor_and_no_invented_resolution():
     assert photos.resolution_warning(geometry, (10.16, 5.08)) is None
     assert photos.resolution_warning(geometry, (25.4, 12.7)) == "below_300_ppi"
 
+
 @pytest.mark.parametrize("library", ["jpg", "zlib", "webp", "littlecms2"])
 def test_real_decoder_versions_are_bound_to_configuration_and_reuse(monkeypatch, library):
     asset = source(picture())
@@ -349,7 +350,7 @@ def linear_rgb_profile():
     tags = []
     for index in range(count):
         name, offset, length = struct.unpack_from(">4sII", original, 132 + 12 * index)
-        data = original[offset:offset + length]
+        data = original[offset : offset + length]
         if name in (b"rTRC", b"gTRC", b"bTRC"):
             data = b"curv" + bytes(8)  # curveType, reserved, count=0 (identity).
         tags.append((name, data))
@@ -375,9 +376,10 @@ def test_linear_rgb_profile_changes_measured_pixels():
     artifact = produce(request_for(asset), asset)
     with Image.open(BytesIO(artifact.data)) as rendered:
         pixel = rendered.getpixel((20, 20))
-        assert all(abs(actual - expected) <= 3 for actual, expected in zip(
-            pixel, (137, 188, 225), strict=True
-        ))
+        assert all(
+            abs(actual - expected) <= 3
+            for actual, expected in zip(pixel, (137, 188, 225), strict=True)
+        )
         assert pixel != (64, 128, 192)
     assert artifact.color_policy == "icc_to_srgb"
 
