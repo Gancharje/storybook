@@ -1072,7 +1072,9 @@ def graphics_preparation_requirements(trip, request_id, *, expected_revision, di
     if request is None:
         raise not_found()
     if request.type in ("I01", "I02", "I03"):
-        return rating_preparation_requirements(trip, request_id, expected_revision=expected_revision)
+        return rating_preparation_requirements(
+            trip, request_id, expected_revision=expected_revision
+        )
     return read(trip, request, displayed=displayed)
 
 

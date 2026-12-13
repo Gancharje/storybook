@@ -709,8 +709,10 @@ class _Evidence:
                 # Local verification independently recomputes swatches from
                 # these exact originals. No previously produced artifact or
                 # minted semantic Evidence is required by this narrow path.
-                _require(len(set(payload["asset_ids"])) == len(payload["asset_ids"]),
-                         "Palette originals must be distinct.")
+                _require(
+                    len(set(payload["asset_ids"])) == len(payload["asset_ids"]),
+                    "Palette originals must be distinct.",
+                )
                 return
             candidates = [
                 edge["original_data"]
@@ -937,10 +939,11 @@ def graphics_preparation_requirements(trip, request, *, displayed=None):
     by a wire request. Recover the actual current photographic production
     under the same evidence fence before accepting its placement identity.
     """
-    _require(request.type in ("I04", "I05", "I06", "I07", "I08", "I09"),
-             "Not a local infographic.")
-    _require(request.status in ("approved", "queued", "failed", "ready"),
-             "Graphic request is not approved.")
+    _require(request.type in ("I04", "I05", "I06", "I07", "I08", "I09"), "Not a local infographic.")
+    _require(
+        request.status in ("approved", "queued", "failed", "ready"),
+        "Graphic request is not approved.",
+    )
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     graph = _graph_reader(trip)
     hashes = checked_hashes(trip, request, "diagram", graph=graph, local=request.type == "I06")
@@ -949,48 +952,71 @@ def graphics_preparation_requirements(trip, request, *, displayed=None):
     if request.type == "I07":
         facts = evidence.measurements()
     elif request.type == "I05":
-        _require(isinstance(displayed, dict) and set(displayed) == {
-            "component_ref", "cache_key", "content_hash", "rect_um", "clip_um"},
-            "The actual displayed placement is required.")
+        _require(
+            isinstance(displayed, dict)
+            and set(displayed)
+            == {"component_ref", "cache_key", "content_hash", "rect_um", "clip_um"},
+            "The actual displayed placement is required.",
+        )
         ident = _ref(displayed["component_ref"])
         _require(Ref.parse(ident).kind == "component", "A displayed component is required.")
         obj = evidence.object(request.subject_ref)
         photo, production = evidence._production(ident)
-        _require(photo.type in ("V01", "V07", "V10")
-                 and photo.subject_ref in (obj.asset_ref, request.subject_ref)
-                 and photo.scope_ref in (obj.asset_ref, request.scope_ref)
-                 and evidence.factual_member(obj.asset_ref, request.scope_ref),
-                 "The displayed photo is not the same subject and scope.")
-        _require(production["cache_key"] == displayed["cache_key"]
-                 and production["content_hash"] == displayed["content_hash"]
-                 and production["production_version"].startswith("pr20-local-")
-                 and "verification" in production, "The displayed production is stale.")
+        _require(
+            photo.type in ("V01", "V07", "V10")
+            and photo.subject_ref in (obj.asset_ref, request.subject_ref)
+            and photo.scope_ref in (obj.asset_ref, request.scope_ref)
+            and evidence.factual_member(obj.asset_ref, request.scope_ref),
+            "The displayed photo is not the same subject and scope.",
+        )
+        _require(
+            production["cache_key"] == displayed["cache_key"]
+            and production["content_hash"] == displayed["content_hash"]
+            and production["production_version"].startswith("pr20-local-")
+            and "verification" in production,
+            "The displayed production is stale.",
+        )
         manifest = production["verification"]["manifest"]
         cells = [cell for cell in manifest["cells"] if cell["source_ref"] == obj.asset_ref]
         _require(len(cells) == 1, "The displayed source transformation is unavailable.")
         cell = cells[0]
         facts["anchor"] = {
-            "subject_ref": request.subject_ref, "scope_ref": request.scope_ref,
-            "asset_ref": obj.asset_ref, "bbox": [obj.bbox_xmin, obj.bbox_ymin,
-                                                obj.bbox_xmax, obj.bbox_ymax],
-            "component_ref": ident, "cache_key": production["cache_key"],
+            "subject_ref": request.subject_ref,
+            "scope_ref": request.scope_ref,
+            "asset_ref": obj.asset_ref,
+            "bbox": [obj.bbox_xmin, obj.bbox_ymin, obj.bbox_xmax, obj.bbox_ymax],
+            "component_ref": ident,
+            "cache_key": production["cache_key"],
             "content_hash": production["content_hash"],
             "source_dimensions": cell["source_dimensions"],
             "source_rectangle": cell["geometry"]["source_rectangle"],
             "destination_rectangle": cell["destination_rectangle"],
-            "output_dimensions": manifest["target_pixels"], "orientation": cell["orientation"],
-            "rect_um": displayed["rect_um"], "clip_um": displayed["clip_um"],
+            "output_dimensions": manifest["target_pixels"],
+            "orientation": cell["orientation"],
+            "rect_um": displayed["rect_um"],
+            "clip_um": displayed["clip_um"],
         }
         hashes[ident] = _hash({"production": production, "placement": displayed})
     elif request.type == "I09":
-        facts["subjects"] = [evidence.claim(item["claim_ref"], multiple_subjects=True).subject_ref
-                             for item in request.payload["items"]]
-    return {"type": request.type, "payload": request.payload, "facts": facts,
-            "evidence_hashes": hashes, "request_digest": _hash({
-                **_specification(request), "dependencies": request.dependencies,
-                "producer": request.producer, "variant": request.variant,
+        facts["subjects"] = [
+            evidence.claim(item["claim_ref"], multiple_subjects=True).subject_ref
+            for item in request.payload["items"]
+        ]
+    return {
+        "type": request.type,
+        "payload": request.payload,
+        "facts": facts,
+        "evidence_hashes": hashes,
+        "request_digest": _hash(
+            {
+                **_specification(request),
+                "dependencies": request.dependencies,
+                "producer": request.producer,
+                "variant": request.variant,
                 "spec_version": request.spec_version,
-            })}
+            }
+        ),
+    }
 
 
 def artifact_preparation_requirements(
