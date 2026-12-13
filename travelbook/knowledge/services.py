@@ -1033,6 +1033,34 @@ def materialization_evidence(trip, request_id, origin, *, expected_revision):
 
 
 @transaction.atomic
+def rating_preparation_requirements(trip, request_id, *, expected_revision):
+    """Authenticate I01–I03 through the existing predicates before rendering."""
+    from travelbook.core.errors import not_found, unprocessable
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    request = catalog.request_for_materialization(trip, request_id, revision)
+    if request is None:
+        raise not_found()
+    if request.type not in ("I01", "I02", "I03"):
+        raise unprocessable("component_unavailable", "Not a rating graphic.")
+    hashes = _materialization_evidence(trip, request, "diagram")
+    if request.status not in ("approved", "queued", "failed", "ready"):
+        raise unprocessable("component_unavailable", "Graphic request is not approved.")
+    claim_ref = request.payload["claim_ref"]
+    record = Claim.objects.filter(trip_id=trip.pk, pk=Ref.parse(claim_ref).id,
+                                  status=Claim.Status.USER_CONFIRMED).first()
+    if record is None:
+        raise unprocessable("component_unavailable", "Confirmed claim unavailable.")
+    return {
+        "type": request.type,
+        "payload": request.payload,
+        "predicate": record.predicate,
+        "value": record.value,
+        "evidence_hashes": hashes,
+    }
+
+
+@transaction.atomic
 def artifact_preparation_requirements(trip, request_id, *, expected_revision):
     """Read the knowledge owner's existing source-bound documentary permissions."""
     from travelbook.core.errors import not_found
