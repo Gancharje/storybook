@@ -172,6 +172,8 @@ def decoded_source(asset, *, target_pixels=(1, 1), source_bytes=None):
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(BytesIO(original)) as probe:
                 orientation = _header(probe, kind, asset.oriented_size, target)
+            # PNG EXIF access can load pixels. Verify a fresh, bounded stream.
+            with Image.open(BytesIO(original)) as probe:
                 probe.verify()
             normalized = images.normalize(original, max_pixels=interface.MAX_INPUT_PIXELS)
             if (

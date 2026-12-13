@@ -21,8 +21,8 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
 from tests.test_l5_manuscript import checkpointed
-from tests.test_l5_manuscript import writing_job as writing_job
 from tests.test_l5_plan_persistence import prepared as prepared
+from tests.test_l5_plan_persistence import ready
 from tests.test_materialization_evidence import make, ref
 from travelbook.artwork import recovery, segmentation, services
 from travelbook.catalog import lifecycle
@@ -322,15 +322,8 @@ def test_populated_migration_round_trip_refuses_missing_new_verification(local_j
 
 
 def test_production_preserves_upstream_snapshot_plan_manuscript_without_spend(
-    writing_job, settings, monkeypatch
+    prepared, settings, monkeypatch
 ):
-    trip, kept, plan = writing_job
-    writing, identity, _ = checkpointed(writing_job)
-    manuscript = manuscripts.publish(writing, identity)
-    selected = plan.document["units"][1]["visual_request_refs"][0]
-    request = approve(trip, ComponentRequest.objects.get(pk=selected.split(":")[1]))
-    job = claim(trip, request)
-    settings.LLM_MODE = "live"
     calls = []
 
     def never(*args, **kwargs):
@@ -340,6 +333,20 @@ def test_production_preserves_upstream_snapshot_plan_manuscript_without_spend(
     monkeypatch.setattr(runtime, "default_completer", never)
     monkeypatch.setattr(transport.RunwareTransport, "complete", never)
     monkeypatch.setattr(transport.FixtureTransport, "complete", never)
+    # Execution mode is part of both editorial identities. Publish the
+    # scripted upstream results in the same mode used for local production.
+    settings.LLM_MODE = "live"
+    trip, kept, _ = prepared
+    plan_job, identity, _ = ready(prepared)
+    plan = plans.apply_checkpoint(plan_job, identity)
+    writing, identity, _ = checkpointed((trip, kept, plan))
+    manuscript = manuscripts.publish(writing, identity)
+    selected = plan.document["units"][1]["visual_request_refs"][0]
+    request = approve(trip, ComponentRequest.objects.get(pk=selected.split(":")[1]))
+    job = claim(trip, request)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    assert manuscripts.current(trip).pk == manuscript.pk
     models = (ModelCall, BudgetLedger, CallPlace, BudgetDecision, Evidence)
     before = [list(model.objects.order_by("pk").values()) for model in models]
     assert services.produce(job).content_hash
