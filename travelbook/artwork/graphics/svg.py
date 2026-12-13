@@ -102,8 +102,8 @@ def _path(value):
     return count
 
 
-def validate(data):
-    """Stream-validate the entire bounded document before any graphics parser."""
+def parse(data):
+    """Build a tree only through the bounded, strict streaming validator."""
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_SVG_BYTES:
         _refuse()
     try:
@@ -114,6 +114,7 @@ def validate(data):
         _refuse()
     parser = expat.ParserCreate("UTF-8", namespace_separator=" ")
     stack = []
+    builder = ET.TreeBuilder()
     ids = set()
     refs = set()
     elements = text_length = commands = namespaces = 0
@@ -188,6 +189,7 @@ def validate(data):
             if tuple(map(_numeric, attrs["viewBox"].split()[2:])) != dimensions:
                 _refuse()
         stack.append(tag)
+        builder.start(tag, attrs)
 
     def characters(value):
         nonlocal text_length
@@ -198,10 +200,17 @@ def validate(data):
         elif value.strip():
             _refuse()
 
+    def end(_name):
+        builder.end(stack.pop())
+
+    def text(value):
+        characters(value)
+        builder.data(value)
+
     parser.StartNamespaceDeclHandler = namespace
     parser.StartElementHandler = start
-    parser.EndElementHandler = lambda _name: stack.pop()
-    parser.CharacterDataHandler = characters
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
     parser.StartDoctypeDeclHandler = _refuse
     parser.EntityDeclHandler = _refuse
     parser.ExternalEntityRefHandler = _refuse
@@ -215,6 +224,12 @@ def validate(data):
         _refuse()
     if not dimensions or not refs <= ids:
         _refuse()
+    return dimensions, builder.close()
+
+
+def validate(data):
+    """Stream-validate the entire bounded document before any graphics parser."""
+    dimensions, _root = parse(data)
     return dimensions
 
 

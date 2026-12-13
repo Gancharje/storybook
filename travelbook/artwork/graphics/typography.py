@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
+from math import ceil, floor, isfinite
 
 import pypdfium2
 from fontTools.ttLib import TTFont as FontFile
@@ -85,16 +86,70 @@ def _strings(node):
             yield from _strings(item)
 
 
+def _compose(left, right):
+    a, b, c, d, e, f = left
+    g, h, i, j, k, l = right
+    return (a*g+c*h, b*g+d*h, a*i+c*j, b*i+d*j, a*k+c*l+e, b*k+d*l+f)
+
+
+def _positioned_strings(node, transform=(1, 0, 0, 1, 0, 0)):
+    if isinstance(node, String):
+        yield node, transform
+    elif isinstance(node, Group):
+        matrix = _compose(transform, node.transform)
+        for item in node.contents:
+            yield from _positioned_strings(item, matrix)
+
+
+def _point(matrix, x, y):
+    a, b, c, d, e, f = matrix
+    return (a*x+c*y+e, b*x+d*y+f)
+
+
+def _check_geometry(run, matrix, x, y, height, size, measured, ascent, descent):
+    # The converter's nested transforms must preserve the baseline, horizontal
+    # advance and vertical font scale in physical PDF points, not just the
+    # original SVG coordinates. No rotation, reflection or displacement.
+    a, b, c, d, _, _ = matrix
+    expected = (PT_PER_MM, 0, 0, PT_PER_MM,
+                x*PT_PER_MM, (height-y)*PT_PER_MM)
+    actual = (a, b, c, d, *_point(matrix, run.x, run.y))
+    if any(not isfinite(v) or abs(v-w) > 0.02 for v, w in zip(actual, expected, strict=True)):
+        raise svg.GraphicUnavailable("Converted text geometry differs.")
+    left, bottom = _point(matrix, run.x, run.y + descent)
+    right, top = _point(matrix, run.x + measured, run.y + ascent)
+    return (left, bottom, right, top)
+
+
+def _check_glyphs(textpage, expected):
+    # PDFium reports glyph boxes in PDF page coordinates. Check the actual
+    # non-space glyph sequence and that each glyph belongs to its intended
+    # physical run. Spaces and generated line breaks do not carry ink.
+    actual = []
+    for index in range(textpage.count_chars()):
+        char = textpage.get_text_range(index, 1)
+        if char and not char.isspace():
+            actual.append((char, textpage.get_charbox(index)))
+    wanted = [(char, bounds) for text, bounds in expected for char in text if not char.isspace()]
+    if len(actual) != len(wanted):
+        raise svg.GraphicUnavailable("Proof lost glyphs.")
+    for (char, box), (target, bounds) in zip(actual, wanted, strict=True):
+        if char != target:
+            raise svg.GraphicUnavailable("Proof lost glyphs.")
+        left, bottom, right, top = box
+        x0, y0, x1, y1 = bounds
+        if (not all(isfinite(v) for v in box) or right < left or top < bottom
+                or left < x0-1.5 or right > x1+1.5 or bottom < y0-1.5 or top > y1+1.5):
+            raise svg.GraphicUnavailable("Rendered glyph geometry differs.")
+
+
 def proof(data, manifest):
     """Convert the validated SVG, bind actual text runs to exact font bytes,
     then render PDF pixels. No system font is accepted as the proof face.
     """
-    width, height = svg.validate(data)
-    from xml.etree import ElementTree as ET
-
-    root = ET.fromstring(data)
+    (width, height), root = svg.parse(data)
     expected = []
-    for element in root.iter(f"{{{svg.NS}}}text"):
+    for element in root.iter("text"):
         font = face(element.attrib["font-family"])
         if manifest["font_hashes"].get(font.family) != font.digest:
             raise svg.GraphicUnavailable("Font identity changed.")
@@ -103,10 +158,11 @@ def proof(data, manifest):
         drawing = svg2rlg(BytesIO(data))
         if drawing is None:
             raise svg.GraphicUnavailable("SVG conversion failed.")
-        runs = list(_strings(drawing))
+        runs = list(_positioned_strings(drawing))
+        positioned = []
         if len(runs) != len(expected):
             raise svg.GraphicUnavailable("SVG text conversion differs.")
-        for run, (element, font) in zip(runs, expected, strict=True):
+        for (run, matrix), (element, font) in zip(runs, expected, strict=True):
             text = element.text
             if run.text != text:
                 raise svg.GraphicUnavailable("SVG text conversion differs.")
@@ -122,6 +178,8 @@ def proof(data, manifest):
             ascent, descent = pdfmetrics.getAscentDescent(font.registered, size)
             if x < 0 or x + measured > width or y - ascent < 0 or y - descent > height:
                 raise svg.GraphicUnavailable("Converted text overflows.")
+            bounds = _check_geometry(run, matrix, x, y, height, size, measured, ascent, descent)
+            positioned.append((text, bounds))
         pdf = renderPDF.drawToString(drawing)
         doc = pypdfium2.PdfDocument(pdf)
         try:
@@ -136,18 +194,18 @@ def proof(data, manifest):
                     raise svg.GraphicUnavailable("Proof dimensions differ.")
                 textpage = page.get_textpage()
                 try:
-                    actual = "".join(textpage.get_text_range().split())
-                    if any("".join(e.text.split()) not in actual for e, _ in expected):
-                        raise svg.GraphicUnavailable("Proof lost glyphs.")
+                    _check_glyphs(textpage, positioned)
                 finally:
                     textpage.close()
                 bitmap = page.render(scale=1)
                 try:
-                    if (
-                        bitmap.to_pil().convert("RGB").getextrema() == ((255, 255),) * 3
-                        and expected
-                    ):
-                        raise svg.GraphicUnavailable("Blank rendered proof.")
+                    image = bitmap.to_pil().convert("RGB")
+                    for _, (left, bottom, right, top) in positioned:
+                        region = image.crop((max(0, floor(left)), max(0, floor(height*PT_PER_MM-top)),
+                                             min(image.width, ceil(right)),
+                                             min(image.height, ceil(height*PT_PER_MM-bottom))))
+                        if region.getextrema() == ((255, 255),) * 3:
+                            raise svg.GraphicUnavailable("Blank rendered text region.")
                 finally:
                     bitmap.close()
             finally:

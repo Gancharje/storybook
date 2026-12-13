@@ -1,11 +1,10 @@
 """I01–I03 primitives; evidence authentication belongs to knowledge."""
 
-import json
 import math
 from dataclasses import dataclass
 from hashlib import sha256
 
-from travelbook.artwork.graphics import svg, typography
+from travelbook.artwork.graphics import identity, svg, typography
 
 VERSION = "local-pr21-svg-v1"
 ICONS = {
@@ -30,15 +29,8 @@ def _finite(value):
     return type(value) in (float, int) and abs(value) <= 10**12 and math.isfinite(value)
 
 
-def _digest(value):
-    return sha256(
-        json.dumps(
-            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-        ).encode()
-    ).hexdigest()
-
-
-def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
+def render(kind, payload, *, predicate, value, confirmed, width=100, height=40,
+           evidence_hashes=None, request_binding=None):
     """Pure renderer of already authenticated claims, not an admission API.
 
     Knowledge must authenticate exact scale, label and claim proof before
@@ -79,6 +71,8 @@ def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
         if predicate not in ("favorite", "favorite_dish") or not (value is True or value == "yes"):
             return _fallback(kind)
         icon = "favorite"
+    geometry = identity.geometry(width, height)
+    width, height = geometry["width_um"] / 1000, geometry["height_um"] / 1000
     root = svg.canvas(width, height)
     font = typography.face(STYLE["family"])
     if icon:
@@ -91,15 +85,18 @@ def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
     manifest = {
         "type": kind,
         "version": VERSION,
-        "geometry": {"width_mm": width, "height_mm": height},
+        "geometry": geometry,
         "font_hashes": {font.family: font.digest},
         "style": dict(STYLE),
         "asset_hashes": {icon: sha256(ICONS[icon].encode()).hexdigest()} if icon else {},
-        "payload_digest": _digest(payload),
+        "payload_digest": identity.digest(payload),
+        "evidence_hashes": dict(evidence_hashes or {}),
+        "request_binding": dict(request_binding or {}),
+        "library_versions": identity.library_versions(),
+        "renderer_options": {"serialization": "closed-xml-v1", "proof_scale": 1,
+                             "claim_predicate": predicate, "claim_value": value},
         "output_hash": sha256(data).hexdigest(),
     }
-    manifest["configuration_hash"] = _digest(
-        {k: manifest[k] for k in ("version", "geometry", "font_hashes", "style", "asset_hashes")}
-    )
+    manifest["configuration_hash"] = identity.configuration_hash(manifest)
     typography.proof(data, manifest)
     return Graphic(data, manifest)

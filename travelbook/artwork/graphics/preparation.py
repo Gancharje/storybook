@@ -6,7 +6,7 @@ from travelbook.knowledge import services as knowledge
 
 def prepare(trip, request_id, revision, *, width=100, height=40):
     inputs = knowledge.rating_preparation_requirements(trip, request_id, expected_revision=revision)
-    result = ratings.render(
+    return ratings.render(
         inputs["type"],
         inputs["payload"],
         predicate=inputs["predicate"],
@@ -14,15 +14,7 @@ def prepare(trip, request_id, revision, *, width=100, height=40):
         confirmed=True,
         width=width,
         height=height,
-    )
-    if result.data is None:
-        return result
-    return ratings.Graphic(
-        result.data,
-        result.manifest
-        | {
-            "evidence_hashes": inputs["evidence_hashes"],
-            "request_id": str(request_id),
-            "revision": revision,
-        },
+        evidence_hashes=inputs["evidence_hashes"],
+        request_binding={"request_id": str(request_id), "revision": revision,
+                         "trip_id": str(trip.pk)},
     )

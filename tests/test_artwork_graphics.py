@@ -6,7 +6,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from travelbook.artwork.graphics import ratings, svg, typography
+from travelbook.artwork.graphics import identity, ratings, svg, typography
 from travelbook.core import fonts, storage
 from travelbook.trips import services
 
@@ -200,3 +200,61 @@ def test_favorite_requires_explicit_preference():
         assert result.data is None and result.fallback == "omit"
     result = ratings.render("I03", payload, predicate="favorite", value=True, confirmed=True)
     assert result.data and b"<path" in result.data
+
+
+def test_svg_aggregate_path_bound():
+    path = "M 0 0 " + "L 1 1 " * 1023
+    assert len(path) < svg.MAX_ATTRIBUTE_LENGTH
+    element = f"<path d='{path}'/>"
+    assert svg.validate(document(element * 4)) == (100, 40)
+    with pytest.raises(svg.GraphicUnavailable):
+        svg.validate(document(element * 4 + "<path d='M 0 0'/>"))
+
+
+@pytest.mark.parametrize("shift", ["run", "group"])
+def test_converted_text_displacement_is_refused(monkeypatch, shift):
+    font = typography.face("Lato")
+    root = svg.canvas(100, 40)
+    typography.line(root, font, "Latin — Кириллица", 5, 15, 4, 90)
+    data = svg.encode(root)
+    manifest = {"font_hashes": {"Lato": font.digest}}
+    assert typography.proof(data, manifest)
+    convert = typography.svg2rlg
+
+    def displaced(*args, **kwargs):
+        drawing = convert(*args, **kwargs)
+        if shift == "run":
+            next(typography._strings(drawing)).x += 10
+        else:
+            drawing.translate(10, 0)
+        return drawing
+
+    monkeypatch.setattr(typography, "svg2rlg", displaced)
+    with pytest.raises(svg.GraphicUnavailable, match="geometry"):
+        typography.proof(data, manifest)
+
+
+def test_effective_identity_changes_and_refuses_reuse(monkeypatch):
+    payload = {"label": "Good", "numeric_value": None,
+               "scale_min": None, "scale_max": None, "unit": None}
+    evidence = {"claim:synthetic": "a" * 64}
+
+    def render(**changes):
+        args = {"predicate": "rating", "value": "Good", "confirmed": True,
+                "evidence_hashes": evidence} | changes
+        return ratings.render("I01", payload, **args)
+
+    original = render()
+    assert original.manifest["geometry"]["width_um"] == 100000
+    assert original.manifest["library_versions"]
+    assert original.manifest["evidence_hashes"] == evidence
+    assert identity.matches(original.manifest, render(width=100.0).manifest)
+    for changed in (render(width=101), render(evidence_hashes={"claim:synthetic": "b" * 64})):
+        assert changed.manifest["configuration_hash"] != original.manifest["configuration_hash"]
+        assert not identity.matches(original.manifest, changed.manifest)
+    versions = identity.library_versions()
+    monkeypatch.setattr(identity, "library_versions", lambda: versions | {"svglib": "changed"})
+    changed = render()
+    assert changed.data == original.data
+    assert changed.manifest["configuration_hash"] != original.manifest["configuration_hash"]
+    assert not identity.matches(original.manifest, changed.manifest)
