@@ -92,7 +92,10 @@ def prepare(job, *, model=None, backend=None):
 
 def admit(job, proposal, *, model=None, backend=None):
     request_id, target, configuration = _requested(job, model, backend)
-    if not isinstance(proposal, verification.Proposal) or proposal.configuration_hash != configuration:
+    if (
+        not isinstance(proposal, verification.Proposal)
+        or proposal.configuration_hash != configuration
+    ):
         raise conflict("The proposed artwork configuration differs from the acquisition.")
     return lifecycle.admit_local(
         job.trip,

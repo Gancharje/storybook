@@ -268,10 +268,14 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
             ],
         }
     )
-    if kind == "V02" and pinned is not None and (
-        pinned.manifest != _json(manifest)
-        or pinned.output_hash != hashlib.sha256(data).hexdigest()
-        or pinned.mask_hash != hashlib.sha256(mask).hexdigest()
+    if (
+        kind == "V02"
+        and pinned is not None
+        and (
+            pinned.manifest != _json(manifest)
+            or pinned.output_hash != hashlib.sha256(data).hexdigest()
+            or pinned.mask_hash != hashlib.sha256(mask).hexdigest()
+        )
     ):
         raise verified.unavailable()
     return Proposal(
