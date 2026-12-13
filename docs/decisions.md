@@ -4943,7 +4943,9 @@ and the signed chart and qualitative comparison.
 ## ADR-0079 — PR-21: type-specific verification migration 0006 and reachability integration
 
 *Status: accepted design; E round 2 reviewed at `bb62f8e6`; populated
-migration walk confirmed by the Lead; final records gate pending.*
+migration walk confirmed by the Lead; the F records review returned
+five LOW corrections, applied by the Lead in the records round 2; the
+final records gate pending.*
 
 **Decision.** Extend catalog's immutable ProductionVerification with
 type-specific diagram bindings in `0006_graphics_verification`, keeping
@@ -4970,8 +4972,13 @@ mean surviving PR-21 outputs are unverifiable, never legacy-eligible.
 Reapplying 0006 does not backfill or recertify them; replacement requires
 owner authorization. The populated 0005 ↔ 0006 walk was demonstrated by
 the Lead. Older checkpoints lacking authenticated digests/proofs cannot
-be promoted to new authenticated checkpoints or silently reused; this
-PR does not retroactively authenticate legacy checkpoints.
+be promoted to new authenticated checkpoints or silently reused as
+authenticated ones; this PR does not retroactively authenticate legacy
+checkpoints. PR-19's explicitly weaker unpaid recovery guarantee is
+unchanged: a server-owned checkpoint with an exact successful-call and
+request binding but absent response digests still recovers without
+payment (the binding is to the successful call and the exact request,
+not independent response-byte authentication).
 
 **Consequences.** Reachability is observational (`evaluated: false`),
 all 39 types retained. Installed diagram routes use read-only semantic
@@ -4984,5 +4991,12 @@ inference and no report certifies template fit or readiness.
 Durable integration tests cover non-vacuous SQL branch substitutions,
 publication/reuse of I01/I05/I06/V11, invalidated placement/relation,
 legacy I05 negative control, recovery, upstream invariance and spend.
-Final implementation CI 49157370447 succeeded at `bb62f8e6`;
-the F generation and exact final records/artifacts-head gate are pending.
+Final implementation CI 49157370447 succeeded at `bb62f8e6`.
+F generation is COMPLETE at the Lead's artifacts commit `6c35b481`:
+28 synthetic artifacts through the actual production path; the exporter
+sanitizer drops internal storage-key names (the committed manifests
+themselves carry no cache_key; the README names the dropped key only to
+document the sanitizer) while keeping the evidence digests; gitleaks
+clean; the Lead's collect-only 100; records corrections `ce76ad68` and
+the records round 2. The exact final records/artifacts-head gate is
+pending.

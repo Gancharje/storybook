@@ -88,10 +88,14 @@ python -m pytest tests/test_artwork_graphics.py tests/test_graphics_evidence.py 
 lane `lane_f21n` with the export flag; the 28 named synthetic files were
 generated through the actual preparation/publication path, reviewed
 before staging per the procedure above, and committed at `6c35b481`
-together with the exporter sanitizer that drops internal `cache_key`
-references (the committed evidence is gitleaks clean; content and output
-digests are retained). The Lead's collect-only at that head is 100
-collected. The final exact records/artifacts-head CI run stands in PR
-#58's body via the Lead's gate. LOCAL: the pin and the eight-file set on
-the Lead's configured lane. No visual-acceptance claim beyond the
-recorded review findings.
+together with the exporter sanitizer that drops internal storage-key
+names. The committed manifests themselves carry no cache_key; this
+sentence names the dropped key only to document the sanitizer. The
+committed evidence is gitleaks clean; the content and output digests are
+retained as the authentication. The Lead's collect-only at the records
+head `ce76ad68` is 100 collected. The final exact records/artifacts-head
+CI run stands in PR #58's body via the Lead's gate. LOCAL: the
+generation pin passed and the production/evidence/local_evidence
+selection (the pin included) ran 24 passed on the Lead's Windows lane;
+the full eight-file execution stands in CI, not locally. No
+visual-acceptance claim beyond the recorded review findings.
