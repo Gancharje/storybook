@@ -333,6 +333,7 @@ def test_worker_refuses_to_infer_when_hard_limits_fail(approved, tmp_path, monke
     assert caught.value.code == segmentation._EXIT_ISOLATION
     assert not (tmp_path / "mask.png").exists()
 
+
 def test_exact_focal_pixel_cannot_be_removed_by_mask(approved, monkeypatch):
     # 0.58 * 50 in binary floating point falls just below 29.
     # A legitimate hole elsewhere remains allowed; this hole removes the
@@ -368,7 +369,9 @@ def sleeping_backend(marker, image, bbox, constraints, weights):
     return drawn_mask()
 
 
-def test_real_sleeping_worker_is_killed_and_exchange_removed(oriented, approved, tmp_path, monkeypatch):
+def test_real_sleeping_worker_is_killed_and_exchange_removed(
+    oriented, approved, tmp_path, monkeypatch
+):
     if not segmentation._isolation_supported():
         unavailable(run(oriented, approved), "isolation_unavailable")
         return
@@ -401,7 +404,9 @@ def test_real_sleeping_worker_is_killed_and_exchange_removed(oriented, approved,
             return process
 
     monkeypatch.setattr(segmentation, "TemporaryDirectory", directory)
-    monkeypatch.setattr(segmentation.multiprocessing, "get_context", lambda mode: RecordingContext())
+    monkeypatch.setattr(
+        segmentation.multiprocessing, "get_context", lambda mode: RecordingContext()
+    )
     # Allow normal spawn/import startup on CI; still much shorter than the
     # production deadline and the backend's sleep.
     monkeypatch.setattr(segmentation, "WORKER_TIMEOUT_SECONDS", 8)
