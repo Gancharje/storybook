@@ -2,7 +2,7 @@
 
 from django.db import connection
 
-from travelbook.artwork.graphics import diagrams, palette, ratings, svg
+from travelbook.artwork.graphics import diagrams, palette, ratings, schematic, svg
 from travelbook.catalog import services as catalog
 from travelbook.core.errors import ApiError, conflict, unprocessable
 from travelbook.knowledge import services as knowledge
@@ -52,7 +52,8 @@ def prepare(trip, request_id, revision, *, width=100, height=40, displayed=None)
             )
         except svg.GraphicUnavailable as error:
             raise unprocessable("component_unavailable", "Measured palette unavailable.") from error
-    result = diagrams.render(
+    renderer = schematic.render if kind == "V11" else diagrams.render
+    result = renderer(
         kind,
         inputs["payload"],
         facts=facts,

@@ -1,0 +1,17 @@
+{
+  "version": "pr21-decor-assets-v1",
+  "license": "CC0-1.0",
+  "files": {
+    "D01.json": "ed3717b297c366ff0d7828a2dd482faef084d06925b32f86980adcffb9dd1851",
+    "D02.json": "cb80e04d490968dfe3ac8073263a711db40a9c785ded59737424e98bfd0f0009",
+    "D03.json": "cc0de53c855387af1f252846546b2e16b8a372fe1fc857ca39f2b1b70235f2eb",
+    "D04.json": "fe4cac45279ab537b663f8e427a2abb62aff3da53fe05094026d222a24487d72",
+    "D05.json": "d1010e8f159005162df1fcef88c53fe78a39176d3fbf3ba423ce9b89cebc132d",
+    "D06.json": "67255e5fa34cbfbe8e5fe181b1e358805f58e44e154eef2203e498aba0cf1917",
+    "D07.json": "57b8334d575ce9177d21f6f8ea6d126479e3a3f0fc693cf11a461aaa6b6e8418",
+    "D08.json": "9438b1d91c575d27414423fbf121271245d324b00c64d6e8103c8df6d20be1a7",
+    "placements.json": "7e0a6ad5613d49239c931a2c0a94fd1b2c316eb08fc0e48be40d5a4b5c78ae0d",
+    "styles.json": "e4f0c977163afb94eb66b12a2b0977cf7647ec47c6ca2324955d92d2d83f87ac",
+    "LICENSE.txt": "57fd31e89dab373085371aceabb2811fe0a87c30e7755f9df0a6b534cde85603"
+  }
+}

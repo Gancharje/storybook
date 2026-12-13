@@ -1,0 +1,4 @@
+SPDX-License-Identifier: CC0-1.0
+
+The original, locally authored geometric decoration primitives in D01.json through D08.json are dedicated to the public domain under CC0 1.0 Universal. No third-party artwork, fonts, official emblems or marks are included.
+CC0 legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode

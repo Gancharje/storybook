@@ -567,7 +567,7 @@ class _Evidence:
         else:
             _unavailable("No visual evidence predicate is available.")
 
-    def schematic(self):
+    def schematic_nodes(self):
         payload = self.request.payload
         nodes = {}
         for node in payload["nodes"]:
@@ -583,7 +583,17 @@ class _Evidence:
             _require(len(places) == 1, "The schematic node is not a confirmed place.")
             nodes[node["id"]] = places[0]
         _require(len(set(nodes.values())) == len(nodes), "Schematic places must be distinct.")
+        return nodes
+
+    def schematic(self):
+        payload = self.request.payload
+        nodes = self.schematic_nodes()
+        _require(payload["edges"], "No confirmed schematic relations.")
+        seen = set()
         for edge in payload["edges"]:
+            key = (edge["a"], edge["b"], edge["relation"])
+            _require(key not in seen, "Duplicate schematic relation.")
+            seen.add(key)
             a, b = edge["a"], edge["b"]
             _require(a in nodes and b in nodes and a != b, "Invalid schematic endpoints.")
             left, right = nodes[a], nodes[b]
@@ -851,10 +861,8 @@ class _Evidence:
         return dict(sorted(self.hashes.items()))
 
 
-def checked_hashes(
-    trip, request, origin, *, data=None, graph=None, ancestors=frozenset(), local=False
-):
-    """Authenticate canonical evidence and its transitive content under the trip fence."""
+def _checked_evidence(trip, request, origin, *, graph=None, ancestors=frozenset()):
+    """Authenticate the common evidence closure before type-specific checks."""
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     _require(
         request.status != "excluded" and request.activation is None,
@@ -918,6 +926,14 @@ def checked_hashes(
             and all(member(ref, request.scope_ref) for ref in request.source_refs),
             "The request subject or its cited sources are outside the factual scope.",
         )
+    return evidence
+
+
+def checked_hashes(
+    trip, request, origin, *, data=None, graph=None, ancestors=frozenset(), local=False
+):
+    """Authenticate canonical evidence and its transitive content under the trip fence."""
+    evidence = _checked_evidence(trip, request, origin, graph=graph, ancestors=ancestors)
     if request.type.startswith("V"):
         evidence.visual(origin, data, local=local)
     elif request.type.startswith("I"):
@@ -939,16 +955,33 @@ def graphics_preparation_requirements(trip, request, *, displayed=None):
     by a wire request. Recover the actual current photographic production
     under the same evidence fence before accepting its placement identity.
     """
-    _require(request.type in ("I04", "I05", "I06", "I07", "I08", "I09"), "Not a local infographic.")
+    _require(request.type in ("I04", "I05", "I06", "I07", "I08", "I09", "V11"),
+             "Not a local infographic or schematic.")
     _require(
         request.status in ("approved", "queued", "failed", "ready"),
         "Graphic request is not approved.",
     )
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     graph = _graph_reader(trip)
-    hashes = checked_hashes(trip, request, "diagram", graph=graph, local=request.type == "I06")
-    evidence = _Evidence(trip, request, graph, frozenset())
     facts = {}
+    if request.type == "V11":
+        # A failed relation must not authorize a map. Authenticate the
+        # places separately to return only factual textual place names.
+        evidence = _checked_evidence(trip, request, "diagram", graph=graph)
+        evidence.schematic_nodes()
+        facts["place_names"] = [node["label"] for node in request.payload["nodes"]]
+        try:
+            evidence.schematic()
+        except ApiError as error:
+            if error.code != "component_unavailable":
+                raise
+            facts["supported"] = False
+        else:
+            facts["supported"] = True
+        hashes = evidence.finish()
+    else:
+        hashes = checked_hashes(trip, request, "diagram", graph=graph, local=request.type == "I06")
+        evidence = _Evidence(trip, request, graph, frozenset())
     if request.type == "I07":
         facts = evidence.measurements()
     elif request.type == "I05":
