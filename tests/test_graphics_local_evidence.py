@@ -209,6 +209,7 @@ def test_comparison_qualitative_and_numeric_refusal(facts):
             book.trip,
             source_ref=answer,
             target_ref=ref("claim", record),
+            original_text="A first measurement, then a second measurement.",
             status=Evidence.Status.VERIFIED,
             provenance_value={"producer": "host"},
             original_data={
