@@ -1,0 +1,140 @@
+{
+  "component": "synthetic-ref-5",
+  "configuration_hash": "dd20a5aef35ec4ba64997f19bd293b6257ab9758a5e96269078d126bb8465569",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "manifest_digest": "d3b7641cffe157b66917bcf7c265617c0fcbaa9f55c7da62bd99f4e11bb2092c",
+  "origin": "photo_crop",
+  "output": "synthetic-source-jpeg.png",
+  "output_hash": "25582509cda64375d6de3dcf9b921434b7f8833ce77d39b794b425b90a5dd905",
+  "payload": {
+    "asset_id": "fixture:landscape.jpg"
+  },
+  "production_version": "pr20-local-v1",
+  "request": "synthetic-ref-4",
+  "request_digest": "6d40ce4c418d812e9d9f7994eaa930ea9badf95c05285185849ccf43a715c3cf",
+  "semantic_hash": "cb05feb4122ac21766a8802cf123d4af83b53b94e7dabc1130a229a691c8d52d",
+  "transformation": {
+    "anchor_ref": null,
+    "bbox": null,
+    "cells": [
+      {
+        "cell_rectangle": [
+          0,
+          0,
+          960,
+          640
+        ],
+        "color_policy": "untagged_to_srgb",
+        "destination_rectangle": [
+          0,
+          0,
+          960,
+          640
+        ],
+        "geometry": {
+          "destination_rectangle": [
+            0,
+            0,
+            960,
+            640
+          ],
+          "effective_source_pixels": [
+            960,
+            640
+          ],
+          "fallback_reason": null,
+          "fit_mode": "cover",
+          "output_dimensions": [
+            960,
+            640
+          ],
+          "padding": [
+            255,
+            255,
+            255
+          ],
+          "source_rectangle": [
+            0,
+            0,
+            960,
+            640
+          ]
+        },
+        "orientation": 1,
+        "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+        "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4",
+        "source_dimensions": [
+          960,
+          640
+        ],
+        "source_ref": "fixture:landscape.jpg"
+      }
+    ],
+    "constraints": [
+      {
+        "detail_box": null,
+        "fit": "cover",
+        "protected_boxes": []
+      }
+    ],
+    "geometry": {
+      "alpha": false,
+      "height": 640,
+      "width": 960
+    },
+    "permissions": null,
+    "producer": "host",
+    "representation": "photo",
+    "requested_anchor": null,
+    "sources": [
+      {
+        "asset_ref": "fixture:landscape.jpg",
+        "oriented_size": [
+          960,
+          640
+        ],
+        "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+        "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+      }
+    ],
+    "target_pixels": [
+      960,
+      640
+    ],
+    "type": "V01"
+  },
+  "type": "V01",
+  "verifier_version": "artwork-verifier-v1"
+}

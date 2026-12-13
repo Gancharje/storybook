@@ -1,0 +1,140 @@
+{
+  "component": "synthetic-ref-7",
+  "configuration_hash": "393bea3b18d3b1592ec1185188fc6f556479041cf9f0a0f834cd0b235a45284d",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "manifest_digest": "5e672c254075e4a8ab13b3ed1fb61b371351b6e51adcfa51e823f6ebbb860512",
+  "origin": "photo_crop",
+  "output": "synthetic-source-png.png",
+  "output_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+  "payload": {
+    "asset_id": "fixture:portrait.png"
+  },
+  "production_version": "pr20-local-v1",
+  "request": "synthetic-ref-6",
+  "request_digest": "acdbf84a2b788d8f65a7857345066b9cab430ed5340661992b3d35c2d10aa25e",
+  "semantic_hash": "fb14a15be6b74aab8af0e26e1390b823c420b3cc999e3373cf81d6e4d5c1fd96",
+  "transformation": {
+    "anchor_ref": null,
+    "bbox": null,
+    "cells": [
+      {
+        "cell_rectangle": [
+          0,
+          0,
+          600,
+          900
+        ],
+        "color_policy": "untagged_to_srgb",
+        "destination_rectangle": [
+          0,
+          0,
+          600,
+          900
+        ],
+        "geometry": {
+          "destination_rectangle": [
+            0,
+            0,
+            600,
+            900
+          ],
+          "effective_source_pixels": [
+            600,
+            900
+          ],
+          "fallback_reason": null,
+          "fit_mode": "cover",
+          "output_dimensions": [
+            600,
+            900
+          ],
+          "padding": [
+            255,
+            255,
+            255
+          ],
+          "source_rectangle": [
+            0,
+            0,
+            600,
+            900
+          ]
+        },
+        "orientation": 1,
+        "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+        "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333",
+        "source_dimensions": [
+          600,
+          900
+        ],
+        "source_ref": "fixture:portrait.png"
+      }
+    ],
+    "constraints": [
+      {
+        "detail_box": null,
+        "fit": "cover",
+        "protected_boxes": []
+      }
+    ],
+    "geometry": {
+      "alpha": false,
+      "height": 900,
+      "width": 600
+    },
+    "permissions": null,
+    "producer": "host",
+    "representation": "photo",
+    "requested_anchor": null,
+    "sources": [
+      {
+        "asset_ref": "fixture:portrait.png",
+        "oriented_size": [
+          600,
+          900
+        ],
+        "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+        "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+      }
+    ],
+    "target_pixels": [
+      600,
+      900
+    ],
+    "type": "V01"
+  },
+  "type": "V01",
+  "verifier_version": "artwork-verifier-v1"
+}

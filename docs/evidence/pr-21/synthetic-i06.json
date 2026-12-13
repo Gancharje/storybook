@@ -1,0 +1,211 @@
+{
+  "component": "synthetic-ref-31",
+  "configuration_hash": "4b6cf28d0578c517a391e5998269e5cdb575a9465dbbe846819c1f2c9f0a4077",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "manifest_digest": "a652e68e11f58e78716498d758713b4682dd0b9a304704d44ed5645522b155cd",
+  "origin": "diagram",
+  "output": "synthetic-i06.svg",
+  "output_hash": "2e05b6018bf7a954106ab7b8f0cb0b0c2ad33de0d9f27df65d82ab867c66f1fd",
+  "payload": {
+    "asset_ids": [
+      "fixture:landscape.jpg",
+      "fixture:portrait.png",
+      "fixture:rotated.webp"
+    ],
+    "count": 3
+  },
+  "production_version": "local-pr21-svg-v1",
+  "request": "synthetic-ref-30",
+  "request_digest": "ab46388007f86e0ae051015c28dc958c29629ad310947bb72ae582d28a2ceaa9",
+  "semantic_hash": "f710291351a4d3602b07b02e4e5b0680ab2fc377af61a7093111c36c58c41014",
+  "transformation": {
+    "displayed": null,
+    "geometry": {
+      "alpha": false,
+      "height": 360,
+      "width": 1200
+    },
+    "graphic": {
+      "asset_hashes": {},
+      "configuration_hash": "4b6cf28d0578c517a391e5998269e5cdb575a9465dbbe846819c1f2c9f0a4077",
+      "evidence_hashes": {
+        "fixture:landscape.jpg": "7686ea018d2cea66051fb79ac4bb48f247b37d46b2614d1a71060648148e961f",
+        "fixture:portrait.png": "005504f52d1c0d7193a6a023f2c0f91ccf1e3ad0c463c79e0f2b9a4a5cb6e41e",
+        "fixture:rotated.webp": "af62117200657265ed4632ebef17b4e4b00c2295d8b60962f48dab75088c454d",
+        "synthetic-ref-13": "ffa22f59c187d7f54ac57405008084c879346b6b74b8655b6af2509856b7f162"
+      },
+      "font_hashes": {},
+      "geometry": {
+        "height_um": 30480,
+        "viewbox_um": [
+          0,
+          0,
+          101600,
+          30480
+        ],
+        "width_um": 101600
+      },
+      "library_versions": {
+        "fonttools": "4.69.1",
+        "lxml": "6.2.1",
+        "pillow": "13.0.0",
+        "pypdfium2": "5.15.2",
+        "reportlab": "5.1.3",
+        "svglib": "2.5.0"
+      },
+      "output_hash": "2e05b6018bf7a954106ab7b8f0cb0b0c2ad33de0d9f27df65d82ab867c66f1fd",
+      "payload_digest": "813a4390e6a5e8a062ee50e4a2de8eb139dda77f77915675ee88805d0b3d05d4",
+      "renderer_options": {
+        "facts": {
+          "algorithm": "box-rgb-equal-samples-mediancut-no-dither-v1",
+          "requested_count": 3,
+          "sample_edge": 256,
+          "sources": [
+            {
+              "asset_ref": "fixture:landscape.jpg",
+              "color_policy": "untagged_to_srgb",
+              "orientation": 1,
+              "oriented_size": [
+                960,
+                640
+              ],
+              "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+              "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+            },
+            {
+              "asset_ref": "fixture:portrait.png",
+              "color_policy": "untagged_to_srgb",
+              "orientation": 1,
+              "oriented_size": [
+                600,
+                900
+              ],
+              "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+              "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+            },
+            {
+              "asset_ref": "fixture:rotated.webp",
+              "color_policy": "untagged_to_srgb",
+              "orientation": 6,
+              "oriented_size": [
+                640,
+                960
+              ],
+              "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+              "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+            }
+          ],
+          "swatches": [
+            "#845583",
+            "#ac8a7e",
+            "#7bb43c"
+          ]
+        },
+        "proof_scale": 1,
+        "serialization": "closed-xml-v1"
+      },
+      "request_binding": {
+        "request_digest": "21f8f3bd616407b31eb45f597df5ea974d0e2637128b96b77115f3e4b2ee9044",
+        "request_id": "synthetic-ref-32",
+        "revision": 2,
+        "trip_id": "synthetic-ref-15"
+      },
+      "style": {
+        "family": "Lato",
+        "ink": "#243238",
+        "margin": 5,
+        "negative": "#9b4935",
+        "number_size": 8,
+        "positive": "#27675e",
+        "row": 9,
+        "rule": "#4b5960",
+        "size": 4
+      },
+      "type": "I06",
+      "version": "local-pr21-svg-v1"
+    },
+    "payload": {
+      "asset_ids": [
+        "fixture:landscape.jpg",
+        "fixture:portrait.png",
+        "fixture:rotated.webp"
+      ],
+      "count": 3
+    },
+    "producer": "host",
+    "sources": [
+      {
+        "asset_ref": "fixture:landscape.jpg",
+        "color_policy": "untagged_to_srgb",
+        "orientation": 1,
+        "oriented_size": [
+          960,
+          640
+        ],
+        "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+        "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+      },
+      {
+        "asset_ref": "fixture:portrait.png",
+        "color_policy": "untagged_to_srgb",
+        "orientation": 1,
+        "oriented_size": [
+          600,
+          900
+        ],
+        "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+        "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+      },
+      {
+        "asset_ref": "fixture:rotated.webp",
+        "color_policy": "untagged_to_srgb",
+        "orientation": 6,
+        "oriented_size": [
+          640,
+          960
+        ],
+        "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+        "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+      }
+    ],
+    "target_pixels": [
+      1200,
+      360
+    ],
+    "type": "I06"
+  },
+  "type": "I06",
+  "verifier_version": "graphics-verifier-v1"
+}

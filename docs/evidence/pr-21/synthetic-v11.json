@@ -1,0 +1,186 @@
+{
+  "component": "synthetic-ref-51",
+  "configuration_hash": "a37c063016c13c5c945bc7847826c194611430239e7125f8504fccf2e00d925f",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "manifest_digest": "01e4d38bb2029bcc5a783771fefe2180ea772fccdd6e0802202f103a6c767531",
+  "origin": "diagram",
+  "output": "synthetic-v11.svg",
+  "output_hash": "35d547796840027b517dbf9d13c8b59b7f898ea26803dc8ebd6dfdc551b3985f",
+  "payload": {
+    "edges": [
+      {
+        "a": "a",
+        "b": "b",
+        "relation": "route",
+        "source_refs": [
+          "synthetic-ref-14"
+        ]
+      }
+    ],
+    "nodes": [
+      {
+        "id": "a",
+        "label": "One",
+        "source_refs": [
+          "synthetic-ref-52"
+        ]
+      },
+      {
+        "id": "b",
+        "label": "Two",
+        "source_refs": [
+          "synthetic-ref-53"
+        ]
+      }
+    ],
+    "schematic": true
+  },
+  "production_version": "local-pr21-svg-v1",
+  "request": "synthetic-ref-50",
+  "request_digest": "4f3c888c69f3ded62f3c4b07ea3d1cb5df06cd6acb2f432cab6bb6aa2be3780a",
+  "semantic_hash": "490612a3d570b4a927d1b0aeda2eac31089cd31ee17ccb38634e7e3948b0e228",
+  "transformation": {
+    "displayed": null,
+    "geometry": {
+      "alpha": false,
+      "height": 945,
+      "width": 1654
+    },
+    "graphic": {
+      "asset_hashes": {},
+      "configuration_hash": "a37c063016c13c5c945bc7847826c194611430239e7125f8504fccf2e00d925f",
+      "evidence_hashes": {
+        "fixture:landscape.jpg": "7686ea018d2cea66051fb79ac4bb48f247b37d46b2614d1a71060648148e961f",
+        "fixture:portrait.png": "005504f52d1c0d7193a6a023f2c0f91ccf1e3ad0c463c79e0f2b9a4a5cb6e41e",
+        "fixture:rotated.webp": "af62117200657265ed4632ebef17b4e4b00c2295d8b60962f48dab75088c454d",
+        "synthetic-ref-13": "ebb804e6204d744e2a5343f02419086ca811ec22e2029de19ece6610d76c7528",
+        "synthetic-ref-14": "3c8f60686847429120cdce158f9f31e7c1319a0c96676083959ea6cfeb4fbcee",
+        "synthetic-ref-52": "eef725408f6868c495a7f3c3aec9a66c5a0153379a34dc5475ce63abf1d6e3fc",
+        "synthetic-ref-53": "a3e1bb005dbc71d88f841775804f3cac746b4cb44b01105d3a8f2e86815da3c8"
+      },
+      "font_hashes": {
+        "Lato": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
+      },
+      "geometry": {
+        "height_um": 80010,
+        "viewbox_um": [
+          0,
+          0,
+          140039,
+          80010
+        ],
+        "width_um": 140039
+      },
+      "library_versions": {
+        "fonttools": "4.69.1",
+        "lxml": "6.2.1",
+        "pillow": "13.0.0",
+        "pypdfium2": "5.15.2",
+        "reportlab": "5.1.3",
+        "svglib": "2.5.0"
+      },
+      "output_hash": "35d547796840027b517dbf9d13c8b59b7f898ea26803dc8ebd6dfdc551b3985f",
+      "payload_digest": "df2d59d1572bcd53f143804dc6b7a60a7705e3935240dce9b8b506b0e1ea0792",
+      "renderer_options": {
+        "facts": {
+          "place_names": [
+            "One",
+            "Two"
+          ],
+          "supported": true
+        },
+        "proof_scale": 1,
+        "serialization": "closed-xml-v1"
+      },
+      "request_binding": {
+        "request_digest": "4517b8a2ebb712234bd34901cb5dcbc4dde7189a7fabdc93cd6b79bac918596d",
+        "request_id": "synthetic-ref-54",
+        "revision": 2,
+        "trip_id": "synthetic-ref-15"
+      },
+      "style": {
+        "family": "Lato",
+        "ink": "#243238",
+        "margin": 5,
+        "negative": "#9b4935",
+        "number_size": 8,
+        "positive": "#27675e",
+        "row": 9,
+        "rule": "#4b5960",
+        "size": 4
+      },
+      "type": "V11",
+      "version": "local-pr21-svg-v1"
+    },
+    "payload": {
+      "edges": [
+        {
+          "a": "a",
+          "b": "b",
+          "relation": "route",
+          "source_refs": [
+            "synthetic-ref-14"
+          ]
+        }
+      ],
+      "nodes": [
+        {
+          "id": "a",
+          "label": "One",
+          "source_refs": [
+            "synthetic-ref-52"
+          ]
+        },
+        {
+          "id": "b",
+          "label": "Two",
+          "source_refs": [
+            "synthetic-ref-53"
+          ]
+        }
+      ],
+      "schematic": true
+    },
+    "producer": "host",
+    "sources": [],
+    "target_pixels": [
+      1654,
+      945
+    ],
+    "type": "V11"
+  },
+  "type": "V11",
+  "verifier_version": "graphics-verifier-v1"
+}

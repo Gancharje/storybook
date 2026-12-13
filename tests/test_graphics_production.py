@@ -818,12 +818,18 @@ def test_generate_synthetic_graphics_examples(trip, tmp_path, monkeypatch):
 
     # Public aliases preserve the graph of synthetic references without
     # exporting private keys, trip/owner/database IDs or raw evidence rows.
+    # Internal storage references ("cache_key" and similar) are dropped
+    # entirely: the content and output digests stay, so no high-entropy
+    # secret-shaped internal key reaches the public evidence directory.
     public_refs = {asset: f"fixture:{name}" for asset, name in aliases.items()}
     uuid_pattern = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+    internal_keys = {"cache_key"}
 
     def public(value):
         if isinstance(value, dict):
-            return {public(key): public(item) for key, item in value.items()}
+            return {
+                public(key): public(item) for key, item in value.items() if key not in internal_keys
+            }
         if isinstance(value, (tuple, list)):
             return [public(item) for item in value]
         if isinstance(value, str) and uuid_pattern.search(value):
