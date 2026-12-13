@@ -143,7 +143,9 @@ class _Evidence:
                 local=local,
             )
 
-        return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate, allowed_types=allowed_types)
+        return lifecycle.current_production(
+            self.trip, ref.kind, ref.id, authenticate, allowed_types=allowed_types
+        )
 
     def visit(self, value):
         ident = _ref(value)
@@ -1249,7 +1251,9 @@ def reachability_diagnostics(trip, requests):
                         # Only an actual, immutable displayed placement may
                         # supply this prerequisite; a read cannot select one.
                         lifecycle.current_production(
-                            trip, "request", request.pk,
+                            trip,
+                            "request",
+                            request.pk,
                             lambda row, route, data, **kw: checked_hashes(
                                 trip, row, route, graph=graph, data=data, **kw
                             ),

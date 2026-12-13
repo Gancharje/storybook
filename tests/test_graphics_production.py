@@ -11,15 +11,34 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from tests.test_artwork_production import (
-    approve, claim as acquire, current, record, request_id,
+    approve,
+    current,
+    record,
+    request_id,
+)
+from tests.test_artwork_production import (
+    claim as acquire,
 )
 from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
 from tests.test_l5_manuscript import checkpointed
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
 from tests.test_materialization_evidence import (
-    book as book, claim, facts as facts, make, ref, runs_the_handler,
+    book as book,
+)
+from tests.test_materialization_evidence import (
+    claim,
+    make,
+    ref,
+    runs_the_handler,
+)
+from tests.test_materialization_evidence import (
+    facts as facts,
+)
+from tests.test_materialization_evidence import (
     models_in_settings as models_in_settings,
+)
+from tests.test_materialization_evidence import (
     paid_calls_outside_a_transaction as paid_calls_outside_a_transaction,
 )
 from travelbook.artwork import recovery, services
@@ -41,10 +60,25 @@ pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 
 def rating(book, answer, scope):
     fact = claim(book, answer, scope, scope, "rating", "Good")
-    return approve(book.trip, make(book, "I01", "rating", scope, scope, [answer], {
-        "claim_ref": ref("claim", fact), "label": "Good", "numeric_value": None,
-        "scale_min": None, "scale_max": None, "unit": None,
-    }))
+    return approve(
+        book.trip,
+        make(
+            book,
+            "I01",
+            "rating",
+            scope,
+            scope,
+            [answer],
+            {
+                "claim_ref": ref("claim", fact),
+                "label": "Good",
+                "numeric_value": None,
+                "scale_min": None,
+                "scale_max": None,
+                "unit": None,
+            },
+        ),
+    )
 
 
 @pytest.fixture
@@ -74,13 +108,22 @@ def test_graphic_durable_publication_reuse_and_dependency(facts, graphic_job):
         services.produce(changed)
     assert ProductionRecord.objects.filter(component=component).count() == 1
     assert (Evidence.objects.count(), trip_corpus.generation(book.trip)) == before
-    downstream = make(book, "T05", "impression", scope, scope, [answer],
-                      {"text": "Good", "source_refs": [answer]},
-                      dependencies=(ref("component", component),))
+    downstream = make(
+        book,
+        "T05",
+        "impression",
+        scope,
+        scope,
+        [answer],
+        {"text": "Good", "source_refs": [answer]},
+        dependencies=(ref("component", component),),
+    )
+
     def hashes():
         return knowledge.materialization_evidence(
             book.trip, downstream.pk, "text", expected_revision=job.revision
         )
+
     assert ref("component", component) in hashes()
     LocalStorage(settings.MEDIA_ROOT_PRIVATE).delete(component.file_key)
     with pytest.raises(ApiError):
@@ -113,7 +156,9 @@ def test_graphic_expired_completion_and_recovery(graphic_job, monkeypatch):
 def test_populated_0006_reversal_keeps_pr20_and_refuses_pr21(facts, graphic_job):
     book, _, _ = facts
     asset = book.uploads[0]
-    photo = approve(book.trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset}))
+    photo = approve(
+        book.trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset})
+    )
     photo_job = acquire(book.trip, photo)
     photo_component = services.produce(photo_job)
     graphic_component = services.produce(graphic_job)
@@ -143,22 +188,30 @@ def test_graphic_sql_guard_binds_type_specific_payload(graphic_job):
     with transaction.atomic():
         request = lifecycle._locked(job.trip, request_id(job), job.revision)
         key = lifecycle._identity(
-            job.trip, request, proposal.origin, proposal.production_version,
-            proposal.configuration_hash, proposal.evidence_hashes,
+            job.trip,
+            request,
+            proposal.origin,
+            proposal.production_version,
+            proposal.configuration_hash,
+            proposal.evidence_hashes,
         )
         lifecycle._move(job.trip, request, "queued", admitted_key=key)
         fields = verified.values(request, key, proposal)
-        with pytest.raises(DatabaseError, match="graphic verification binding differs"):
-            with transaction.atomic():
-                ProductionVerification.objects.create(**(fields | {"manifest": {}}))
+        with (
+            pytest.raises(DatabaseError, match="graphic verification binding differs"),
+            transaction.atomic(),
+        ):
+            ProductionVerification.objects.create(**(fields | {"manifest": {}}))
         assert not ProductionVerification.objects.filter(request=request).exists()
         assert ProductionVerification.objects.create(**fields).admitted_key == key
 
 
 def test_graphic_reachability_is_observational(graphic_job, client, monkeypatch):
     component = services.produce(graphic_job)
+
     def never(*args, **kwargs):
         pytest.fail("Reachability rendered graphics")
+
     monkeypatch.setattr(preparation, "prepare", never)
     client.force_login(graphic_job.trip.owner)
     report = read_without_writes(client, graphic_job.trip)
@@ -177,8 +230,10 @@ def test_graphic_reachability_is_observational(graphic_job, client, monkeypatch)
 def test_graphic_production_preserves_upstream_without_spend(facts, request, settings, monkeypatch):
     book, answer, scope = facts
     graphic = rating(book, answer, scope)
+
     def never(*args, **kwargs):
         pytest.fail("Local graphics invoked a gateway")
+
     monkeypatch.setattr(runtime, "default_completer", never)
     monkeypatch.setattr(transport.RunwareTransport, "complete", never)
     monkeypatch.setattr(transport.FixtureTransport, "complete", never)
@@ -213,8 +268,10 @@ def test_graphic_reuse_does_not_render(graphic_job, monkeypatch):
 def test_palette_durable_source_order_and_proxy_authentication(book, monkeypatch):
     scope = ref("topic", book.topics[0])
     assets = book.uploads
-    request = approve(book.trip, make(book, "I06", "palette", scope, scope, assets,
-                                     {"asset_ids": assets, "count": 3}))
+    request = approve(
+        book.trip,
+        make(book, "I06", "palette", scope, scope, assets, {"asset_ids": assets, "count": 3}),
+    )
     job = acquire(book.trip, request, (1200, 360))
     component = services.produce(job)
     proof = record(job)

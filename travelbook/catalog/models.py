@@ -360,10 +360,16 @@ class ProductionVerification(models.Model):
                 & models.Q(output_hash__regex=r"^[0-9a-f]{64}$")
                 & ~models.Q(verifier_version="")
                 & (
-                    models.Q(origin__in=("document", "photo_crop"),
-                             production_version__startswith="pr20-local-")
-                    | models.Q(origin="diagram", production_version__startswith="local-pr21-svg-",
-                               mask_hash="", mask_data__isnull=True)
+                    models.Q(
+                        origin__in=("document", "photo_crop"),
+                        production_version__startswith="pr20-local-",
+                    )
+                    | models.Q(
+                        origin="diagram",
+                        production_version__startswith="local-pr21-svg-",
+                        mask_hash="",
+                        mask_data__isnull=True,
+                    )
                 ),
                 name="catalog_verification_shape",
             ),

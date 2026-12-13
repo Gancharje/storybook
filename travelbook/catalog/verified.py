@@ -52,7 +52,13 @@ def reconstruct(
     if _reconstruct is None:
         raise unavailable()
     return _reconstruct(
-        trip, request_id, revision, target, proposal, model=model, backend=backend,
+        trip,
+        request_id,
+        revision,
+        target,
+        proposal,
+        model=model,
+        backend=backend,
         **({"displayed": displayed} if displayed is not None else {}),
     )
 

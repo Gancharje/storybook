@@ -12,7 +12,9 @@ from travelbook.jobs import services as jobs
 OPERATION = "artwork_local"
 
 
-def production_payload(trip, request_id, revision, target, *, model=None, backend=None, displayed=None):
+def production_payload(
+    trip, request_id, revision, target, *, model=None, backend=None, displayed=None
+):
     """Build the trusted acquisition from its exact effective configuration."""
     target = interface.validate_target(target)
     payload = {
@@ -32,8 +34,11 @@ def _input(job):
     if (
         getattr(job, "operation", None) != OPERATION
         or not isinstance(payload, dict)
-        or set(payload) not in ({"request_id", "target_pixels", "configuration_hash"},
-                                {"request_id", "target_pixels", "configuration_hash", "displayed"})
+        or set(payload)
+        not in (
+            {"request_id", "target_pixels", "configuration_hash"},
+            {"request_id", "target_pixels", "configuration_hash", "displayed"},
+        )
         or not interface._sha(payload["configuration_hash"])
         or job.input_hash != jobs.input_hash(payload)
     ):
@@ -55,7 +60,13 @@ def _input(job):
 def _requested(job, model, backend):
     request_id, target, configuration, displayed = _input(job)
     actual = verification.configuration_for(
-        job.trip, request_id, job.revision, target, model=model, backend=backend, displayed=displayed
+        job.trip,
+        request_id,
+        job.revision,
+        target,
+        model=model,
+        backend=backend,
+        displayed=displayed,
     )
     if actual != configuration:
         raise conflict("The local artwork effective configuration differs from the acquisition.")
@@ -88,7 +99,13 @@ def acquisition(job):
 def prepare(job, *, model=None, backend=None):
     request_id, target, configuration, displayed = _requested(job, model, backend)
     proposal = verification.prepare(
-        job.trip, request_id, job.revision, target, model=model, backend=backend, displayed=displayed
+        job.trip,
+        request_id,
+        job.revision,
+        target,
+        model=model,
+        backend=backend,
+        displayed=displayed,
     )
     if proposal.configuration_hash != configuration:
         raise conflict("The prepared artwork configuration differs from the acquisition.")
@@ -142,7 +159,7 @@ def complete(job, proposal, attempt):
 
 
 def _reuse(job, model, backend):
-    request_id, target, configuration, displayed = _requested(job, model, backend)
+    request_id, target, configuration, _displayed = _requested(job, model, backend)
     return lifecycle.reuse_local(
         job.trip,
         request_id,

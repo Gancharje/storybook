@@ -354,7 +354,8 @@ def current_production(trip, kind, ident, authenticate, *, require_review=True, 
             if verified.graphics_version(record.production_version) != (parse_key(key)[3] == "svg"):
                 raise unavailable()
             limit = (
-                verified.MAX_SVG_BYTES if verified.graphics_version(record.production_version)
+                verified.MAX_SVG_BYTES
+                if verified.graphics_version(record.production_version)
                 else verified.MAX_ART_BYTES
             )
             with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as stored:
@@ -425,7 +426,15 @@ def _outermost():
 
 
 def admit_local(
-    trip, request_id, *, expected_revision, target, proposal, acquisition, model=None, backend=None,
+    trip,
+    request_id,
+    *,
+    expected_revision,
+    target,
+    proposal,
+    acquisition,
+    model=None,
+    backend=None,
     displayed=None,
 ):
     """Independently reconstruct before the transaction; then fence admission.
@@ -435,7 +444,13 @@ def admit_local(
     """
     _outermost()
     proposal = verified.reconstruct(
-        trip, request_id, expected_revision, target, proposal, model=model, backend=backend,
+        trip,
+        request_id,
+        expected_revision,
+        target,
+        proposal,
+        model=model,
+        backend=backend,
         displayed=displayed,
     )
     with transaction.atomic(durable=True), acquisition() as recheck:

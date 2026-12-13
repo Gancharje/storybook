@@ -192,7 +192,9 @@ def _safe_cutout(data):
 def _graphic_reuse_configuration(trip, request_id, revision, target, displayed):
     request = _request(trip, request_id, revision)
     _, production = lifecycle.current_production(
-        trip, "request", request.pk,
+        trip,
+        "request",
+        request.pk,
         lambda row, origin, data, **kw: knowledge._materialization_evidence(
             trip, row, origin, data=data, **kw
         ),
@@ -213,16 +215,25 @@ def _graphic_dimensions(target):
 
 
 def _graphic_request_digest(request):
-    return verified.digest({
-        "request": str(request.pk), "payload": request.payload,
-        "type": request.type, "role": request.role,
-        "subject": request.subject_ref, "scope": request.scope_ref,
-        "producer": request.producer, "sources": request.source_refs,
-        "dependencies": request.dependencies, "description": request.description,
-        "visual_constraints": request.visual_constraints, "variant": request.variant,
-        "allowed_representation": request.allowed_representation,
-        "priority": request.priority, "spec_version": request.spec_version,
-    })
+    return verified.digest(
+        {
+            "request": str(request.pk),
+            "payload": request.payload,
+            "type": request.type,
+            "role": request.role,
+            "subject": request.subject_ref,
+            "scope": request.scope_ref,
+            "producer": request.producer,
+            "sources": request.source_refs,
+            "dependencies": request.dependencies,
+            "description": request.description,
+            "visual_constraints": request.visual_constraints,
+            "variant": request.variant,
+            "allowed_representation": request.allowed_representation,
+            "priority": request.priority,
+            "spec_version": request.spec_version,
+        }
+    )
 
 
 @transaction.atomic
@@ -248,22 +259,38 @@ def _graphic_prepare(trip, request_id, revision, target, displayed):
         svg.validate(graphic.data)
         after, current_generation, current_hashes = _graphic_snapshot(trip, request_id, revision)
         request_digest = _graphic_request_digest(request)
-        if (current_generation != generation or current_hashes != hashes
-                or _graphic_request_digest(after) != request_digest):
+        if (
+            current_generation != generation
+            or current_hashes != hashes
+            or _graphic_request_digest(after) != request_digest
+        ):
             raise verified.unavailable()
-        sources = (graphic.manifest["renderer_options"]["facts"]["sources"]
-                   if request.type == "I06" else [])
+        sources = (
+            graphic.manifest["renderer_options"]["facts"]["sources"]
+            if request.type == "I06"
+            else []
+        )
         manifest = {
-            "type": request.type, "payload": request.payload, "producer": request.producer,
+            "type": request.type,
+            "payload": request.payload,
+            "producer": request.producer,
             "geometry": {"width": target[0], "height": target[1], "alpha": False},
-            "target_pixels": list(target), "graphic": graphic.manifest, "sources": sources,
+            "target_pixels": list(target),
+            "graphic": graphic.manifest,
+            "sources": sources,
             "displayed": displayed,
         }
         return Proposal(
-            data=graphic.data, mask_data=None, origin="diagram", request_digest=request_digest,
-            corpus_generation=generation, evidence_hashes=hashes,
-            configuration_hash=graphic.manifest["configuration_hash"], manifest=_json(manifest),
-            production_version=graphic.manifest["version"], verifier_version="graphics-verifier-v1",
+            data=graphic.data,
+            mask_data=None,
+            origin="diagram",
+            request_digest=request_digest,
+            corpus_generation=generation,
+            evidence_hashes=hashes,
+            configuration_hash=graphic.manifest["configuration_hash"],
+            manifest=_json(manifest),
+            production_version=graphic.manifest["version"],
+            verifier_version="graphics-verifier-v1",
         )
     except svg.GraphicUnavailable as error:
         raise verified.unavailable() from error
@@ -394,11 +421,15 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None, dis
     )
 
 
-def reconstruct(trip, request_id, revision, target, proposal, *, model=None, backend=None, displayed=None):
+def reconstruct(
+    trip, request_id, revision, target, proposal, *, model=None, backend=None, displayed=None
+):
     """Do not trust the producer's self-reported manifest, bytes or mask."""
     if not isinstance(proposal, Proposal):
         raise verified.unavailable()
-    actual = prepare(trip, request_id, revision, target, model=model, backend=backend, displayed=displayed)
+    actual = prepare(
+        trip, request_id, revision, target, model=model, backend=backend, displayed=displayed
+    )
     if actual != proposal:
         raise verified.unavailable()
     return actual
@@ -435,11 +466,14 @@ def _check_graphic(trip, request, row, hashes):
         target = interface.validate_target(manifest["target_pixels"])
         width, height = _graphic_dimensions(target)
         current = knowledge.graphics_preparation_requirements(
-            trip, request.pk, expected_revision=request.revision.number,
+            trip,
+            request.pk,
+            expected_revision=request.revision.number,
             displayed=manifest["displayed"],
         )
         binding = {
-            "request_id": str(request.pk), "revision": request.revision.number,
+            "request_id": str(request.pk),
+            "revision": request.revision.number,
             "trip_id": str(trip.pk),
         }
         options = {"serialization": "closed-xml-v1", "proof_scale": 1}
@@ -470,31 +504,45 @@ def _check_graphic(trip, request, row, hashes):
                 if facts["sources"] != row.source_hashes:
                     raise verified.unavailable()
             options["facts"] = facts
-        font_hashes = {} if request.type == "I06" else {
-            style["family"]: typography.face(style["family"]).digest
-        }
+        font_hashes = (
+            {}
+            if request.type == "I06"
+            else {style["family"]: typography.face(style["family"]).digest}
+        )
         expected = {
-            "type": request.type, "version": ratings.VERSION,
-            "geometry": identity.geometry(width, height), "font_hashes": font_hashes,
-            "style": dict(style), "asset_hashes": asset_hashes,
+            "type": request.type,
+            "version": ratings.VERSION,
+            "geometry": identity.geometry(width, height),
+            "font_hashes": font_hashes,
+            "style": dict(style),
+            "asset_hashes": asset_hashes,
             "payload_digest": identity.digest(request.payload),
-            "evidence_hashes": current["evidence_hashes"], "request_binding": binding,
-            "library_versions": identity.library_versions(), "renderer_options": options,
+            "evidence_hashes": current["evidence_hashes"],
+            "request_binding": binding,
+            "library_versions": identity.library_versions(),
+            "renderer_options": options,
             "output_hash": row.output_hash,
         }
         expected["configuration_hash"] = identity.configuration_hash(expected)
         if (
             request.type not in capabilities.GRAPHIC_TYPES
-            or row.production_version != ratings.VERSION or row.verifier_version != "graphics-verifier-v1"
-            or row.request_digest != _graphic_request_digest(request) or row.origin != "diagram"
+            or row.production_version != ratings.VERSION
+            or row.verifier_version != "graphics-verifier-v1"
+            or row.request_digest != _graphic_request_digest(request)
+            or row.origin != "diagram"
             or row.configuration_hash != expected["configuration_hash"]
-            or graphic != expected or manifest["type"] != request.type
-            or manifest["payload"] != request.payload or manifest["producer"] != request.producer
+            or graphic != expected
+            or manifest["type"] != request.type
+            or manifest["payload"] != request.payload
+            or manifest["producer"] != request.producer
             or manifest["sources"] != row.source_hashes
             or (request.type != "I06" and row.source_hashes != [])
             or manifest["geometry"] != {"width": target[0], "height": target[1], "alpha": False}
-            or any(current["evidence_hashes"].get(key) != value for key, value in hashes.items()
-                   if request.type != "I05" or key != current["facts"]["anchor"]["component_ref"])
+            or any(
+                current["evidence_hashes"].get(key) != value
+                for key, value in hashes.items()
+                if request.type != "I05" or key != current["facts"]["anchor"]["component_ref"]
+            )
         ):
             raise verified.unavailable()
     except (KeyError, TypeError, ValueError, ApiError) as error:
