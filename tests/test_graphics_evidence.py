@@ -50,6 +50,7 @@ def test_rating_preparation_cannot_replace_the_confirmed_value(facts, substituti
         book.trip,
         source_ref=answer,
         target_ref=ref("claim", record),
+        original_text="A first measurement, then a second measurement.",
         original_data={
             "kind": "rating",
             "predicate": "rating",
