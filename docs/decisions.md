@@ -4621,3 +4621,192 @@ lower bound without authenticated L1 evidence, not a CI test; environment,
 five-run timings and payload size are recorded in PROGRESS.md. Repeat
 with authenticated evidence before production deployment. Final CI run
 and conclusion belong to the Lead's exact-head gate in PROGRESS.md.
+
+
+## ADR-0070 — PR-20: artwork production ownership and private publication
+
+*Status: accepted design; batches A–D closed by both reviewers at
+`ad719011`; implementation CI 49086020062 green; PR #57 final gate pending.*
+
+**Context.** Producing a representation from the exact selected original
+is downstream of semantic selection. The producer must not invent a
+new semantic stage, change the selected hero, or publish a component
+without the catalog's admitted lifecycle.
+
+**Decision.** Artwork owns the production interface, photos, local
+producers, segmentation, independent verification and recovery. Trips
+owns authenticated original storage; knowledge owns semantic and spatial
+evidence; catalog owns admission, immutable history and publication.
+Register verifier callbacks without reversing the module map; catalog
+does not import jobs. V01/V07 use the selected photo, V06 the ordered
+montage, V10 an anchored detail, V12 the verified real document. V02
+is optional local segmentation; no provider call, runtime download or
+additional semantic role. The acquisition pins target and effective
+configuration, including model and weight identity for V02.
+
+Publish only server-generated private `<trip>/art/<uuid>.png` keys;
+never accept client-supplied paths or serve public media. Preparation and
+independent raster reconstruction run outside database locks. Admission
+and completion hold trip → job → request; the acquisition enters
+inside catalog's own durable transaction through `jobs.services.lease_fence`
+and checks expiry immediately before commit. No surrounding transaction
+around complete. Identical redelivery authenticates the existing output;
+changed inputs require authorized replacement, not historical reuse.
+
+**Consequences.** Bounded trip-fenced reconciliation protects current
+and historical file references and cleans aged orphan/partial writes.
+The separate trip-private segmentation exchange is also reconciled after
+the 24-hour grace period, with independent parent and child locks to
+protect in-flight work. Tests cover publication/recovery, owner and
+revision fencing, expiry, duplicate and changed-input requests, and
+abandoned exchanges. The extra real expiry/competing-acquisition test
+is non-blocking follow-up, not a claim of a completed pin. No spend.
+
+
+## ADR-0071 — PR-20: immutable downstream ProductionVerification
+
+*Status: accepted design; batch D closed at `ad719011`; final gate pending.*
+
+**Context.** A raster's output and transformation proof are downstream
+facts, not new semantic evidence. Writing them to ordinary Evidence or
+changing the semantic corpus would invalidate an upstream plan and
+manuscript for no semantic reason.
+
+**Decision.** Catalog's `ProductionVerification` is the immutable
+verification record for an admitted request and revision, binding corpus
+generation, admitted key, request and semantic digests, exact ordered
+original/proxy hashes, effective configuration, measured transformation
+manifest, output digest, producer/verifier versions and V02 mask digest
+and bytes. Independently reconstruct the proposed output before first
+admission; authenticate the immutable proof and actual stored bytes at
+completion, reuse and downstream dependency consumption. Interrupted V02
+reconstructs from its authenticated pinned mask, not a new inference;
+fresh production must match the requested effective configuration. Human
+review of that exact mask is independently mandatory. Legacy history
+without a local proof is not silently upgraded to verified local output.
+
+No ordinary Evidence rows are created by production; the knowledge
+corpus projection remains untouched. Upstream snapshot, plan and
+manuscript remain current if their inputs remain the same. Recursive
+authentication of dependencies under the trip fence carries a cost;
+each verification is bounded and does not perform unbounded raster
+processing or inference under those locks.
+
+**Consequences.** Catalog migration `0005_production_verification` is
+additive with no backfill; ownership/immutability constraints protect
+the proof and require it for new local production history. Reversal
+drops downstream proofs and private mask bytes but preserves requests,
+files, components and prior production history. Reapplying cannot
+recertify the surviving versioned local productions; they fail closed
+and need owner-authorized replacement. Lead walked 0004 ↔ 0005 on a
+populated lane. Regression pins are in `tests/test_artwork_production.py`
+including the populated reversal and upstream preservation test.
+
+
+## ADR-0072 — PR-20: EXIF-oriented coordinates and named resource bounds
+
+*Status: accepted design; batches A–C closed; final implementation
+`ad719011`; final gate pending.*
+
+**Decision.** L1 normalized XYXY refers to the full EXIF-oriented
+analysis proxy, not raw camera coordinates. Authenticate the exact
+original and reproduce the upload owner's proxy before cropping;
+reject mismatches and corrupt sources. The shared exact rational
+coordinate conversion in `artwork/photos.py` governs crop and mask
+protection: outward floor/ceil on protected rectangles, exact containing
+pixel for focal points (endpoint 1 denotes the last pixel). Never
+derive coordinates from prose. Unknown protection preserves the full
+original with honestly labeled contain/fallback; never stretch,
+upscale or cut a required protected region. Convert verified ICC to sRGB,
+or use the explicit untagged policy; preserve transparency on white
+for photo outputs. Fixed montage cells and explicit padding, not a
+geometry solver. Proof records source/destination rectangles, effective
+pixels, orientation and color policy; resolution warnings do not claim
+physical print quality.
+
+Named bounds in `artwork/interface.py`:
+`MAX_INPUT_BYTES` = 20 MiB per original/proxy;
+`MAX_INPUT_PIXELS` = 50,000,000 (50 MP);
+`MAX_MONTAGE_CELLS` = 4;
+`MAX_OUTPUT_EDGE` = 4096 px;
+`MAX_OUTPUT_PIXELS` = 16,000,000 (16 MP);
+`MAX_ENCODED_BYTES` = 64 MiB;
+`MAX_WORKING_BYTES` = 1536 MiB;
+`MAX_ICC_BYTES` = 1 MiB;
+`MAX_PROTECTION_BOXES` = 200.
+Check bounds before working allocations, charge aggregate montage
+working memory, decode sources sequentially, and cap encoded writes.
+
+**Consequences.** Geometry, protection, resource, source/color and
+producer regression tests are in `tests/test_artwork_geometry.py` and
+`tests/test_artwork_photos.py`. Synthetic production examples exercise
+JPEG, PNG and WebP in addition to the geometry fixtures. No generated
+content, frozen coordinate contract changes or release quality claim.
+
+
+## ADR-0073 — PR-20: segmentation license, isolation and honest fallbacks
+
+*Status: accepted design; C and D closed after their review rounds;
+final implementation `ad719011`; final gate pending.*
+
+**Decision.** Optional V02 only through an installed trusted local
+backend and explicitly approved model/version/weights SHA-256, with
+host-reviewed license, attribution, commercial use and redistribution.
+The cache is local and outside the checkout; verify the actual weight
+bytes, no implicit registration, downloader or network. A confirmed
+oriented object box seeds a full-source alpha mask. Independently
+check alignment, nonempty foreground/background, nonrectangularity
+and protected boxes/focal pixel; keep exact source RGB in visible
+pixels and erase invisible RGB in the published derivative. Mask
+and output are independently bound, and the retained mask has
+mandatory human review. A synthetic backend does not establish
+real model quality.
+
+The worker is a separate spawned process; `WORKER_TIMEOUT_SECONDS` = 30,
+`WORKER_MEMORY_BYTES` = 1536 MiB, `MAX_WEIGHT_BYTES` = 512 MiB;
+apply hard address-space, file-size (64 MiB) and zero core-dump
+limits before weight/pixel reads. Parent deadline/kill and independent
+child deadline cover interrupted execution. Abandoned private exchanges
+are recovered under the trip fence with nonblocking exclusive locks;
+an active parent's or child's shared lock prevents deletion. Platform
+note: on Windows worker isolation is unavailable and segmentation
+fails closed with `isolation_unavailable` (designed behaviour).
+The Lead's final local selection observed the Windows isolation
+failures; Linux CI on `ad719011` enforces real limits and passed.
+
+**Consequences.** Missing permissions, weights, isolation, anchor or
+unsafe mask never become ready V02. A same-source V01 is only a
+fallback suggestion; unsafe V10 remains honestly labeled original
+fallback, not ready detail. V12 fails closed without verified rights
+and full-frame legibility at the requested effective pixels, and
+never invents lettering or perspective. Segmentation and production
+tests cover timeout, validation, exact focal pixels, configuration,
+review, pinned-mask recovery and abandoned exchange protection.
+No model was installed or downloaded for this PR.
+
+
+## ADR-0074 — PR-20: read-only local capability reachability
+
+*Status: accepted design; batch D round 2 MERGE at `ad719011`;
+implementation CI green; PR #57 final gate pending.*
+
+**Decision.** Extend the PR-19 observational report to the installed
+local routes V01/V07 photo crop, V06 montage, V10 anchored photo
+detail and V12 documentary artifact. Knowledge's read-only semantic
+prerequisites replace legacy transformation-proof requirements for
+these actual producer routes, including bounded source selection,
+confirmed detail anchor and protected-spatial checks, and V12 rights
+and legibility. The report never invokes a renderer, worker or
+provider, creates evidence or validates a layout. Optional segmentation
+remains unavailable by default without approved model weights/license
+and supported worker isolation; do not infer availability from
+historical V02 content. Other unavailable routes remain unavailable.
+
+**Consequences.** Supported, conditional and unavailable retain
+their PR-19 meanings; `evaluated: false` and recorded-content census
+remain observational, not production/readiness or template-fit
+certification. Populated production and reachability regressions
+assert real local evidence, disabled V02 and no rendering or writes;
+the report retains all 39 types and existing L5 eligibility fences.
+Synthetic exported examples are not approval of a real book. Final
+CI belongs to the Lead's exact records-head gate.

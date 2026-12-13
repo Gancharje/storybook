@@ -1,6 +1,8 @@
 """Durable local production: real originals, real lifecycle and job acquisition."""
 
+import json
 import multiprocessing
+import os
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
@@ -20,6 +22,7 @@ from tests.l2 import runs_the_handler
 from tests.test_artwork_segmentation import abandon_exchange
 from tests.test_artwork_segmentation import approved as approved
 from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
+from tests.test_interview_kit import Book
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
@@ -658,3 +661,225 @@ def test_other_local_producers_survive_durable_verifier(book, kind, client, monk
     assert route["configured"]
     assert ref("request", component.request) in route["evidence_request_refs"]
     assert route["recorded_content"]["with_production_history"] == 1
+
+
+def test_generate_synthetic_production_examples(trip, approved, tmp_path, monkeypatch):
+    """Export only bytes that passed the actual durable local production path."""
+    names = ("landscape.jpg", "portrait.png", "rotated.webp")
+    book = Book(trip).begin(None, *names)
+    jpeg, png, webp = book.uploads
+    rows = book.photos_of()
+    fixture_dir = Path(__file__).parent / "fixtures" / "photos"
+    aliases = dict(zip(book.uploads, names, strict=True))
+    obj = ObjectCandidate.objects.filter(trip=trip, asset_ref=jpeg).first()
+    anchor = ref("object", obj)
+    topic = ref("topic", book.topics[0])
+
+    def request(kind, role, subject, scope, sources, payload):
+        return approve(trip, make(book, kind, role, subject, scope, sources, payload))
+
+    cases = []
+    for label, asset in (("jpeg", jpeg), ("png", png), ("webp", webp)):
+        hero = request("V01", "hero", asset, asset, [asset], {"asset_id": asset})
+        cases.append((f"v01-{label}", hero, (240, 160)))
+    cutout = request(
+        "V02", "detail", anchor, jpeg, [jpeg], {"asset_id": jpeg, "object_ref": anchor}
+    )
+    cases.append(("v02", cutout, (rows[jpeg].width, rows[jpeg].height)))
+    montage = request(
+        "V06",
+        "header_art",
+        topic,
+        topic,
+        book.uploads,
+        {"topic_ref": topic, "asset_ids": book.uploads, "description": "Synthetic photos"},
+    )
+    cases.append(("v06", montage, (368, 248)))
+    strip = request("V07", "hero", webp, webp, [webp], {"asset_id": webp})
+    cases.append(("v07", strip, (240, 80)))
+    detail = request(
+        "V10", "detail", anchor, jpeg, [jpeg], {"asset_id": jpeg, "object_ref": anchor}
+    )
+    cases.append(("v10", detail, (80, 80)))
+    artifact = request(
+        "V12", "artifact", jpeg, jpeg, [jpeg], {"asset_id": jpeg, "object_ref": None}
+    )
+    for facts in (
+        {"kind": "verified_artifact", "rights_confirmed": True},
+        {"kind": "verified_artifact_legibility", "minimum_content_pixels": [240, 160]},
+    ):
+        knowledge.append_evidence(
+            trip,
+            source_ref=jpeg,
+            target_ref=ref("request", artifact),
+            status="verified",
+            provenance_value={"producer": "host"},
+            original_data={
+                "asset_ref": jpeg,
+                "object_ref": None,
+                "content_hash": rows[jpeg].content_hash,
+                **facts,
+            },
+        )
+    cases.append(("v12", artifact, (240, 160)))
+
+    # The V02 demonstration uses the same synthetic mask stand-in as the
+    # durable verifier tests. It is not a real model or isolation certificate.
+    model, backend = approved
+    backend = replace(backend, infer=mask_backend)
+    monkeypatch.setattr(
+        segmentation,
+        "_run_isolated",
+        lambda image, bbox, constraints, model, backend, *args: backend.infer(
+            image, bbox, constraints, b"synthetic"
+        ),
+    )
+
+    def never(*args, **kwargs):
+        pytest.fail("The synthetic examples invoked a gateway")
+
+    monkeypatch.setattr(runtime, "default_completer", never)
+    monkeypatch.setattr(transport.RunwareTransport, "complete", never)
+    monkeypatch.setattr(transport.FixtureTransport, "complete", never)
+    models = (ModelCall, BudgetLedger, CallPlace, BudgetDecision, Evidence)
+    before = [list(table.objects.order_by("pk").values()) for table in models]
+    generation = trip_corpus.generation(trip)
+    storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+    source_formats = {}
+    for asset, name in aliases.items():
+        row = rows[asset]
+        with storage.open(row.original_key) as original:
+            data = original.read()
+        assert data == (fixture_dir / name).read_bytes()
+        assert sha256(data).hexdigest() == row.content_hash
+        with Image.open(BytesIO(data)) as original:
+            source_formats[asset] = original.format
+    assert set(source_formats.values()) == {"JPEG", "PNG", "WEBP"}
+
+    # Private inputs/weights stay in pytest's private temporary storage
+    # (weights must be outside the checkout). Only synthetic export is opt-in.
+    directory = tmp_path / "pr-20-examples"
+    if os.environ.get("TRAVELBOOK_EXPORT_PR20_EXAMPLES") == "1":
+        directory = Path(__file__).resolve().parents[1] / "var" / "pr-20-examples"
+    directory.mkdir(parents=True, exist_ok=True)
+    representations = {
+        "V01": "photo",
+        "V02": "cutout",
+        "V06": "montage",
+        "V07": "photo",
+        "V10": "detail",
+        "V12": "artifact",
+    }
+    exported = set()
+    for label, row, size in cases:
+        options = {"model": model, "backend": backend} if row.type == "V02" else {}
+        job = claim(trip, row, size, **options)
+        component = services.produce(job, **options)
+        proof = record(job)
+        with storage.open(component.file_key) as output:
+            data = output.read()
+        assert sha256(data).hexdigest() == component.content_hash == proof.output_hash
+        assert proof.configuration_hash == job.payload["configuration_hash"]
+        assert proof.corpus_generation == generation
+        assert current(job, review=False)[1]["content_hash"] == proof.output_hash
+        manifest = proof.manifest
+        assert manifest["type"] == row.type
+        assert manifest["representation"] == representations[row.type]
+        assert manifest["target_pixels"] == list(size)
+        assert proof.source_hashes == manifest["sources"]
+        expected = row.payload["asset_ids"] if row.type == "V06" else [row.payload["asset_id"]]
+        assert [source["asset_ref"] for source in manifest["sources"]] == expected
+        with Image.open(BytesIO(data)) as rendered:
+            assert rendered.format == "PNG"
+            assert rendered.size == size
+            assert rendered.mode == ("RGBA" if row.type == "V02" else "RGB")
+            assert not rendered.getexif()
+
+        sources, cells = [], []
+        for source, cell in zip(manifest["sources"], manifest["cells"], strict=True):
+            asset = source["asset_ref"]
+            original = rows[asset]
+            assert cell["source_ref"] == asset
+            assert source["original_hash"] == cell["original_hash"] == original.content_hash
+            with storage.open(original.proxy_key) as proxy:
+                assert source["proxy_hash"] == cell["proxy_hash"] == sha256(proxy.read()).hexdigest()
+            assert source["oriented_size"] == cell["source_dimensions"]
+            sources.append(
+                {
+                    "fixture": f"tests/fixtures/photos/{aliases[asset]}",
+                    "format": source_formats[asset],
+                    "original_hash": source["original_hash"],
+                    "proxy_hash": source["proxy_hash"],
+                    "oriented_size": source["oriented_size"],
+                }
+            )
+            cells.append(
+                {key: value for key, value in cell.items() if key != "source_ref"}
+                | {"source_fixture": aliases[asset]}
+            )
+        basename = f"synthetic-{label}"
+        output_name = f"{basename}.png"
+        sanitized = {
+            "label": "SYNTHETIC TEST ONLY",
+            "output": output_name,
+            "output_hash": proof.output_hash,
+            "configuration_hash": proof.configuration_hash,
+            "production_version": proof.production_version,
+            "verifier_version": proof.verifier_version,
+            "type": row.type,
+            "origin": component.origin,
+            "representation": manifest["representation"],
+            "target_pixels": manifest["target_pixels"],
+            "geometry": manifest["geometry"],
+            "constraints": manifest["constraints"],
+            "bbox": manifest["bbox"],
+            "anchor": "synthetic-object" if manifest["anchor_ref"] else None,
+            "requested_anchor": "synthetic-object" if manifest["requested_anchor"] else None,
+            "sources": sources,
+            "cells": cells,
+            "review_status": component.review_status,
+        }
+        if row.type == "V12":
+            permissions = manifest["permissions"]
+            assert permissions["content_hash"] == rows[jpeg].content_hash
+            sanitized["permissions"] = {
+                "original_hash": permissions["content_hash"],
+                "minimum_content_pixels": permissions["minimum_content_pixels"],
+                "evidence_hash": permissions["evidence_hash"],
+                "synthetic_rights_confirmed": True,
+            }
+        if row.type == "V02":
+            assert component.review_status == "pending"
+            mask = services.review_mask(trip.owner, trip.pk, row.pk)
+            assert sha256(mask).hexdigest() == proof.mask_hash == manifest["mask_hash"]
+            assert mask == bytes(proof.mask_data)
+            mask_name = f"{basename}-mask.png"
+            (directory / mask_name).write_bytes(mask)
+            assert sha256((directory / mask_name).read_bytes()).hexdigest() == proof.mask_hash
+            exported.add(mask_name)
+            sanitized.update(
+                {
+                    "mask": mask_name,
+                    "mask_hash": proof.mask_hash,
+                    "source_pixel_hash": manifest["source_pixel_hash"],
+                    "model": manifest["model"],
+                    "review_required": True,
+                    "inference": "synthetic mask stand-in; isolated worker bypassed for example",
+                }
+            )
+        # No private paths, database references, owner IDs or raw evidence.
+        encoded = json.dumps(sanitized, indent=2, sort_keys=True) + "\n"
+        assert all(asset not in encoded for asset in aliases)
+        assert all(value not in encoded for value in (str(trip.pk), str(row.pk), anchor))
+        (directory / output_name).write_bytes(data)
+        manifest_name = f"{basename}.json"
+        (directory / manifest_name).write_text(encoded, encoding="utf-8", newline="\n")
+        saved = json.loads((directory / manifest_name).read_text(encoding="utf-8"))
+        assert saved == sanitized
+        assert sha256((directory / saved["output"]).read_bytes()).hexdigest() == saved["output_hash"]
+        exported.update((output_name, manifest_name))
+
+    assert len(exported) == 17
+    assert exported <= {path.name for path in directory.iterdir()}
+    assert [list(table.objects.order_by("pk").values()) for table in models] == before
+    assert trip_corpus.generation(trip) == generation
