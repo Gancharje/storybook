@@ -20,7 +20,7 @@ from django.db import connection, transaction
 from PIL import Image
 
 from travelbook.artwork import interface, local, photos, segmentation
-from travelbook.catalog import verified
+from travelbook.catalog import lifecycle, verified
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.knowledge import services as knowledge
@@ -137,6 +137,19 @@ def _segmentation_config(target, constraints, requirements, model, backend):
     )
 
 
+def configuration_for(trip, request_id, revision, target, *, model=None, backend=None):
+    target = interface.validate_target(target)
+    _, requirements, _ = _snapshot(trip, request_id, revision)
+    constraints = _constraints(requirements)
+    if requirements["type"] == "V02":
+        try:
+            segmentation._approved_cache(model, backend)
+        except segmentation._Unavailable:
+            raise verified.unavailable() from None
+        return _segmentation_config(target, constraints, requirements, model, backend)
+    return interface.configuration_identity(_config(target, constraints))
+
+
 def _mask_geometry(size):
     return interface.Geometry((0, 0, *size), (0, 0, *size), size, size, "mask", interface.PADDING)
 
@@ -179,6 +192,24 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
     if kind == "V02":
         if target != assets[0].oriented_size or requirements["bbox"] is None:
             raise verified.unavailable()
+        try:
+            segmentation._approved_cache(model, backend)
+        except segmentation._Unavailable:
+            raise verified.unavailable() from None
+        configuration = _segmentation_config(target, constraints, requirements, model, backend)
+        pinned = lifecycle.pinned_cutout(
+            trip, request_id, expected_revision=revision, configuration=configuration
+        )
+        if pinned is not None and (
+            pinned.corpus_generation != generation
+            or pinned.request_digest != requirements["request_digest"]
+            or pinned.source_hashes != manifest["sources"]
+            or pinned.semantic_hash != verified.digest(requirements["evidence_hashes"])
+            or pinned.origin != requirements["origin"]
+            or pinned.production_version != PRODUCTION_VERSION
+            or pinned.verifier_version != VERIFIER_VERSION
+        ):
+            raise verified.unavailable()
         with photos.decoded_source(assets[0], target_pixels=target) as decoded:
             cutout = segmentation.segment(
                 decoded.image,
@@ -186,13 +217,14 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
                 constraints[0],
                 model=model,
                 backend=backend,
+                trip=trip,
+                _pinned_mask=None if pinned is None else bytes(pinned.mask_data),
             )
             if cutout.status != "prepared":
                 raise interface.refused("component_unavailable", "The local cutout is unavailable.")
             artifact = cutout.artifact
             mask = artifact.review_mask()
             data = _safe_cutout(artifact.data)
-            configuration = _segmentation_config(target, constraints, requirements, model, backend)
             cells = (local._placement(assets[0], decoded, (0, 0, *target), _mask_geometry(target)),)
             manifest.update(
                 {
@@ -236,6 +268,12 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
             ],
         }
     )
+    if kind == "V02" and pinned is not None and (
+        pinned.manifest != _json(manifest)
+        or pinned.output_hash != hashlib.sha256(data).hexdigest()
+        or pinned.mask_hash != hashlib.sha256(mask).hexdigest()
+    ):
+        raise verified.unavailable()
     return Proposal(
         data=data,
         mask_data=mask,

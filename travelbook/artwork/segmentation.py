@@ -13,15 +13,18 @@ from __future__ import annotations
 import hashlib
 import multiprocessing
 import os
+import signal
 import stat
 import sys
 import warnings
 from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from uuid import UUID
 
 from PIL import Image
 
@@ -33,6 +36,7 @@ WORKER_TIMEOUT_SECONDS = 30
 WORKER_MEMORY_BYTES = 1536 * 1024 * 1024
 MAX_WEIGHT_BYTES = 512 * 1024 * 1024
 SEGMENTATION_VERSION = "local-mask-v1"
+EXCHANGE_PREFIX = "travelbook-mask-"
 LICENSES = frozenset({"Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "CC0-1.0", "CC-BY-4.0"})
 FOREGROUND_THRESHOLD = 128
 MIN_FOREGROUND_PERCENT = 5
@@ -270,7 +274,81 @@ def _apply_limits():
             _reject("isolation_unavailable")
 
 
+def exchange_parent(storage_root, trip_id, *, create=False):
+    """Private, server-named exchange namespace, never a public storage key."""
+    root = Path(storage_root).resolve()
+    directory = root / str(UUID(str(trip_id))) / "segmentation"
+    if (
+        directory.is_symlink()
+        or directory.parent.is_symlink()
+        or not directory.resolve().is_relative_to(root)
+    ):
+        raise OSError("Invalid segmentation exchange directory")
+    if create:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.parent.mkdir(mode=0o700, exist_ok=True)
+        directory.mkdir(mode=0o700, exist_ok=True)
+    return directory
+
+
+@contextmanager
+def exchange_lock(directory, *, exclusive=False):
+    """The child owns its own shared lock, even if the parent is killed."""
+    import fcntl
+
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        fcntl.flock(descriptor, mode | fcntl.LOCK_NB)
+        yield descriptor
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def _private_exchange(parent=None):
+    options = {} if parent is None else {"dir": parent}
+    with TemporaryDirectory(prefix=EXCHANGE_PREFIX, **options) as directory:
+        root = Path(directory)
+        with exchange_lock(root):
+            yield root
+
+
+@contextmanager
+def _exchange(trip):
+    # Create the production exchange under the trip fence, but do not
+    # retain database locks through image encoding or worker execution.
+    with ExitStack() as stack:
+        if trip is None:
+            root = stack.enter_context(_private_exchange())
+        else:
+            from django.conf import settings
+            from django.db import transaction
+
+            from travelbook.trips import services as trips
+
+            with transaction.atomic():
+                trips.revision_in_force(trip)
+                parent = exchange_parent(settings.MEDIA_ROOT_PRIVATE, trip.pk, create=True)
+                root = stack.enter_context(_private_exchange(parent))
+        yield root
+
+
 def _worker_main(source_path, result_path, bbox, constraints, model, backend):
+    # Acquire independently before reading any private pixels. If a
+    # reconciler won the lock after a parent's death, fail without reading.
+    # The child retains its own deadline if the supervising parent dies.
+    signal.alarm(WORKER_TIMEOUT_SECONDS)
+    try:
+        with exchange_lock(source_path.parent):
+            _worker_body(source_path, result_path, bbox, constraints, model, backend)
+    except (ImportError, OSError):
+        raise SystemExit(_EXIT_ISOLATION) from None
+    finally:
+        signal.alarm(0)
+
+
+def _worker_body(source_path, result_path, bbox, constraints, model, backend):
     """Spawned child; establish hard limits before loading weights or pixels."""
     try:
         _apply_limits()
@@ -302,15 +380,14 @@ def _png(image):
         return output.getvalue()
 
 
-def _run_isolated(image, bbox, constraints, model, backend):
+def _run_isolated(image, bbox, constraints, model, backend, trip=None):
     if not _isolation_supported():
         _reject("isolation_unavailable")
     # Temporary private worker exchange only; no persistent art keys before
     # admission. The result file avoids blocking a parent on a partially sent
     # pipe message while enforcing the process deadline.
     try:
-        with TemporaryDirectory(prefix="travelbook-mask-") as directory:
-            root = Path(directory)
+        with _exchange(trip) as root:
             source_path, result_path = root / "source.png", root / "mask.png"
             with image.copy() as clean:
                 clean.info.clear()
@@ -344,7 +421,7 @@ def _run_isolated(image, bbox, constraints, model, backend):
                     process.kill()
                     process.join()
                 process.close()
-    except (OSError, RuntimeError, AssertionError, TypeError, ValueError):
+    except (ImportError, OSError, RuntimeError, AssertionError, TypeError, ValueError):
         _reject("isolation_unavailable")
 
 
@@ -433,7 +510,9 @@ def _validate_mask(mask, bbox, constraints):
                 _reject("protected_subject")
 
 
-def segment(oriented_image, bbox, constraints, *, model=None, backend=None) -> SegmentationResult:
+def segment(
+    oriented_image, bbox, constraints, *, model=None, backend=None, trip=None, _pinned_mask=None
+) -> SegmentationResult:
     """Return a prepared V02 + review mask or an explicit unavailable result.
 
     Input is the authenticated, color-managed oriented image from photos.py.
@@ -456,9 +535,19 @@ def segment(oriented_image, bbox, constraints, *, model=None, backend=None) -> S
         photos.validate_constraints(constraints)
         if None in constraints.protected_boxes:
             _reject("unknown_protection")
-        _weights(model, backend)
+        _approved_cache(model, backend)
         config_hash = configuration_identity(model, backend)
-        returned = _run_isolated(oriented_image, bbox, constraints, model, backend)
+        if _pinned_mask is None:
+            _weights(model, backend)
+            returned = (
+                _run_isolated(oriented_image, bbox, constraints, model, backend)
+                if trip is None
+                else _run_isolated(oriented_image, bbox, constraints, model, backend, trip)
+            )
+        else:
+            # The caller is the durable verifier and has authenticated the
+            # immutable proof. Revalidate alignment and protections below.
+            returned = _pinned_mask
         with _read_mask(returned, oriented_image.size) as mask:
             _validate_mask(mask, bbox, constraints)
             mask_data = _png(mask)

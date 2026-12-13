@@ -1,5 +1,6 @@
 """Durable local production: real originals, real lifecycle and job acquisition."""
 
+import multiprocessing
 from dataclasses import replace
 from datetime import timedelta
 from hashlib import sha256
@@ -16,7 +17,9 @@ from PIL import Image, ImageDraw
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
+from tests.test_artwork_segmentation import abandon_exchange
 from tests.test_artwork_segmentation import approved as approved
+from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
 from tests.test_interview_kit import book as book
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_jobs_support import in_background
@@ -24,7 +27,7 @@ from tests.test_l5_manuscript import checkpointed
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
 from tests.test_materialization_evidence import make, ref
-from travelbook.artwork import recovery, segmentation, services
+from travelbook.artwork import recovery, segmentation, services, verification
 from travelbook.catalog import lifecycle
 from travelbook.catalog.models import (
     Component,
@@ -49,8 +52,10 @@ from travelbook.trips import services as trips
 pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 
 
-def claim(trip, request, size=(240, 160), *, version="synthetic"):
-    payload = {"request_id": str(request.pk), "target_pixels": list(size)}
+def claim(trip, request, size=(240, 160), *, version="synthetic", model=None, backend=None):
+    payload = services.production_payload(
+        trip, request.pk, trip.current_revision, size, model=model, backend=backend
+    )
     row = Job.objects.create(
         trip=trip,
         revision=trip.current_revision,
@@ -369,7 +374,8 @@ def mask_backend(image, bbox, constraints, weights):
         return out.getvalue()
 
 
-def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, approved, monkeypatch):
+@pytest.fixture
+def cutout_job(book, approved, monkeypatch):
     asset = book.uploads[0]
     obj = ObjectCandidate.objects.filter(trip=book.trip, asset_ref=asset).first()
     request = approve(
@@ -385,18 +391,25 @@ def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, approved, monk
         ),
     )
     row = book.photos_of()[asset]
-    job = claim(book.trip, request, (row.width, row.height))
     model, backend = approved
     backend = replace(backend, infer=mask_backend)
+    job = claim(book.trip, request, (row.width, row.height), model=model, backend=backend)
     # The isolation/real-worker tests cover the actual subprocess. Here drive
     # the durable verifier, including independent reconstruction of the mask.
     monkeypatch.setattr(
         segmentation,
         "_run_isolated",
-        lambda image, bbox, constraints, model, backend: backend.infer(
+        lambda image, bbox, constraints, model, backend, *args: backend.infer(
             image, bbox, constraints, b"synthetic"
         ),
     )
+    return job, model, backend
+
+
+def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, cutout_job):
+    job, model, backend = cutout_job
+    request = ComponentRequest.objects.get(pk=request_id(job))
+    obj = ObjectCandidate.objects.get(pk=request.payload["object_ref"].split(":")[1])
     proposal = services.prepare(job, model=model, backend=backend)
     for mask in (None, b"substituted"):
         with pytest.raises(ApiError):
@@ -427,6 +440,128 @@ def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, approved, monk
     assert current(job)[1]["content_hash"] == component.content_hash
 
 
+@pytest.mark.parametrize("changed_input", ["model", "weights"])
+def test_cutout_reuse_requires_exact_configuration(cutout_job, changed_input):
+    job, model, backend = cutout_job
+    component = services.produce(job, model=model, backend=backend)
+    assert job.payload["configuration_hash"] == record(job).configuration_hash
+    assert services.produce(job, model=model, backend=backend).pk == component.pk
+    if changed_input == "model":
+        other = replace(model, model_version="2")
+    else:
+        weights = b"other synthetic weights"
+        (model.cache_root / "other.weights").write_bytes(weights)
+        other = replace(
+            model, weight_name="other.weights", weight_sha256=sha256(weights).hexdigest()
+        )
+    with pytest.raises(ApiError):
+        services.produce(job, model=other, backend=backend)
+    request = ComponentRequest.objects.get(pk=request_id(job))
+    changed = claim(
+        job.trip, request, tuple(job.payload["target_pixels"]), model=other, backend=backend
+    )
+    assert changed.payload["configuration_hash"] != job.payload["configuration_hash"]
+    with pytest.raises(ApiError):
+        services.produce(changed, model=other, backend=backend)
+    assert Component.objects.get(request=request).pk == component.pk
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_interrupted_cutout_recovers_pinned_mask(cutout_job, monkeypatch, failed):
+    job, model, backend = cutout_job
+    proposal = services.prepare(job, model=model, backend=backend)
+    attempt = services.admit(job, proposal, model=model, backend=backend)
+    proof = record(job)
+    if failed:
+        lifecycle.transition(
+            job.trip,
+            request_id(job),
+            "failed",
+            expected_revision=job.revision,
+            attempt_id=attempt.pk,
+        )
+
+    def never(*args, **kwargs):
+        pytest.fail("Recovery requested fresh segmentation inference")
+
+    monkeypatch.setattr(segmentation, "_run_isolated", never)
+    component = services.produce(job, model=model, backend=backend)
+    assert record(job).pk == proof.pk
+    assert record(job).mask_data == proposal.mask_data
+    assert component.content_hash == proof.output_hash
+    assert component.review_status == "pending"
+
+
+def test_abandoned_segmentation_exchange_recovery(book, settings):
+    assert segmentation._isolation_supported()
+    directory = segmentation.exchange_parent(settings.MEDIA_ROOT_PRIVATE, book.trip.pk, create=True)
+    context = multiprocessing.get_context("spawn")
+    ready, release, finished = (context.Event() for _ in range(3))
+    parent = context.Process(target=abandon_exchange, args=(directory, ready, release, finished))
+    parent.start()
+    try:
+        assert ready.wait(15)
+        parent.join(15)
+        assert parent.exitcode == 0
+        [exchange] = list(directory.iterdir())
+        assert (exchange / "source.png").is_file()
+        assert recovery.reconcile_trip(book.trip) == 0
+        aged = timezone.now() + timedelta(days=2)
+        # The parent is dead, but its child still holds the exchange.
+        assert recovery.reconcile_trip(book.trip, now=aged) == 0
+        assert (exchange / "source.png").is_file()
+        release.set()
+        assert finished.wait(15)
+        assert recovery.reconcile_trip(book.trip) == 0
+        assert recovery.reconcile_trip(book.trip, now=aged, batch=1) == 1
+        assert not exchange.exists()
+    finally:
+        release.set()
+        if parent.is_alive():
+            parent.kill()
+        parent.join(15)
+        parent.close()
+
+
+def test_produced_photo_reachable_but_unconfigured_cutout_unavailable(
+    book, local_job, client, monkeypatch
+):
+    component = services.produce(local_job)
+    asset = book.uploads[0]
+    obj = ObjectCandidate.objects.filter(trip=book.trip, asset_ref=asset).first()
+    cutout = approve(
+        book.trip,
+        make(
+            book,
+            "V02",
+            "detail",
+            ref("object", obj),
+            asset,
+            [asset],
+            {"asset_id": asset, "object_ref": ref("object", obj)},
+        ),
+    )
+
+    def never(*args, **kwargs):
+        pytest.fail("Reachability invoked raster preparation")
+
+    monkeypatch.setattr(verification, "prepare", never)
+    monkeypatch.setattr(segmentation, "segment", never)
+    client.force_login(book.trip.owner)
+    report = read_without_writes(client, book.trip)
+    assert_report_only(report)
+    types = by_type(report)
+    assert types["V01"]["status"] == "supported"
+    route = next(r for r in types["V01"]["routes"] if r["origin"] == component.origin)
+    assert route["configured"]
+    assert ref("request", component.request) in route["evidence_request_refs"]
+    assert route["recorded_content"]["with_production_history"] == 1
+    assert types["V02"]["current_request_count"] >= 1
+    assert types["V02"]["status"] == "unavailable"
+    assert not types["V02"]["routes"][0]["configured"]
+    assert cutout.status == "approved"
+
+
 @pytest.mark.parametrize("dependency_kind", ["request", "component"])
 def test_dependency_authenticates_new_proof_and_actual_file(book, dependency_kind):
     asset = book.uploads[0]
@@ -453,7 +588,7 @@ def test_dependency_authenticates_new_proof_and_actual_file(book, dependency_kin
 
 
 @pytest.mark.parametrize("kind", ["V06", "V07", "V10", "V12"])
-def test_other_local_producers_survive_durable_verifier(book, kind):
+def test_other_local_producers_survive_durable_verifier(book, kind, client, monkeypatch):
     asset = book.uploads[0]
     row = book.photos_of()[asset]
     if kind == "V06":
@@ -509,3 +644,17 @@ def test_other_local_producers_survive_durable_verifier(book, kind):
         == {"V06": "montage", "V07": "photo", "V10": "detail", "V12": "artifact"}[kind]
     )
     assert current(job)[1]["content_hash"] == component.content_hash
+
+    def never(*args, **kwargs):
+        pytest.fail("Reachability invoked raster preparation")
+
+    monkeypatch.setattr(verification, "prepare", never)
+    client.force_login(book.trip.owner)
+    report = read_without_writes(client, book.trip)
+    assert_report_only(report)
+    entry = by_type(report)[kind]
+    assert entry["status"] == "supported"
+    route = next(r for r in entry["routes"] if r["origin"] == component.origin)
+    assert route["configured"]
+    assert ref("request", component.request) in route["evidence_request_refs"]
+    assert route["recorded_content"]["with_production_history"] == 1

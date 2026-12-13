@@ -9,6 +9,7 @@ component references count, regardless of status, review or revision.
 import os
 import stat
 from datetime import timedelta
+from itertools import islice
 from pathlib import Path
 from uuid import UUID
 
@@ -16,6 +17,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from travelbook.artwork import segmentation
 from travelbook.catalog import lifecycle
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import InvalidKey, LocalStorage, parse_key
@@ -25,13 +27,56 @@ GRACE = timedelta(hours=24)
 DEFAULT_BATCH = 200
 
 
+def _reconcile_exchanges(trip, root, cutoff, batch):
+    """Remove only aged exchanges whose parent AND child locks are gone."""
+    try:
+        directory = segmentation.exchange_parent(root, trip.pk)
+        if not directory.is_dir():
+            return 0
+        removed = 0
+        with os.scandir(directory) as entries:
+            for entry in islice(entries, batch):
+                if not entry.name.startswith(segmentation.EXCHANGE_PREFIX):
+                    continue
+                try:
+                    if not entry.is_dir(follow_symlinks=False):
+                        continue
+                    path = Path(entry.path)
+                    with segmentation.exchange_lock(path, exclusive=True) as descriptor:
+                        if os.fstat(descriptor).st_mtime > cutoff:
+                            continue
+                        # Only the two bounded, server-created exchange files.
+                        # Never traverse an unexpected directory or link.
+                        with os.scandir(path) as children:
+                            files = list(islice(children, 3))
+                        if any(
+                            child.name not in ("source.png", "mask.png")
+                            or not child.is_file(follow_symlinks=False)
+                            or child.stat(follow_symlinks=False).st_mtime > cutoff
+                            for child in files
+                        ):
+                            continue
+                        for child in files:
+                            Path(child.path).unlink()
+                        path.rmdir()
+                        removed += 1
+                except (ImportError, OSError):
+                    # An active worker, race or inaccessible entry is not
+                    # evidence that its private pixels may be removed.
+                    continue
+        return removed
+    except (ImportError, OSError):
+        return 0
+
+
 @transaction.atomic
 def reconcile_trip(trip, *, now=None, batch=DEFAULT_BATCH):
-    """Remove only unreferenced aged art keys and abandoned atomic writes."""
+    """Remove only unreferenced aged artwork and abandoned exchanges."""
     trips.revision_in_force(trip)
     cutoff = ((timezone.now() if now is None else now) - GRACE).timestamp()
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     root = Path(storage.root).resolve()
+    removed = _reconcile_exchanges(trip, root, cutoff, batch)
     directory = root / str(trip.pk) / "art"
     if (
         directory.is_symlink()
@@ -39,8 +84,7 @@ def reconcile_trip(trip, *, now=None, batch=DEFAULT_BATCH):
         or not directory.resolve().is_relative_to(root)
         or not directory.is_dir()
     ):
-        return 0
-    removed = 0
+        return removed
     with os.scandir(directory) as entries:
         for entry in entries:
             if removed >= batch:

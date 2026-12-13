@@ -489,7 +489,30 @@ def _current_local(trip, request, *, require_review):
     )
 
 
-def reuse_local(trip, request_id, *, expected_revision, target, acquisition):
+@transaction.atomic
+def pinned_cutout(trip, request_id, *, expected_revision, configuration):
+    """The immutable mask of an interrupted admission, not a new inference."""
+    request = _locked(trip, request_id, expected_revision)
+    if request.type != "V02" or request.status not in (RequestStatus.QUEUED, RequestStatus.FAILED):
+        return None
+    attempt = request.events.filter(after=RequestStatus.QUEUED).order_by("-sequence").first()
+    proof = None if attempt is None else verified.for_key(request, attempt.admitted_key)
+    if proof is None:
+        if attempt is not None:
+            raise verified.unavailable()
+        return None
+    if (
+        proof.configuration_hash != configuration
+        or proof.mask_data is None
+        or not 0 < len(proof.mask_data) <= verified.MAX_ART_BYTES
+        or hashlib.sha256(proof.mask_data).hexdigest() != proof.mask_hash
+        or proof.manifest.get("mask_hash") != proof.mask_hash
+    ):
+        raise verified.unavailable()
+    return proof
+
+
+def reuse_local(trip, request_id, *, expected_revision, target, configuration, acquisition):
     """Authenticate an already published result instead of republishing it."""
     _outermost()
     with transaction.atomic(durable=True), acquisition() as recheck:
@@ -498,8 +521,11 @@ def reuse_local(trip, request_id, *, expected_revision, target, acquisition):
             recheck()
             return None
         _, production = _current_local(trip, request, require_review=False)
-        if production["verification"]["manifest"]["target_pixels"] != list(target):
-            raise conflict("Different artwork dimensions require an owner-authorized replacement.")
+        if (
+            production["verification"]["manifest"]["target_pixels"] != list(target)
+            or production["configuration_hash"] != configuration
+        ):
+            raise conflict("Different artwork inputs require an owner-authorized replacement.")
         component = Component.objects.get(request=request)
         recheck()
         return component

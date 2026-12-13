@@ -12,12 +12,25 @@ from travelbook.jobs import services as jobs
 OPERATION = "artwork_local"
 
 
+def production_payload(trip, request_id, revision, target, *, model=None, backend=None):
+    """Build the trusted acquisition from its exact effective configuration."""
+    target = interface.validate_target(target)
+    return {
+        "request_id": str(UUID(str(request_id))),
+        "target_pixels": list(target),
+        "configuration_hash": verification.configuration_for(
+            trip, request_id, revision, target, model=model, backend=backend
+        ),
+    }
+
+
 def _input(job):
     payload = job.payload
     if (
         getattr(job, "operation", None) != OPERATION
         or not isinstance(payload, dict)
-        or set(payload) != {"request_id", "target_pixels"}
+        or set(payload) != {"request_id", "target_pixels", "configuration_hash"}
+        or not interface._sha(payload["configuration_hash"])
         or job.input_hash != jobs.input_hash(payload)
     ):
         raise conflict("The local artwork acquisition has different inputs.")
@@ -27,7 +40,21 @@ def _input(job):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
         raise conflict("The local artwork request identity is invalid.") from None
-    return request_id, interface.validate_target(payload["target_pixels"])
+    return (
+        request_id,
+        interface.validate_target(payload["target_pixels"]),
+        payload["configuration_hash"],
+    )
+
+
+def _requested(job, model, backend):
+    request_id, target, configuration = _input(job)
+    actual = verification.configuration_for(
+        job.trip, request_id, job.revision, target, model=model, backend=backend
+    )
+    if actual != configuration:
+        raise conflict("The local artwork effective configuration differs from the acquisition.")
+    return request_id, target, configuration
 
 
 def acquisition(job):
@@ -54,14 +81,19 @@ def acquisition(job):
 
 
 def prepare(job, *, model=None, backend=None):
-    request_id, target = _input(job)
-    return verification.prepare(
+    request_id, target, configuration = _requested(job, model, backend)
+    proposal = verification.prepare(
         job.trip, request_id, job.revision, target, model=model, backend=backend
     )
+    if proposal.configuration_hash != configuration:
+        raise conflict("The prepared artwork configuration differs from the acquisition.")
+    return proposal
 
 
 def admit(job, proposal, *, model=None, backend=None):
-    request_id, target = _input(job)
+    request_id, target, configuration = _requested(job, model, backend)
+    if not isinstance(proposal, verification.Proposal) or proposal.configuration_hash != configuration:
+        raise conflict("The proposed artwork configuration differs from the acquisition.")
     return lifecycle.admit_local(
         job.trip,
         request_id,
@@ -75,9 +107,12 @@ def admit(job, proposal, *, model=None, backend=None):
 
 
 def complete(job, proposal, attempt):
-    request_id, target = _input(job)
-    if proposal.manifest.get("target_pixels") != list(target):
-        raise conflict("The artwork dimensions differ from the acquisition.")
+    request_id, target, configuration = _input(job)
+    if (
+        proposal.manifest.get("target_pixels") != list(target)
+        or proposal.configuration_hash != configuration
+    ):
+        raise conflict("The artwork inputs differ from the acquisition.")
     # The producer is pinned by the independently reconstructed manifest.
     # Catalog also checks it against the locked persisted request.
     return lifecycle.complete(
@@ -95,20 +130,21 @@ def complete(job, proposal, attempt):
     )
 
 
-def _reuse(job):
-    request_id, target = _input(job)
+def _reuse(job, model, backend):
+    request_id, target, configuration = _requested(job, model, backend)
     return lifecycle.reuse_local(
         job.trip,
         request_id,
         expected_revision=job.revision,
         target=target,
+        configuration=configuration,
         acquisition=acquisition(job),
     )
 
 
 def produce(job, *, model=None, backend=None):
     """An identical redelivery returns the authenticated committed component."""
-    existing = _reuse(job)
+    existing = _reuse(job, model, backend)
     if existing is not None:
         return existing
     proposal = prepare(job, model=model, backend=backend)
@@ -120,7 +156,7 @@ def produce(job, *, model=None, backend=None):
             raise
         # A concurrent identical delivery may have won. Only current,
         # independently authenticated committed content may be returned.
-        existing = _reuse(job)
+        existing = _reuse(job, model, backend)
         if existing is None:
             raise
         return existing

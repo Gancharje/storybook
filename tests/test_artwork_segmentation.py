@@ -1,5 +1,6 @@
 """Synthetic segmentation masks: no model download, provider, or real media."""
 
+import multiprocessing
 import os
 import signal
 from dataclasses import replace
@@ -391,17 +392,21 @@ def test_real_sleeping_worker_is_killed_and_exchange_removed(
         created.append(Path(temporary.name))
         return temporary
 
+    class RecordingProcess:
+        # Keep the actual spawned process pickleable.
+        def __init__(self, process):
+            self.process = process
+
+        def __getattr__(self, name):
+            return getattr(self.process, name)
+
+        def close(self):
+            outcomes.append((self.process.exitcode, self.process.is_alive()))
+            self.process.close()
+
     class RecordingContext:
         def Process(self, **kwargs):
-            process = real_context.Process(**kwargs)
-            real_close = process.close
-
-            def close():
-                outcomes.append((process.exitcode, process.is_alive()))
-                real_close()
-
-            process.close = close
-            return process
+            return RecordingProcess(real_context.Process(**kwargs))
 
     monkeypatch.setattr(segmentation, "TemporaryDirectory", directory)
     monkeypatch.setattr(
@@ -416,3 +421,22 @@ def test_real_sleeping_worker_is_killed_and_exchange_removed(
     assert len(created) == 1
     assert not created[0].exists()
     assert list(exchange.iterdir()) == []
+
+
+def _hold_exchange(root, ready, release, finished):
+    with segmentation.exchange_lock(root):
+        ready.set()
+        assert release.wait(25)
+        assert (root / "source.png").read_bytes() == b"synthetic source"
+    finished.set()
+
+
+def abandon_exchange(directory, ready, release, finished):
+    # A real abrupt exit: neither the parent context nor its finalizers run.
+    with segmentation._private_exchange(directory) as root:
+        (root / "source.png").write_bytes(b"synthetic source")
+        child = multiprocessing.get_context("spawn").Process(
+            target=_hold_exchange, args=(root, ready, release, finished)
+        )
+        child.start()
+        os._exit(0 if ready.wait(15) else 1)

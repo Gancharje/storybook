@@ -922,7 +922,9 @@ def checked_hashes(
     return evidence.finish()
 
 
-def artifact_preparation_requirements(trip, request, *, graph=None, hashes=None):
+def artifact_preparation_requirements(
+    trip, request, *, graph=None, hashes=None, require_approval=True
+):
     """Read pre-existing semantic permissions, never mint production evidence.
 
     The legacy verified_artifact proof must authenticate the uploaded original
@@ -931,7 +933,8 @@ def artifact_preparation_requirements(trip, request, *, graph=None, hashes=None)
     permission nor a legibility assertion is derived from the image encoder.
     """
     _require(
-        request.type == "V12" and request.status in ("approved", "queued", "failed", "ready"),
+        request.type == "V12"
+        and (not require_approval or request.status in ("approved", "queued", "failed", "ready")),
         "A real artifact requires an admitted request.",
     )
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
@@ -980,7 +983,9 @@ def artifact_preparation_requirements(trip, request, *, graph=None, hashes=None)
     }
 
 
-def local_preparation_requirements(trip, request, *, hashes=None):
+def local_preparation_requirements(
+    trip, request, *, hashes=None, graph=None, require_approval=True
+):
     """Server-owned semantic and geometry inputs for the downstream verifier.
 
     Unknown protection means preserve the full original, not infer a subject.
@@ -993,10 +998,10 @@ def local_preparation_requirements(trip, request, *, hashes=None):
         "There is no local visual production capability.",
     )
     _require(
-        request.status in ("approved", "queued", "failed", "ready"),
+        not require_approval or request.status in ("approved", "queued", "failed", "ready"),
         "Local production requires an approved request.",
     )
-    graph = _graph_reader(trip)
+    graph = _graph_reader(trip) if graph is None else graph
     origin = "document" if request.type == "V12" else "photo_crop"
     if hashes is None:
         hashes = checked_hashes(trip, request, origin, graph=graph, local=True)
@@ -1053,7 +1058,9 @@ def local_preparation_requirements(trip, request, *, hashes=None):
             }
         )
     permissions = (
-        artifact_preparation_requirements(trip, request, graph=graph, hashes=hashes)
+        artifact_preparation_requirements(
+            trip, request, graph=graph, hashes=hashes, require_approval=require_approval
+        )
         if request.type == "V12"
         else None
     )
@@ -1105,7 +1112,21 @@ def reachability_diagnostics(trip, requests):
     for request in requests:
         for origin in capabilities.entries()[request.type].origins:
             try:
-                checked_hashes(trip, request, origin, graph=graph)
+                if (request.type, origin) in capabilities.LOCAL_ROUTES:
+                    requirements = local_preparation_requirements(
+                        trip, request, graph=graph, require_approval=False
+                    )
+                    if request.type == "V10":
+                        _require(
+                            requirements["bbox"] is not None
+                            and all(
+                                None not in item["protected_boxes"]
+                                for item in requirements["constraints"]
+                            ),
+                            "An anchored detail requires confirmed spatial evidence.",
+                        )
+                else:
+                    checked_hashes(trip, request, origin, graph=graph)
             except ApiError as error:
                 if error.code != "component_unavailable":
                     raise
