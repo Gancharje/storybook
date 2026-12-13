@@ -16,7 +16,7 @@ import json
 import re
 from uuid import UUID
 
-from travelbook.catalog import capabilities, lifecycle
+from travelbook.catalog import capabilities, lifecycle, verified
 from travelbook.catalog.corpus import payload_refs
 from travelbook.core.errors import ApiError, unprocessable
 from travelbook.core.refs import RESERVED, Ref, resolve
@@ -1250,13 +1250,25 @@ def reachability_diagnostics(trip, requests):
                     if request.type == "I05":
                         # Only an actual, immutable displayed placement may
                         # supply this prerequisite; a read cannot select one.
-                        lifecycle.current_production(
+                        _, production = lifecycle.current_production(
                             trip,
                             "request",
                             request.pk,
                             lambda row, route, data, **kw: checked_hashes(
                                 trip, row, route, graph=graph, data=data, **kw
                             ),
+                        )
+                        # current_production authenticates the immutable proof,
+                        # including the exact displayed crop, for reserved SVG
+                        # versions. A current legacy raster is not that proof.
+                        proof = production.get("verification", {})
+                        manifest = proof.get("manifest", {})
+                        _require(
+                            verified.graphics_version(production["production_version"])
+                            and production["origin"] == "diagram"
+                            and manifest.get("type") == "I05"
+                            and isinstance(manifest.get("displayed"), dict),
+                            "The callout requires a verified SVG displayed placement.",
                         )
                     else:
                         checked_hashes(trip, request, origin, graph=graph, local=True)
