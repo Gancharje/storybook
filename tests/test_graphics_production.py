@@ -1,8 +1,13 @@
 """Durable SVG production and populated migration reversal."""
 
+import json
+import os
+import re
 from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -10,6 +15,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.db import DatabaseError, transaction
 from django.utils import timezone
+from PIL import Image
 
 from tests.test_artwork_production import (
     approve,
@@ -22,6 +28,7 @@ from tests.test_artwork_production import (
 )
 from tests.test_catalog_lifecycle import png
 from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
+from tests.test_interview_kit import Book
 from tests.test_l5_manuscript import checkpointed
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
@@ -33,6 +40,7 @@ from tests.test_materialization_evidence import (
     make,
     ref,
     runs_the_handler,
+    verified_measurement,
 )
 from tests.test_materialization_evidence import (
     facts as facts,
@@ -44,7 +52,7 @@ from tests.test_materialization_evidence import (
     paid_calls_outside_a_transaction as paid_calls_outside_a_transaction,
 )
 from travelbook.artwork import recovery, services
-from travelbook.artwork.graphics import preparation
+from travelbook.artwork.graphics import decorations, identity, preparation, svg
 from travelbook.catalog import lifecycle, verified
 from travelbook.catalog.models import Component, ProductionRecord, ProductionVerification
 from travelbook.core.errors import ApiError
@@ -596,3 +604,293 @@ def test_legacy_callout_does_not_enable_svg_reachability(
     assert route["configured"] and not route["evidence_present"]
     assert not route["evidence_request_refs"]
     assert route["recorded_content"]["with_production_history"] == 1
+
+
+def test_generate_synthetic_graphics_examples(trip, tmp_path, monkeypatch):
+    """Export exact local production bytes, never stand-in infographic drawings."""
+    names = ("landscape.jpg", "portrait.png", "rotated.webp")
+    book = Book(trip).begin(None, *names)
+    memory = book.remember("A first measurement, then a second measurement.")
+    answer = memory.original_answer_refs[0]
+    scope = ref("topic", book.topics[0])
+    jpeg, png_ref, webp = book.uploads
+    rows = book.photos_of()
+    aliases = dict(zip(book.uploads, names, strict=True))
+    storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
+    fixture_dir = Path(__file__).parent / "fixtures" / "photos"
+
+    def request(kind, role, payload, *, subject=scope, sources=None):
+        return approve(
+            trip, make(book, kind, role, subject, scope, sources or [answer], payload)
+        )
+
+    def fact(predicate, value, subject=scope):
+        return claim(book, answer, subject, scope, predicate, value)
+
+    def verify(target, data):
+        return knowledge.append_evidence(
+            trip, source_ref=answer, target_ref=target,
+            original_text="A first measurement, then a second measurement.",
+            original_data=data, status=Evidence.Status.VERIFIED,
+            provenance_value={"producer": "host"},
+        )
+
+    rating_fact = fact("rating", 4)
+    rating_payload = {
+        "claim_ref": ref("claim", rating_fact), "label": "Synthetic rating",
+        "numeric_value": 4, "scale_min": 1, "scale_max": 5, "unit": "points",
+    }
+    verify(ref("claim", rating_fact), {
+        "kind": "rating", "predicate": "rating", "value": 4,
+        "label": "Synthetic rating", "scale_min": 1, "scale_max": 5, "unit": "points",
+    })
+    i01 = request("I01", "rating", rating_payload)
+    spicy = fact("sensory", "some_dishes_too_spicy")
+    verify(ref("claim", spicy), {
+        "kind": "pictogram", "predicate": "sensory", "value": spicy.value,
+        "icon_key": "spicy", "label": "Synthetic spicy",
+    })
+    i02 = request("I02", "sensory", {
+        "claim_ref": ref("claim", spicy), "icon_key": "spicy", "label": "Synthetic spicy",
+    })
+    favorite = fact("favorite", True)
+    verify(ref("claim", favorite), {
+        "kind": "favorite", "predicate": "favorite", "value": True, "label": "Synthetic favorite",
+    })
+    i03 = request("I03", "favorite", {
+        "claim_ref": ref("claim", favorite), "label": "Synthetic favorite",
+    })
+    duration = fact("duration", 3)
+    verified_measurement(book, answer, duration, label="Synthetic walk")
+    i04 = request("I04", "number", {
+        "claim_ref": ref("claim", duration), "value": 3, "unit": "min", "label": "Synthetic walk",
+    })
+
+    obj = ObjectCandidate.objects.filter(trip=trip, asset_ref=jpeg).first()
+    subject = ref("object", obj)
+    detail = fact("detail", "Synthetic detail", subject)
+    i05 = request("I05", "callout", {
+        "subject_ref": subject, "claim_ref": ref("claim", detail), "text": detail.value,
+    }, subject=subject)
+    i06 = request("I06", "palette", {"asset_ids": book.uploads, "count": 3}, sources=book.uploads)
+    items = []
+    for label, value in (("A", -2), ("B", 0), ("C", 2)):
+        measured = fact("height", value)
+        verified_measurement(book, answer, measured, label=label, unit="m", basis="height")
+        items.append({"label": label, "value": value, "claim_ref": ref("claim", measured)})
+    i07 = request("I07", "chart", {"unit": "m", "period": "morning", "items": items})
+    steps = [
+        {"label": label, "claim_ref": ref("claim", fact("action", label))}
+        for label in ("First", "Second")
+    ]
+    order = fact("process_steps", [step["label"] for step in steps])
+    i08 = request("I08", "process", {"steps": steps}, sources=[answer, ref("claim", order)])
+    items = []
+    for asset, label in ((jpeg, "Quiet"), (png_ref, "Busy")):
+        compared = fact("atmosphere", label, asset)
+        verify(ref("claim", compared), {
+            "kind": "comparison", "predicate": "atmosphere", "value": label,
+            "label": label, "basis": "atmosphere", "unit": None,
+        })
+        items.append({"label": label, "value": label, "claim_ref": ref("claim", compared)})
+    i09 = request("I09", "comparison", {"basis": "atmosphere", "unit": None, "items": items})
+
+    one, two = fact("place", "One"), fact("place", "Two")
+    nodes = [
+        {"id": "a", "label": "One", "source_refs": [ref("claim", one)]},
+        {"id": "b", "label": "Two", "source_refs": [ref("claim", two)]},
+    ]
+    v11 = request("V11", "map", {
+        "schematic": True, "nodes": nodes,
+        "edges": [{"a": "a", "b": "b", "relation": "route", "source_refs": [answer]}],
+    })
+    verify(ref("request", v11), {
+        "kind": "schematic_relation", "a": ref("claim", one), "b": ref("claim", two),
+        "relation": "route",
+    })
+    v11_text = request("V11", "map", {"schematic": True, "nodes": nodes, "edges": []})
+    photos = [
+        (label, asset, approve(
+            trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset})
+        ))
+        for label, asset in (("jpeg", jpeg), ("png", png_ref), ("webp", webp))
+    ]
+
+    def never(*args, **kwargs):
+        pytest.fail("The synthetic graphics examples invoked a gateway")
+
+    monkeypatch.setattr(runtime, "default_completer", never)
+    monkeypatch.setattr(transport.RunwareTransport, "complete", never)
+    monkeypatch.setattr(transport.FixtureTransport, "complete", never)
+    models = (ModelCall, BudgetLedger, CallPlace, BudgetDecision, Evidence)
+    before = [list(table.objects.order_by("pk").values()) for table in models]
+    generation = trip_corpus.generation(trip)
+    inputs = []
+    for asset, name in aliases.items():
+        row = rows[asset]
+        with storage.open(row.original_key) as original:
+            data = original.read()
+        assert data == (fixture_dir / name).read_bytes()
+        assert sha256(data).hexdigest() == row.content_hash
+        with Image.open(BytesIO(data)) as original:
+            source_format = original.format
+        with storage.open(row.proxy_key) as proxy:
+            proxy_hash = sha256(proxy.read()).hexdigest()
+        inputs.append({
+            "fixture": f"tests/fixtures/photos/{name}", "format": source_format,
+            "original_hash": row.content_hash, "proxy_hash": proxy_hash,
+            "oriented_size": [row.width, row.height],
+        })
+    assert {item["format"] for item in inputs} == {"JPEG", "PNG", "WEBP"}
+
+    # Public aliases preserve the graph of synthetic references without
+    # exporting private keys, trip/owner/database IDs or raw evidence rows.
+    public_refs = {asset: f"fixture:{name}" for asset, name in aliases.items()}
+    uuid_pattern = re.compile(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I
+    )
+
+    def public(value):
+        if isinstance(value, dict):
+            return {public(key): public(item) for key, item in value.items()}
+        if isinstance(value, (tuple, list)):
+            return [public(item) for item in value]
+        if isinstance(value, str) and uuid_pattern.search(value):
+            if value not in public_refs:
+                public_refs[value] = f"synthetic-ref-{len(public_refs) + 1}"
+            return public_refs[value]
+        return value
+
+    directory = tmp_path / "pr-21-examples"
+    if os.environ.get("TRAVELBOOK_EXPORT_PR21_EXAMPLES") == "1":
+        directory = Path(__file__).resolve().parents[1] / "var" / "pr-21-examples"
+    directory.mkdir(parents=True, exist_ok=True)
+    exported = set()
+
+    def save(label, manifest, data=None, suffix=None):
+        basename = f"synthetic-{label}"
+        if data is not None:
+            output = f"{basename}.{suffix}"
+            assert sha256(data).hexdigest() == manifest["output_hash"]
+            (directory / output).write_bytes(data)
+            assert sha256((directory / output).read_bytes()).hexdigest() == manifest["output_hash"]
+            manifest = manifest | {"output": output}
+            exported.add(output)
+        else:
+            manifest = manifest | {"output": None}
+        sanitized = public({"label": "SYNTHETIC TEST ONLY", **manifest})
+        encoded = json.dumps(sanitized, indent=2, sort_keys=True) + "\n"
+        assert not uuid_pattern.search(encoded)
+        assert not any(
+            row.original_key in encoded or row.proxy_key in encoded for row in rows.values()
+        )
+        name = f"{basename}.json"
+        (directory / name).write_text(encoded, encoding="utf-8", newline="\n")
+        assert json.loads((directory / name).read_text(encoding="utf-8")) == sanitized
+        exported.add(name)
+
+    def publish(label, row, size, displayed=None):
+        if displayed is None:
+            job = acquire(trip, row, size)
+        else:
+            payload = services.production_payload(
+                trip, row.pk, trip.current_revision, size, displayed=displayed,
+            )
+            acquisition = Job.objects.create(
+                trip=trip, revision=trip.current_revision, operation=services.OPERATION,
+                input_hash=jobs.input_hash(payload), config_version="synthetic",
+                payload=payload, max_attempts=3,
+            )
+            job = runner.claim(acquisition.pk, "artwork-test")
+            assert job is not None
+        component = services.produce(job)
+        proof = record(job)
+        with storage.open(component.file_key) as output:
+            data = output.read()
+        assert sha256(data).hexdigest() == component.content_hash == proof.output_hash
+        assert proof.configuration_hash == job.payload["configuration_hash"]
+        assert proof.corpus_generation == generation
+        assert current(job, review=False)[1]["content_hash"] == proof.output_hash
+        assert services.produce(job).pk == component.pk
+        manifest = proof.manifest
+        assert manifest["type"] == row.type
+        assert manifest["target_pixels"] == list(size)
+        assert proof.source_hashes == manifest["sources"]
+        if component.origin == "diagram":
+            assert component.file_key.endswith(".svg")
+            graphic = manifest["graphic"]
+            assert svg.validate(data)
+            assert graphic["configuration_hash"] == identity.configuration_hash(graphic)
+            assert graphic["output_hash"] == proof.output_hash
+            suffix = "svg"
+        else:
+            with Image.open(BytesIO(data)) as rendered:
+                assert rendered.format == "PNG" and rendered.size == size
+            suffix = "png"
+        save(label, {
+            "type": row.type, "origin": component.origin,
+            "request": ref("request", row), "component": ref("component", component),
+            "payload": row.payload, "fixture_inputs": inputs,
+            "output_hash": proof.output_hash, "configuration_hash": proof.configuration_hash,
+            "production_version": proof.production_version, "verifier_version": proof.verifier_version,
+            "request_digest": proof.request_digest, "semantic_hash": proof.semantic_hash,
+            "manifest_digest": identity.digest(manifest), "transformation": manifest,
+        }, data, suffix)
+        return component
+
+    displayed = None
+    for label, asset, row in photos:
+        w, h = rows[asset].width, rows[asset].height
+        component = publish(f"source-{label}", row, (w, h))
+        if asset == jpeg:
+            history = ProductionRecord.objects.get(component=component)
+            scale = 80000 // max(w, h)
+            assert scale > 0
+            rect = [0, 0, w * scale, h * scale]
+            displayed = {
+                "component_ref": ref("component", component), "cache_key": history.cache_key,
+                "content_hash": component.content_hash, "rect_um": rect, "clip_um": rect,
+            }
+    assert displayed is not None
+    for label, row, size in (
+        ("i01", i01, (1654, 720)), ("i02", i02, (1200, 720)),
+        ("i03", i03, (1200, 720)), ("i05", i05, (1200, 1200)),
+        ("i06", i06, (1200, 360)), ("i07-signed", i07, (1920, 1200)),
+        ("i08", i08, (1200, 720)), ("i09-qualitative", i09, (1200, 720)),
+        ("v11", v11, (1654, 945)),
+    ):
+        publish(label, row, size, displayed if row.type == "I05" else None)
+
+    with pytest.raises(ApiError, match="measurement period") as missing:
+        preparation.prepare(trip, i04.pk, trip.current_revision)
+    assert missing.value.code == "component_unavailable"
+    assert not Component.objects.filter(request=i04).exists()
+    save("i04-unavailable", {
+        "type": "I04", "status": "unavailable", "fallback": "T05",
+        "payload": i04.payload, "request": ref("request", i04),
+        "reason": missing.value.message, "fixture_inputs": inputs,
+        "measurement_evidence": {"value": 3, "unit": "min", "period": "morning", "basis": "duration"},
+        "rule": "R21-1: frozen payload lacks period/basis; no default",
+    })
+    fallback = preparation.prepare(trip, v11_text.pk, trip.current_revision, width=140, height=80)
+    assert fallback.data is None and fallback.fallback == "text"
+    assert fallback.manifest["place_names"] == ["One", "Two"]
+    assert not Component.objects.filter(request=v11_text).exists()
+    save("v11-text", {
+        "type": "V11", "status": "unavailable", "fallback": fallback.fallback,
+        "payload": v11_text.payload, "request": ref("request", v11_text),
+        "authenticated_place_names": fallback.manifest["place_names"], "fixture_inputs": inputs,
+    })
+    stamp = decorations.prepare("pr21-decor-proof", "base", "stamp")
+    assert decorations.reconstruct("pr21-decor-proof", "base", "stamp", stamp) == stamp
+    assert stamp.placement.kind == "D05"
+    assert svg.validate(stamp.data)
+    save("d05", {
+        "type": "D05", "proof_only": True, "not_selectable": True,
+        "output_hash": stamp.verification.manifest["output_hash"],
+        "transformation": stamp.verification.manifest,
+    }, stamp.data, "svg")
+    assert len(exported) == 28
+    assert exported <= {path.name for path in directory.iterdir()}
+    assert [list(table.objects.order_by("pk").values()) for table in models] == before
+    assert trip_corpus.generation(trip) == generation
