@@ -88,8 +88,15 @@ def _strings(node):
 
 def _compose(left, right):
     a, b, c, d, e, f = left
-    g, h, i, j, k, l = right
-    return (a*g+c*h, b*g+d*h, a*i+c*j, b*i+d*j, a*k+c*l+e, b*k+d*l+f)
+    g, h, i, j, k, m = right
+    return (
+        a * g + c * h,
+        b * g + d * h,
+        a * i + c * j,
+        b * i + d * j,
+        a * k + c * m + e,
+        b * k + d * m + f,
+    )
 
 
 def _positioned_strings(node, transform=(1, 0, 0, 1, 0, 0)):
@@ -103,7 +110,7 @@ def _positioned_strings(node, transform=(1, 0, 0, 1, 0, 0)):
 
 def _point(matrix, x, y):
     a, b, c, d, e, f = matrix
-    return (a*x+c*y+e, b*x+d*y+f)
+    return (a * x + c * y + e, b * x + d * y + f)
 
 
 def _check_geometry(run, matrix, x, y, height, size, measured, ascent, descent):
@@ -111,10 +118,9 @@ def _check_geometry(run, matrix, x, y, height, size, measured, ascent, descent):
     # advance and vertical font scale in physical PDF points, not just the
     # original SVG coordinates. No rotation, reflection or displacement.
     a, b, c, d, _, _ = matrix
-    expected = (PT_PER_MM, 0, 0, PT_PER_MM,
-                x*PT_PER_MM, (height-y)*PT_PER_MM)
+    expected = (PT_PER_MM, 0, 0, PT_PER_MM, x * PT_PER_MM, (height - y) * PT_PER_MM)
     actual = (a, b, c, d, *_point(matrix, run.x, run.y))
-    if any(not isfinite(v) or abs(v-w) > 0.02 for v, w in zip(actual, expected, strict=True)):
+    if any(not isfinite(v) or abs(v - w) > 0.02 for v, w in zip(actual, expected, strict=True)):
         raise svg.GraphicUnavailable("Converted text geometry differs.")
     left, bottom = _point(matrix, run.x, run.y + descent)
     right, top = _point(matrix, run.x + measured, run.y + ascent)
@@ -138,8 +144,15 @@ def _check_glyphs(textpage, expected):
             raise svg.GraphicUnavailable("Proof lost glyphs.")
         left, bottom, right, top = box
         x0, y0, x1, y1 = bounds
-        if (not all(isfinite(v) for v in box) or right < left or top < bottom
-                or left < x0-1.5 or right > x1+1.5 or bottom < y0-1.5 or top > y1+1.5):
+        if (
+            not all(isfinite(v) for v in box)
+            or right < left
+            or top < bottom
+            or left < x0 - 1.5
+            or right > x1 + 1.5
+            or bottom < y0 - 1.5
+            or top > y1 + 1.5
+        ):
             raise svg.GraphicUnavailable("Rendered glyph geometry differs.")
 
 
@@ -201,9 +214,14 @@ def proof(data, manifest):
                 try:
                     image = bitmap.to_pil().convert("RGB")
                     for _, (left, bottom, right, top) in positioned:
-                        region = image.crop((max(0, floor(left)), max(0, floor(height*PT_PER_MM-top)),
-                                             min(image.width, ceil(right)),
-                                             min(image.height, ceil(height*PT_PER_MM-bottom))))
+                        region = image.crop(
+                            (
+                                max(0, floor(left)),
+                                max(0, floor(height * PT_PER_MM - top)),
+                                min(image.width, ceil(right)),
+                                min(image.height, ceil(height * PT_PER_MM - bottom)),
+                            )
+                        )
                         if region.getextrema() == ((255, 255),) * 3:
                             raise svg.GraphicUnavailable("Blank rendered text region.")
                 finally:

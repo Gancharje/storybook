@@ -15,6 +15,9 @@ def prepare(trip, request_id, revision, *, width=100, height=40):
         width=width,
         height=height,
         evidence_hashes=inputs["evidence_hashes"],
-        request_binding={"request_id": str(request_id), "revision": revision,
-                         "trip_id": str(trip.pk)},
+        request_binding={
+            "request_id": str(request_id),
+            "revision": revision,
+            "trip_id": str(trip.pk),
+        },
     )

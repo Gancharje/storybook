@@ -235,13 +235,22 @@ def test_converted_text_displacement_is_refused(monkeypatch, shift):
 
 
 def test_effective_identity_changes_and_refuses_reuse(monkeypatch):
-    payload = {"label": "Good", "numeric_value": None,
-               "scale_min": None, "scale_max": None, "unit": None}
+    payload = {
+        "label": "Good",
+        "numeric_value": None,
+        "scale_min": None,
+        "scale_max": None,
+        "unit": None,
+    }
     evidence = {"claim:synthetic": "a" * 64}
 
     def render(**changes):
-        args = {"predicate": "rating", "value": "Good", "confirmed": True,
-                "evidence_hashes": evidence} | changes
+        args = {
+            "predicate": "rating",
+            "value": "Good",
+            "confirmed": True,
+            "evidence_hashes": evidence,
+        } | changes
         return ratings.render("I01", payload, **args)
 
     original = render()

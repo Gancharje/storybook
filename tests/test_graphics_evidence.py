@@ -33,21 +33,36 @@ pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 def test_rating_preparation_cannot_replace_the_confirmed_value(facts, substitution):
     book, answer, scope = facts
     record = claim(book, answer, scope, scope, "rating", 4)
-    payload = {"claim_ref": ref("claim", record), "label": "Rating",
-               "numeric_value": 4, "scale_min": 1, "scale_max": 5, "unit": "points"}
+    payload = {
+        "claim_ref": ref("claim", record),
+        "label": "Rating",
+        "numeric_value": 4,
+        "scale_min": 1,
+        "scale_max": 5,
+        "unit": "points",
+    }
     request = make(book, "I01", "rating", scope, scope, [answer], payload | substitution)
     revision = book.trip.current_revision
     lifecycle.transition(book.trip, request.pk, "approved", expected_revision=revision)
     request.refresh_from_db()
     assert request.status == "approved"
     services.append_evidence(
-        book.trip, source_ref=answer, target_ref=ref("claim", record),
-        original_data={"kind": "rating", "predicate": "rating", "value": 4,
-                       "label": "Rating", "scale_min": 1, "scale_max": 5, "unit": "points"},
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        book.trip,
+        source_ref=answer,
+        target_ref=ref("claim", record),
+        original_data={
+            "kind": "rating",
+            "predicate": "rating",
+            "value": 4,
+            "label": "Rating",
+            "scale_min": 1,
+            "scale_max": 5,
+            "unit": "points",
+        },
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
-    assert ratings.render("I01", request.payload, predicate="rating", value=4,
-                          confirmed=True).data
+    assert ratings.render("I01", request.payload, predicate="rating", value=4, confirmed=True).data
     with pytest.raises(ApiError, match="verified evidence does not match") as caught:
         preparation.prepare(book.trip, request.pk, revision)
     assert caught.value.code == "component_unavailable"
@@ -80,9 +95,12 @@ def test_rating_preparation_binds_current_evidence(facts):
     assert result.data and b"Good" in result.data
     assert ref("claim", record) in result.manifest["evidence_hashes"]
     services.append_evidence(
-        book.trip, source_ref=answer, target_ref=ref("claim", record),
+        book.trip,
+        source_ref=answer,
+        target_ref=ref("claim", record),
         original_text="A first measurement, then a second measurement.",
-        status=Evidence.Status.VERIFIED, provenance_value={"producer": "host"},
+        status=Evidence.Status.VERIFIED,
+        provenance_value={"producer": "host"},
     )
     changed = preparation.prepare(book.trip, request.pk, revision)
     assert changed.data == result.data

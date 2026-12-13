@@ -29,8 +29,18 @@ def _finite(value):
     return type(value) in (float, int) and abs(value) <= 10**12 and math.isfinite(value)
 
 
-def render(kind, payload, *, predicate, value, confirmed, width=100, height=40,
-           evidence_hashes=None, request_binding=None):
+def render(
+    kind,
+    payload,
+    *,
+    predicate,
+    value,
+    confirmed,
+    width=100,
+    height=40,
+    evidence_hashes=None,
+    request_binding=None,
+):
     """Pure renderer of already authenticated claims, not an admission API.
 
     Knowledge must authenticate exact scale, label and claim proof before
@@ -93,8 +103,12 @@ def render(kind, payload, *, predicate, value, confirmed, width=100, height=40,
         "evidence_hashes": dict(evidence_hashes or {}),
         "request_binding": dict(request_binding or {}),
         "library_versions": identity.library_versions(),
-        "renderer_options": {"serialization": "closed-xml-v1", "proof_scale": 1,
-                             "claim_predicate": predicate, "claim_value": value},
+        "renderer_options": {
+            "serialization": "closed-xml-v1",
+            "proof_scale": 1,
+            "claim_predicate": predicate,
+            "claim_value": value,
+        },
         "output_hash": sha256(data).hexdigest(),
     }
     manifest["configuration_hash"] = identity.configuration_hash(manifest)
