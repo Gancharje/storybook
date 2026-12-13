@@ -64,7 +64,7 @@ Heads and states as they stood when each row was last written — the lanes of t
 
 | Module | Branch, pull request | State | Waits for |
 |---|---|---|---|
-| PR-19 historical implementation (parked) | `tb/pr-19-component-lifecycle`, https://github.com/Gancharje/storybook/pull/9 | historical lane only; not evidence for active PR #56 | superseded by active PR-19 integration |
+| PR-19 historical implementation (parked) | `tb/pr-19-component-lifecycle`, https://github.com/Gancharje/storybook/pull/9 | historical lane only; not evidence for merged PR #56 | superseded by the merged PR-19 integration |
 | PR-20 Artifact production | `tb/pr-20-artifact-production-v2`, [#57](https://github.com/Gancharje/storybook/pull/57), draft | A–D closed by both reviewers; implementation `ad719011`, CI 49086020062 green; E examples and records | generated examples, final records review, exact-head CI and Lead merge |
 | PR-20 historical implementation (parked) | `tb/pr-20-artifact-production`, https://github.com/Gancharje/storybook/pull/38 | historical lane only | superseded by PR #57 |
 | PR-21 Information graphics and decor | `tb/pr-21-info-graphics`, https://github.com/Gancharje/storybook/pull/41 | implemented; six reviews (the sixth: no high, one medium, five low); the seventh round runs — the production measure goes through ReportLab's own metrics of the pinned fonts, with no new runtime dependency | its order after PR-20 |
