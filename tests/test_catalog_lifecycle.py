@@ -526,7 +526,7 @@ def test_legacy_queued_recovery_without_fabricated_admission(trip):
         call_command("migrate", "catalog", "0002_lifecycle", verbosity=0)
         request = request_of(trip, status="queued")
     finally:
-        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
+        call_command("migrate", "catalog", verbosity=0)
     request.refresh_from_db()
     assert request.status == "queued" and not request.events.exists()
     assert not ProductionRecord.objects.filter(component__request=request).exists()

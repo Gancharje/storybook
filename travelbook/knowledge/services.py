@@ -1010,10 +1010,10 @@ def create_request(
 
 # The catalog owns lifecycle and asks this owner to authenticate evidence
 # under the same lock at both queue admission and publication.
-def _materialization_evidence(trip, request, origin, *, data=None):
+def _materialization_evidence(trip, request, origin, *, data=None, local=False):
     from travelbook.knowledge.materialization import checked_hashes
 
-    return checked_hashes(trip, request, origin, data=data)
+    return checked_hashes(trip, request, origin, data=data, local=local)
 
 
 @transaction.atomic
@@ -1043,6 +1043,19 @@ def artifact_preparation_requirements(trip, request_id, *, expected_revision):
     if request is None:
         raise not_found()
     return read(trip, request)
+
+
+@transaction.atomic
+def local_preparation_requirements(trip, request_id, *, expected_revision, hashes=None):
+    """The knowledge owner's current source/geometry contract, not output proof."""
+    from travelbook.core.errors import not_found
+    from travelbook.knowledge.materialization import local_preparation_requirements as read
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    request = catalog.request_for_materialization(trip, request_id, revision)
+    if request is None:
+        raise not_found()
+    return read(trip, request, hashes=hashes)
 
 
 def ref_of(request: ComponentRequest) -> Ref:

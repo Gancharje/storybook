@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 from io import BytesIO
 
 from django.conf import settings
 from django.db import connection, transaction
 from PIL import Image, UnidentifiedImageError
 
-from travelbook.catalog import capabilities, services
+from travelbook.catalog import capabilities, services, verified
 from travelbook.catalog.models import (
     Component,
     ComponentRequest,
@@ -56,10 +57,10 @@ def register_evidence_owner(check):
     _evidence_owner = check
 
 
-def _authenticate_evidence(trip, request, origin, supplied_hashes, *, data=None):
+def _authenticate_evidence(trip, request, origin, supplied_hashes, *, data=None, local=False):
     if _evidence_owner is None:
         raise conflict("The materialization evidence owner is unavailable.")
-    actual = _evidence_owner(trip, request, origin, data=data)
+    actual = _evidence_owner(trip, request, origin, data=data, **({"local": True} if local else {}))
     if actual != supplied_hashes:
         raise conflict("Production evidence no longer matches the admitted identity.")
 
@@ -140,6 +141,8 @@ def transition(
             "evidence_hashes",
         }:
             raise conflict("Queue admission requires the complete production input.")
+        if verified.local_version(production_inputs["production_version"]):
+            raise conflict("Local artwork requires fenced downstream verification.")
         _authenticate_evidence(
             trip, request, production_inputs["origin"], production_inputs["evidence_hashes"]
         )
@@ -263,7 +266,7 @@ def _identity(trip, request, origin, production_version, configuration_hash, evi
     )
 
 
-def current_production(trip, kind, ident, authenticate):
+def current_production(trip, kind, ident, authenticate, *, require_review=True):
     """Authenticate actual content and its CURRENT identity through the evidence owner.
 
     Internal read under the caller's trip lock. The callback validates the
@@ -322,6 +325,12 @@ def current_production(trip, kind, ident, authenticate):
         or component.provenance.get("producer") != request.producer
     ):
         raise unavailable()
+    local_production = verified.local_version(record.production_version)
+    proof = verified.for_key(request, record.cache_key) if local_production else None
+    if local_production and (proof is None or (
+        request.type == "V02" and require_review and component.review_status != ReviewStatus.ACCEPTED
+    )):
+        raise unavailable()
     if component.origin == Origin.TEXT:
         data = component.text
         if (
@@ -336,15 +345,25 @@ def current_production(trip, kind, ident, authenticate):
             if not key_belongs_to(key, trip.pk) or parse_key(key)[1] != "art":
                 raise unavailable()
             with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as stored:
-                data = stored.read()
+                data = stored.read(verified.MAX_ART_BYTES + 1) if local_production else stored.read()
             if hashlib.sha256(data).hexdigest() != component.content_hash:
                 raise unavailable()
-            _, geometry = _measure(data, request.type)
-            if geometry != component.geometry:
-                raise unavailable()
+            if not local_production:
+                _, geometry = _measure(data, request.type)
+                if geometry != component.geometry:
+                    raise unavailable()
         except (OSError, InvalidKey, ApiError) as error:
             raise unavailable() from error
-    hashes = authenticate(request, component.origin, data)
+    hashes = authenticate(
+        request, component.origin, data, **({"local": True} if local_production else {})
+    )
+    if local_production:
+        geometry = verified.authenticate(
+            trip, request, proof, component.origin, record.production_version,
+            record.configuration_hash, hashes, data,
+        )
+        if geometry != component.geometry:
+            raise unavailable()
     try:
         current_key = _identity(
             trip,
@@ -366,7 +385,118 @@ def current_production(trip, kind, ident, authenticate):
         "cache_key": record.cache_key,
         "production_version": record.production_version,
         "configuration_hash": record.configuration_hash,
+        **({"verification": {
+            "output_hash": proof.output_hash, "manifest": proof.manifest,
+            "mask_hash": proof.mask_hash, "verifier_version": proof.verifier_version,
+        }} if local_production else {}),
     }
+
+
+def _outermost():
+    if connection.in_atomic_block or not connection.get_autocommit():
+        raise conflict("Component publication cannot run inside an outer transaction.")
+
+
+def admit_local(trip, request_id, *, expected_revision, target, proposal, acquisition,
+                model=None, backend=None):
+    """Independently reconstruct before the transaction; then fence admission.
+
+    acquisition is an internal trusted context factory. Its entry locks trip
+    then job; its yielded recheck runs before the durable commit.
+    """
+    _outermost()
+    proposal = verified.reconstruct(trip, request_id, expected_revision, target, proposal,
+                                   model=model, backend=backend)
+    with transaction.atomic(durable=True), acquisition() as recheck:
+        request = _locked(trip, request_id, expected_revision)
+        if (
+            request.activation is not None
+            or request.status not in (RequestStatus.APPROVED, RequestStatus.QUEUED, RequestStatus.FAILED)
+            or Replacement.objects.filter(predecessor=request).exists()
+            or Component.objects.filter(request=request).exists()
+            or not capabilities.allows_origin(request.type, proposal.origin)
+        ):
+            raise conflict("The local artwork request cannot be admitted.")
+        _authenticate_evidence(trip, request, proposal.origin, proposal.evidence_hashes, local=True)
+        key = _identity(trip, request, proposal.origin, proposal.production_version,
+                        proposal.configuration_hash, proposal.evidence_hashes)
+        if request.status == RequestStatus.QUEUED:
+            attempt = _last(request)
+            if attempt is None or attempt.admitted_key != key or verified.for_key(request, key) is None:
+                raise conflict("The current queued verification differs or is missing.")
+        else:
+            attempt = _move(trip, request, RequestStatus.QUEUED, admitted_key=key)
+        proof = verified.persist(request, key, proposal)
+        verified.authenticate(trip, request, proof, proposal.origin, proposal.production_version,
+                              proposal.configuration_hash, proposal.evidence_hashes, proposal.data)
+        recheck()
+        return attempt
+
+
+def _current_local(trip, request, *, require_review):
+    if _evidence_owner is None:
+        raise verified.unavailable()
+
+    def authenticate(request, origin, data, *, local=False):
+        if not local:
+            raise verified.unavailable()
+        return _evidence_owner(trip, request, origin, data=data, local=True)
+
+    return current_production(trip, "request", request.pk, authenticate,
+                              require_review=require_review)
+
+
+def reuse_local(trip, request_id, *, expected_revision, target, acquisition):
+    """Authenticate an already published result instead of republishing it."""
+    _outermost()
+    with transaction.atomic(durable=True), acquisition() as recheck:
+        request = _locked(trip, request_id, expected_revision)
+        if request.status != RequestStatus.READY:
+            recheck()
+            return None
+        _, production = _current_local(trip, request, require_review=False)
+        if production["verification"]["manifest"]["target_pixels"] != list(target):
+            raise conflict("Different artwork dimensions require an owner-authorized replacement.")
+        component = Component.objects.get(request=request)
+        recheck()
+        return component
+
+
+@transaction.atomic
+def review_mask(user, trip_id, request_id):
+    """Private review retrieval; never return a mask from a different trip."""
+    trip = trips.get_trip(user, trip_id)
+    request = _locked(trip, request_id, None)
+    if request.type != "V02":
+        raise verified.unavailable()
+    _, production = _current_local(trip, request, require_review=False)
+    proof = verified.for_key(request, production["cache_key"])
+    return bytes(proof.mask_data)
+
+
+@transaction.atomic
+def review_cutout(user, trip_id, request_id, *, expected_revision, mask_hash, accepted):
+    """An explicit owner review of this exact mask, independent of production."""
+    trip = trips.get_trip(user, trip_id)
+    request = _locked(trip, request_id, expected_revision)
+    if request.type != "V02" or type(accepted) is not bool:
+        raise verified.unavailable()
+    _, production = _current_local(trip, request, require_review=False)
+    if production["verification"]["mask_hash"] != mask_hash:
+        raise conflict("The reviewed mask differs from the stored verification.")
+    component = Component.objects.select_for_update().get(request=request)
+    if component.review_status != ReviewStatus.PENDING:
+        raise conflict("This cutout already has a review decision.")
+    component.review_status = ReviewStatus.ACCEPTED if accepted else ReviewStatus.REJECTED
+    component.save(update_fields=["review_status", "updated_at"])
+    return component
+
+
+def referenced_art_keys(trip):
+    """All committed keys, including historical/excluded/inactive components."""
+    return set(Component.objects.filter(request__trip=trip).exclude(file_key="").values_list(
+        "file_key", flat=True
+    ))
 
 
 def complete(
@@ -381,6 +511,7 @@ def complete(
     configuration_hash,
     evidence_hashes,
     provenance_value,
+    acquisition=None,
 ):
     """Validate actual bytes/text and publish once; review is independently pending.
 
@@ -391,10 +522,15 @@ def complete(
     """
     if connection.in_atomic_block or not connection.get_autocommit():
         raise conflict("Component completion cannot run inside an outer transaction.")
+    local_production = verified.local_version(production_version)
+    if local_production and acquisition is None:
+        raise conflict("Local artwork completion requires a live acquisition.")
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     written = None
     try:
-        with transaction.atomic(durable=True):
+        with transaction.atomic(durable=True), (
+            acquisition() if acquisition is not None else nullcontext(None)
+        ) as recheck:
             request = _locked(trip, request_id, expected_revision)
             attempt = _queued(request, attempt_id)
             if request.activation is not None or not capabilities.allows_origin(
@@ -410,7 +546,10 @@ def complete(
                 or provenance_value.get("producer") != request.producer
             ):
                 raise _invalid()
-            _authenticate_evidence(trip, request, origin, evidence_hashes, data=data)
+            if local_production:
+                _authenticate_evidence(trip, request, origin, evidence_hashes, data=data, local=True)
+            else:
+                _authenticate_evidence(trip, request, origin, evidence_hashes, data=data)
             try:
                 current_key = _identity(
                     trip, request, origin, production_version, configuration_hash, evidence_hashes
@@ -422,7 +561,13 @@ def complete(
             if not attempt.admitted_key or current_key != attempt.admitted_key:
                 raise conflict("Production input no longer matches the admitted identity.")
             key = attempt.admitted_key
+            proof = verified.for_key(request, key) if local_production else None
+            if local_production:
+                geometry = verified.authenticate(trip, request, proof, origin, production_version,
+                                                 configuration_hash, evidence_hashes, data)
             existing = Component.objects.select_for_update().filter(request=request).first()
+            if local_production and existing is not None:
+                raise conflict("Existing immutable artwork requires authenticated reuse or replacement.")
             if origin == Origin.TEXT:
                 if services.text_problems(data) or data != request.payload.get("text"):
                     raise _invalid()
@@ -451,7 +596,10 @@ def complete(
                         review_status=ReviewStatus.PENDING,
                     )
             else:
-                suffix, geometry = _measure(data, request.type)
+                if local_production:
+                    suffix = "png"
+                else:
+                    suffix, geometry = _measure(data, request.type)
                 digest = hashlib.sha256(data).hexdigest()
                 if existing is not None:
                     if (
@@ -490,8 +638,13 @@ def complete(
                 configuration_hash=configuration_hash,
             )
             _move(trip, request, RequestStatus.READY, attempt=attempt)
+            if recheck is not None:
+                recheck()
             return component
     except Exception:
-        if written is not None:
+        # A local publication may have an ambiguous database commit outcome.
+        # Leave its unique file for the trip-fenced orphan reconciler rather
+        # than deleting a possibly committed artifact outside that fence.
+        if written is not None and not local_production:
             storage.delete(written)
         raise

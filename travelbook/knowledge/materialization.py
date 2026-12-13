@@ -132,7 +132,7 @@ class _Evidence:
     def _production(self, ident):
         ref = Ref.parse(ident)
 
-        def authenticate(request, origin, data):
+        def authenticate(request, origin, data, *, local=False):
             return checked_hashes(
                 self.trip,
                 request,
@@ -140,6 +140,7 @@ class _Evidence:
                 data=data,
                 graph=self.graph,
                 ancestors=self.ancestors,
+                local=local,
             )
 
         return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate)
@@ -421,7 +422,7 @@ class _Evidence:
                 _artifact_digest(data) == digest, "Actual bytes differ from the verified artifact."
             )
 
-    def visual(self, origin, data):
+    def visual(self, origin, data, *, local=False):
         request, payload = self.request, self.request.payload
         kind = request.type
         if kind in ("V01", "V02", "V07", "V10", "V12"):
@@ -433,10 +434,23 @@ class _Evidence:
                 _require(
                     request.subject_ref in (obj, photo), "The photo does not depict the subject."
                 )
-                if kind in ("V02", "V10"):
+                if kind == "V02" or (kind == "V10" and not local):
                     _require(candidate.bbox_xmin is not None, "The object has no confirmed anchor.")
             else:
                 _require(request.subject_ref == photo, "The photo does not depict the subject.")
+            if local:
+                # The separate downstream verifier owns transformation proof.
+                # This path still authenticates exact semantic inputs, never
+                # grants a generic host artifact assertion. V12's original
+                # rights remain semantic evidence, not output verification.
+                if kind == "V12":
+                    self.artifact(
+                        "verified_artifact",
+                        {"asset_ref": photo, "object_ref": obj, "rights_confirmed": True},
+                        None,
+                        sources={photo},
+                    )
+                return
             if origin == "photo_crop" and kind in ("V01", "V07", "V12"):
                 _require(
                     photo not in self.graph["protected"],
@@ -508,6 +522,8 @@ class _Evidence:
             _require(
                 origin == "photo_crop", "An interpretive header has no verified production input."
             )
+            if local:
+                return
             self.artifact(
                 "verified_montage",
                 {"asset_ids": payload["asset_ids"]},
@@ -825,7 +841,7 @@ class _Evidence:
         return dict(sorted(self.hashes.items()))
 
 
-def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=frozenset()):
+def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=frozenset(), local=False):
     """Authenticate canonical evidence and its transitive content under the trip fence."""
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     _require(
@@ -891,7 +907,7 @@ def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=fr
             "The request subject or its cited sources are outside the factual scope.",
         )
     if request.type.startswith("V"):
-        evidence.visual(origin, data)
+        evidence.visual(origin, data, local=local)
     elif request.type.startswith("I"):
         evidence.infographic(data)
     elif request.type.startswith("T"):
@@ -904,7 +920,7 @@ def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=fr
     return evidence.finish()
 
 
-def artifact_preparation_requirements(trip, request):
+def artifact_preparation_requirements(trip, request, *, graph=None, hashes=None):
     """Read pre-existing semantic permissions, never mint production evidence.
 
     The legacy verified_artifact proof must authenticate the uploaded original
@@ -913,12 +929,13 @@ def artifact_preparation_requirements(trip, request):
     permission nor a legibility assertion is derived from the image encoder.
     """
     _require(
-        request.type == "V12" and request.status in ("approved", "queued", "ready"),
+        request.type == "V12" and request.status in ("approved", "queued", "failed", "ready"),
         "A real artifact requires an admitted request.",
     )
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
-    graph = _graph_reader(trip)
-    hashes = checked_hashes(trip, request, "document", graph=graph)
+    graph = _graph_reader(trip) if graph is None else graph
+    if hashes is None:
+        hashes = checked_hashes(trip, request, "document", graph=graph)
     evidence = _Evidence(trip, request, graph, frozenset())
     photo = request.payload["asset_id"]
     original = evidence.asset(photo)
@@ -958,6 +975,86 @@ def artifact_preparation_requirements(trip, request):
         **facts,
         "minimum_content_pixels": tuple(minimum),
         "evidence_hash": _hash({"semantic": hashes, "permissions": evidence.proofs}),
+    }
+
+
+def local_preparation_requirements(trip, request, *, hashes=None):
+    """Server-owned semantic and geometry inputs for the downstream verifier.
+
+    Unknown protection means preserve the full original, not infer a subject.
+    No coordinates are extracted from prose. A confirmed object rectangle is
+    used only for that object's current, exact original.
+    """
+    _require(_graph_reader is not None, "The currentness graph is unavailable.")
+    _require(request.type in ("V01", "V02", "V06", "V07", "V10", "V12"),
+             "There is no local visual production capability.")
+    _require(request.status in ("approved", "queued", "failed", "ready"),
+             "Local production requires an approved request.")
+    graph = _graph_reader(trip)
+    origin = "document" if request.type == "V12" else "photo_crop"
+    if hashes is None:
+        hashes = checked_hashes(trip, request, origin, graph=graph, local=True)
+    evidence = _Evidence(trip, request, graph, frozenset())
+    assets = (request.payload["asset_ids"] if request.type == "V06"
+              else [request.payload["asset_id"]])
+    _require(1 <= len(assets) <= 4 and len(set(assets)) == len(assets),
+             "The selected local sources exceed the production bounds.")
+    anchor_ref = request.payload.get("object_ref")
+    bbox = None
+    if anchor_ref is not None:
+        candidate = evidence.object(anchor_ref, assets[0])
+        if candidate.bbox_xmin is not None:
+            bbox = [candidate.bbox_xmin, candidate.bbox_ymin,
+                    candidate.bbox_xmax, candidate.bbox_ymax]
+    constraints = []
+    for asset in assets:
+        boxes = []
+        # A selected/protected whole photo, prose restriction, or a protected
+        # story with no spatial anchor cannot authorize a destructive crop.
+        if asset in graph["protected"] or request.visual_constraints:
+            boxes.append(None)
+        for ref in sorted(graph["protected"]):
+            if ref.startswith("asset:"):
+                continue
+            row = graph["rows"].get(ref, {})
+            if ref.startswith("object:"):
+                if row.get("asset_ref") != asset:
+                    continue
+                if row.get("bbox") and row.get("certainty") == "visible" and ref not in graph["issues"]:
+                    boxes.append(row["bbox"])
+                else:
+                    boxes.append(None)
+            else:
+                # No spatial coordinates for story/claim/observation protection.
+                # Preserve all selected originals conservatively.
+                boxes.append(None)
+        constraints.append({
+            "fit": "contain" if request.type == "V12" else "cover",
+            "protected_boxes": boxes,
+            "detail_box": bbox if request.type == "V10" else None,
+        })
+    permissions = (
+        artifact_preparation_requirements(trip, request, graph=graph, hashes=hashes)
+        if request.type == "V12" else None
+    )
+    return {
+        "type": request.type,
+        "origin": origin,
+        "source_refs": assets,
+        "anchor_ref": anchor_ref,
+        "bbox": bbox,
+        "constraints": constraints,
+        "evidence_hashes": hashes,
+        "permissions": permissions,
+        "producer": request.producer,
+        "request_digest": _hash({
+            **_specification(request),
+            "request": str(request.pk), "trip": str(trip.pk),
+            "revision": request.revision.number, "producer": request.producer,
+            "dependencies": request.dependencies, "activation": request.activation,
+            "allowed_representation": request.allowed_representation,
+            "variant": request.variant, "spec_version": request.spec_version,
+        }),
     }
 
 
