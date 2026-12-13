@@ -191,7 +191,12 @@ def effective_configuration(aspect, target_pixels, constraints) -> EffectiveConf
         backend_version=BACKEND_VERSION,
         weights_version=WEIGHTS_VERSION,
         production_version=PRODUCTION_VERSION,
-        encoder_version=f"{pillow_version}/{features.version_codec('zlib')}/{features.version_codec('jpg')}/{features.version_module('littlecms2')}",
+        encoder_version="/".join(
+            (
+                f"pillow:{pillow_version}",
+                *(f"{name}:{features.version(name)}" for name in ("jpg", "zlib", "webp", "littlecms2")),
+            )
+        ),
         resource_limits=(
             MAX_INPUT_BYTES,
             MAX_INPUT_PIXELS,

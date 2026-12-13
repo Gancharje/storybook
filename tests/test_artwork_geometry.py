@@ -1,12 +1,13 @@
 """Offline production primitives: asymmetric synthetic originals, never fixtures as output."""
 
+import struct
 from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
 from uuid import uuid4
 
 import pytest
-from PIL import Image, ImageCms, ImageDraw
+from PIL import Image, ImageCms, ImageDraw, ImageFile, features
 
 from travelbook.artwork import interface, photos
 from travelbook.core.errors import ApiError
@@ -312,3 +313,141 @@ def test_missing_detail_anchor_and_no_invented_resolution():
     # PPI requires a physical placement, not an arbitrary image-header DPI.
     assert photos.resolution_warning(geometry, (10.16, 5.08)) is None
     assert photos.resolution_warning(geometry, (25.4, 12.7)) == "below_300_ppi"
+
+@pytest.mark.parametrize("library", ["jpg", "zlib", "webp", "littlecms2"])
+def test_real_decoder_versions_are_bound_to_configuration_and_reuse(monkeypatch, library):
+    asset = source(picture())
+    request = request_for(asset)
+    first = produce(request, asset)
+    constraints = (interface.PhotoConstraints(),)
+    before = interface.effective_configuration((1, 1), (120, 120), constraints)
+    real_version = features.version
+
+    def changed_version(name):
+        return "synthetic-version-change" if name == library else real_version(name)
+
+    monkeypatch.setattr(features, "version", changed_version)
+    after = interface.effective_configuration((1, 1), (120, 120), constraints)
+    assert interface.configuration_identity(before) != interface.configuration_identity(after)
+    second = produce(request, asset)
+    assert second.configuration_hash != first.configuration_hash
+    assert second.input_identity != first.input_identity
+    assert second is not first
+    assert second.data == first.data
+
+
+def linear_rgb_profile():
+    """Synthetic linear-light RGB profile: sRGB primaries, identity TRCs.
+
+    Retain the standard sRGB profile's matrix, white point and ICC header,
+    but replace its three tone-response curves with ICC curveType identity.
+    Rebuild the tag directory and offsets, without relying on the production
+    transform to calculate the expected output.
+    """
+    original = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    count = struct.unpack_from(">I", original, 128)[0]
+    tags = []
+    for index in range(count):
+        name, offset, length = struct.unpack_from(">4sII", original, 132 + 12 * index)
+        data = original[offset:offset + length]
+        if name in (b"rTRC", b"gTRC", b"bTRC"):
+            data = b"curv" + bytes(8)  # curveType, reserved, count=0 (identity).
+        tags.append((name, data))
+    header = bytearray(original[:128])
+    header[84:100] = bytes(16)  # The old profile ID no longer describes the bytes.
+    directory = bytearray(struct.pack(">I", count))
+    payload = bytearray()
+    for name, data in tags:
+        offset = 132 + 12 * count + len(payload)
+        directory.extend(struct.pack(">4sII", name, offset, len(data)))
+        payload.extend(data)
+        payload.extend(bytes((-len(data)) % 4))
+    struct.pack_into(">I", header, 0, len(header) + len(directory) + len(payload))
+    return bytes(header + directory + payload)
+
+
+def test_linear_rgb_profile_changes_measured_pixels():
+    # Linear-light channel 64/255 -> sRGB ~137, 128/255 -> ~188,
+    # 192/255 -> ~225, from 255*(1.055*(channel/255)**(1/2.4)-0.055).
+    profile = linear_rgb_profile()
+    original = picture(size=(240, 240), profile=profile, color=(64, 128, 192))
+    asset = source(original)
+    artifact = produce(request_for(asset), asset)
+    with Image.open(BytesIO(artifact.data)) as rendered:
+        pixel = rendered.getpixel((20, 20))
+        assert all(abs(actual - expected) <= 3 for actual, expected in zip(
+            pixel, (137, 188, 225), strict=True
+        ))
+        assert pixel != (64, 128, 192)
+    assert artifact.color_policy == "icc_to_srgb"
+
+
+def test_encoded_limit_is_enforced_by_produce(monkeypatch):
+    asset = source(picture())
+    request = request_for(asset)
+    first = produce(request, asset)
+    assert len(first.data) > 32
+    monkeypatch.setattr(interface, "MAX_ENCODED_BYTES", 32)
+    with pytest.raises(ApiError) as caught:
+        produce(request, asset)
+    assert caught.value.code == "output_limit"
+
+
+def test_actual_oversized_header_is_refused_before_pixel_decode(monkeypatch):
+    asset = source(picture())
+    # The descriptor fits the lowered bound; the actual PNG header does not.
+    asset = replace(asset, oriented_size=(1, 1))
+    monkeypatch.setattr(interface, "MAX_INPUT_PIXELS", 100)
+    calls = []
+
+    def never_decode(*args, **kwargs):
+        calls.append("decode")
+        pytest.fail("oversized raster reached pixel decode")
+
+    monkeypatch.setattr(ImageFile.ImageFile, "load", never_decode)
+    monkeypatch.setattr(Image.Image, "load", never_decode)
+    monkeypatch.setattr(Image, "new", never_decode)
+    with pytest.raises(ApiError) as caught:
+        produce(request_for(asset), asset)
+    assert caught.value.code == "input_limit"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("orientation", "expected_size", "bbox"),
+    [
+        (2, (2600, 1200), (0.5, 0, 1, 0.5)),
+        (4, (2600, 1200), (0, 0.5, 0.5, 1)),
+        (5, (1200, 2600), (0, 0, 0.5, 0.5)),
+        (7, (1200, 2600), (0.5, 0.5, 1, 1)),
+    ],
+)
+def test_mirrored_large_original_matches_downscaled_proxy(orientation, expected_size, bbox):
+    asset = source(picture(size=(2600, 1200), orientation=orientation))
+    with photos.decoded_source(asset) as decoded:
+        assert decoded.image.size == expected_size
+        assert decoded.orientation == orientation
+        box = photos.pixel_box(bbox, expected_size)
+        with decoded.image.crop(box) as selected:
+            assert selected.getpixel((selected.width // 2, selected.height // 2)) == (255, 0, 0)
+    with asset.open_proxy() as stream, Image.open(stream) as proxy:
+        assert max(proxy.size) == 2048
+        box = photos.pixel_box(bbox, proxy.size)
+        red, green, blue = proxy.getpixel(((box[0] + box[2]) // 2, (box[1] + box[3]) // 2))
+        assert red > 230 and green < 25 and blue < 25
+
+
+def test_multiple_disjoint_protected_boxes_are_all_preserved():
+    size = (320, 160)
+    boxes = ((0.05, 0.1, 0.15, 0.3), (0.85, 0.7, 0.95, 0.9))
+    constraints = interface.PhotoConstraints(protected_boxes=boxes)
+    geometry = photos.plan_geometry(size, (120, 120), constraints)
+    assert geometry.fit_mode == "contain"
+    assert geometry.source_rectangle == (0, 0, 320, 160)
+    nearby = replace(constraints, protected_boxes=(boxes[0], (0.35, 0.7, 0.45, 0.9)))
+    geometry = photos.plan_geometry(size, (120, 120), nearby)
+    assert geometry.fit_mode == "cover"
+    x0, y0, x1, y1 = geometry.source_rectangle
+    for box in nearby.protected_boxes:
+        left, top, right, bottom = photos.pixel_box(box, size)
+        assert x0 <= left < right <= x1 and y0 <= top < bottom <= y1
