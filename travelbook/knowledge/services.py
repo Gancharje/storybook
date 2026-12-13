@@ -1062,6 +1062,21 @@ def rating_preparation_requirements(trip, request_id, *, expected_revision):
 
 
 @transaction.atomic
+def graphics_preparation_requirements(trip, request_id, *, expected_revision, displayed=None):
+    """Read approved local graphics inputs under the trip revision fence."""
+    from travelbook.core.errors import not_found
+    from travelbook.knowledge.materialization import graphics_preparation_requirements as read
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    request = catalog.request_for_materialization(trip, request_id, revision)
+    if request is None:
+        raise not_found()
+    if request.type in ("I01", "I02", "I03"):
+        return rating_preparation_requirements(trip, request_id, expected_revision=expected_revision)
+    return read(trip, request, displayed=displayed)
+
+
+@transaction.atomic
 def artifact_preparation_requirements(trip, request_id, *, expected_revision):
     """Read the knowledge owner's existing source-bound documentary permissions."""
     from travelbook.core.errors import not_found
