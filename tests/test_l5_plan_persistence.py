@@ -566,7 +566,12 @@ def test_response_digest_is_canonical_not_dependent_on_object_key_order(prepared
 
 def test_response_digest_migration_round_trip_preserves_call_metadata(prepared):
     job, _, calls = answered(prepared)
-    stored = ModelCall.objects.values().get(pk=calls[0])
+    # Compare only the metadata that existed at the down-leg target, plus
+    # the digest under test. Later gateway columns do not exist on 0002.
+    old = MigrationExecutor(connection).loader.project_state([("gateway", "0002_budget")])
+    historical_call = old.apps.get_model("gateway", "ModelCall")
+    fields = [field.attname for field in historical_call._meta.concrete_fields]
+    stored = ModelCall.objects.values(*fields, "response_digest").get(pk=calls[0])
     assert stored.pop("response_digest") == runtime.response_digest(prepared[2])
     try:
         call_command("migrate", "gateway", "0002_budget", verbosity=0)
@@ -574,6 +579,7 @@ def test_response_digest_migration_round_trip_preserves_call_metadata(prepared):
         assert ModelCall.objects.values(*stored.keys()).get(pk=calls[0]) == stored
         assert Job.objects.filter(pk=job.pk).exists()
     finally:
-        call_command("migrate", "gateway", "0003_response_digest", verbosity=0)
+        # Restore the current gateway head, not just the digest migration.
+        call_command("migrate", "gateway", verbosity=0)
     assert ModelCall.objects.values(*stored.keys()).get(pk=calls[0]) == stored
     assert ModelCall.objects.get(pk=calls[0]).response_digest == ""
