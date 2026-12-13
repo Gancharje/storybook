@@ -1,0 +1,217 @@
+{
+  "version": "pr21-placement-v1",
+  "template_id": "pr21-decor-proof",
+  "proof_only": true,
+  "variants": {
+    "base": {
+      "page_um": [
+        180000,
+        240000
+      ],
+      "protected_rects_um": [
+        [
+          14000,
+          70000,
+          166000,
+          222000
+        ]
+      ],
+      "allowed_overlaps": [
+        [
+          "arrow",
+          "separator"
+        ]
+      ],
+      "placements": [
+        {
+          "placement_id": "arrow",
+          "kind": "D01",
+          "asset": "D01",
+          "style_key": "paper-v1",
+          "rect_um": [
+            14000,
+            14000,
+            34000,
+            24000
+          ],
+          "clip_um": [
+            14000,
+            14000,
+            34000,
+            24000
+          ],
+          "z": 10
+        },
+        {
+          "placement_id": "dash",
+          "kind": "D02",
+          "asset": "D02",
+          "style_key": "paper-v1",
+          "rect_um": [
+            40000,
+            14000,
+            60000,
+            24000
+          ],
+          "clip_um": [
+            40000,
+            14000,
+            60000,
+            24000
+          ],
+          "z": 20
+        },
+        {
+          "placement_id": "frame",
+          "kind": "D03",
+          "asset": "D03",
+          "style_key": "paper-v1",
+          "rect_um": [
+            66000,
+            14000,
+            86000,
+            24000
+          ],
+          "clip_um": [
+            66000,
+            14000,
+            86000,
+            24000
+          ],
+          "z": 30
+        },
+        {
+          "placement_id": "medallion",
+          "kind": "D04",
+          "asset": "D04",
+          "style_key": "paper-v1",
+          "rect_um": [
+            92000,
+            14000,
+            112000,
+            24000
+          ],
+          "clip_um": [
+            92000,
+            14000,
+            112000,
+            24000
+          ],
+          "z": 40
+        },
+        {
+          "placement_id": "stamp",
+          "kind": "D05",
+          "asset": "D05",
+          "style_key": "paper-v1",
+          "rect_um": [
+            118000,
+            14000,
+            138000,
+            24000
+          ],
+          "clip_um": [
+            118000,
+            14000,
+            138000,
+            24000
+          ],
+          "z": 50
+        },
+        {
+          "placement_id": "ribbon",
+          "kind": "D06",
+          "asset": "D06",
+          "style_key": "paper-v1",
+          "rect_um": [
+            144000,
+            14000,
+            164000,
+            24000
+          ],
+          "clip_um": [
+            144000,
+            14000,
+            164000,
+            24000
+          ],
+          "z": 60
+        },
+        {
+          "placement_id": "texture",
+          "kind": "D07",
+          "asset": "D07",
+          "style_key": "paper-v1",
+          "rect_um": [
+            40000,
+            30000,
+            80000,
+            50000
+          ],
+          "clip_um": [
+            40000,
+            30000,
+            80000,
+            50000
+          ],
+          "z": 0
+        },
+        {
+          "placement_id": "separator",
+          "kind": "D08",
+          "asset": "D08",
+          "style_key": "paper-v1",
+          "rect_um": [
+            14000,
+            23000,
+            34000,
+            33000
+          ],
+          "clip_um": [
+            14000,
+            23000,
+            34000,
+            33000
+          ],
+          "z": 70
+        }
+      ]
+    },
+    "clipped": {
+      "page_um": [
+        180000,
+        240000
+      ],
+      "protected_rects_um": [
+        [
+          14000,
+          70000,
+          166000,
+          222000
+        ]
+      ],
+      "allowed_overlaps": [],
+      "placements": [
+        {
+          "placement_id": "arrow",
+          "kind": "D01",
+          "asset": "D01",
+          "style_key": "paper-v1",
+          "rect_um": [
+            14000,
+            14000,
+            34000,
+            24000
+          ],
+          "clip_um": [
+            14000,
+            14000,
+            24000,
+            24000
+          ],
+          "z": 10
+        }
+      ]
+    }
+  }
+}

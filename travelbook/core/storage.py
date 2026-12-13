@@ -40,12 +40,17 @@ SUFFIX_TYPES = {
     "png": "image/png",
     "webp": "image/webp",
     "pdf": "application/pdf",
+    "svg": "image/svg+xml",
 }
 
 _HEX = r"[0-9a-f]"
 _UUID = rf"{_HEX}{{8}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{4}}-{_HEX}{{12}}"
 # Matched over the whole key, and not with ``$``: that accepts a final newline.
 _KEY = re.compile(rf"({_UUID})/([a-z]+)/({_UUID})\.([a-z0-9]+)")
+
+
+def _allowed_suffix(category: str, suffix: str) -> bool:
+    return suffix in SUFFIX_TYPES and (suffix != "svg" or category == "art")
 
 
 class InvalidKey(ValueError):
@@ -56,7 +61,7 @@ def new_key(trip_id: uuid.UUID, category: str, suffix: str) -> str:
     """A key for a new file of a trip. The caller does not choose the name."""
     if category not in CATEGORIES:
         raise InvalidKey(f"unknown category: {category!r}")
-    if suffix not in SUFFIX_TYPES:
+    if not _allowed_suffix(category, suffix):
         raise InvalidKey(f"unknown suffix: {suffix!r}")
     try:
         owner = str(uuid.UUID(str(trip_id)))
@@ -77,7 +82,7 @@ def parse_key(key: str) -> tuple[str, str, str, str]:
     if match is None:
         raise InvalidKey("not a key of the private storage")
     trip_id, category, stem, suffix = match.groups()
-    if category not in CATEGORIES or suffix not in SUFFIX_TYPES:
+    if category not in CATEGORIES or not _allowed_suffix(category, suffix):
         raise InvalidKey("not a key of the private storage")
     return trip_id, category, stem, suffix
 
@@ -99,7 +104,7 @@ def derived_key(trip_id, category: str, stem: str | uuid.UUID, suffix: str) -> s
     stands for, never a name."""
     if category not in CATEGORIES:
         raise InvalidKey(f"unknown category: {category!r}")
-    if suffix not in SUFFIX_TYPES:
+    if not _allowed_suffix(category, suffix):
         raise InvalidKey(f"unknown suffix: {suffix!r}")
     try:
         owner = str(uuid.UUID(str(trip_id)))
@@ -122,8 +127,8 @@ def key_syntax(category: str, *suffixes: str) -> str:
     the column may hold; without any, every form the storage holds."""
     if category not in CATEGORIES:
         raise InvalidKey(f"unknown category: {category!r}")
-    forms = suffixes or tuple(SUFFIX_TYPES)
-    if not forms or any(suffix not in SUFFIX_TYPES for suffix in forms):
+    forms = suffixes or tuple(s for s in SUFFIX_TYPES if _allowed_suffix(category, s))
+    if not forms or any(not _allowed_suffix(category, suffix) for suffix in forms):
         raise InvalidKey("a suffix is one the storage holds")
     return rf"{_UUID}/{category}/{_UUID}\.({'|'.join(sorted(forms))})"
 

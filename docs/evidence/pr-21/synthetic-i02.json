@@ -1,0 +1,128 @@
+{
+  "component": "synthetic-ref-18",
+  "configuration_hash": "27ea6a60f2821dee03ebee5931c5a09f09733aa3ca4539653259d205749c7a33",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "manifest_digest": "e3dcdfdbe021cd27e324da3846cf44937fc4cde45df20cc2b49b2c2b141e33d1",
+  "origin": "diagram",
+  "output": "synthetic-i02.svg",
+  "output_hash": "d5d4566bcacc7d26f80e2c07ae4b86ec1458fd95f570c30b01e9c58fb12a6580",
+  "payload": {
+    "claim_ref": "synthetic-ref-19",
+    "icon_key": "spicy",
+    "label": "Synthetic spicy"
+  },
+  "production_version": "local-pr21-svg-v1",
+  "request": "synthetic-ref-17",
+  "request_digest": "77ad9c40e2a6c0ab2bf63a665fb43996c8d08ea73429bd7a4eafca18acfc76d8",
+  "semantic_hash": "ad1d35c6cac792c216dffaccd5c0b58cbf687b4d1fbe96914e8dc8582b0de63b",
+  "transformation": {
+    "displayed": null,
+    "geometry": {
+      "alpha": false,
+      "height": 720,
+      "width": 1200
+    },
+    "graphic": {
+      "asset_hashes": {
+        "spicy": "4cdeaa7c60344f2c68178ca0e2ca5e10dd878456d84dbc3af60591042b510817"
+      },
+      "configuration_hash": "27ea6a60f2821dee03ebee5931c5a09f09733aa3ca4539653259d205749c7a33",
+      "evidence_hashes": {
+        "fixture:landscape.jpg": "7686ea018d2cea66051fb79ac4bb48f247b37d46b2614d1a71060648148e961f",
+        "fixture:portrait.png": "005504f52d1c0d7193a6a023f2c0f91ccf1e3ad0c463c79e0f2b9a4a5cb6e41e",
+        "fixture:rotated.webp": "af62117200657265ed4632ebef17b4e4b00c2295d8b60962f48dab75088c454d",
+        "synthetic-ref-13": "13e30f23828a0f18a6ec8ec0136fecff73aae1d96354e77f5cc4d29563065cdc",
+        "synthetic-ref-14": "3c8f60686847429120cdce158f9f31e7c1319a0c96676083959ea6cfeb4fbcee",
+        "synthetic-ref-19": "c6d4c225b4ec2e75e814efd612b2e070561bfeabcf6f8bba329a21f049af1ecf"
+      },
+      "font_hashes": {
+        "Lato": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251"
+      },
+      "geometry": {
+        "height_um": 60960,
+        "viewbox_um": [
+          0,
+          0,
+          101600,
+          60960
+        ],
+        "width_um": 101600
+      },
+      "library_versions": {
+        "fonttools": "4.69.1",
+        "lxml": "6.2.1",
+        "pillow": "13.0.0",
+        "pypdfium2": "5.15.2",
+        "reportlab": "5.1.3",
+        "svglib": "2.5.0"
+      },
+      "output_hash": "d5d4566bcacc7d26f80e2c07ae4b86ec1458fd95f570c30b01e9c58fb12a6580",
+      "payload_digest": "e7d8a08860ea323d73c8b0d6b4201ac498e0b778c7a4b3ac9fee0600e870161d",
+      "renderer_options": {
+        "claim_predicate": "sensory",
+        "claim_value": "some_dishes_too_spicy",
+        "proof_scale": 1,
+        "serialization": "closed-xml-v1"
+      },
+      "request_binding": {
+        "request_id": "synthetic-ref-20",
+        "revision": 2,
+        "trip_id": "synthetic-ref-15"
+      },
+      "style": {
+        "accent": "#9b4935",
+        "family": "Lato",
+        "ink": "#243238",
+        "size": 4
+      },
+      "type": "I02",
+      "version": "local-pr21-svg-v1"
+    },
+    "payload": {
+      "claim_ref": "synthetic-ref-19",
+      "icon_key": "spicy",
+      "label": "Synthetic spicy"
+    },
+    "producer": "host",
+    "sources": [],
+    "target_pixels": [
+      1200,
+      720
+    ],
+    "type": "I02"
+  },
+  "type": "I02",
+  "verifier_version": "graphics-verifier-v1"
+}

@@ -256,9 +256,15 @@ def test_the_content_type_comes_from_the_suffix():
     assert storage.content_type("png") == "image/png"
     assert storage.content_type("webp") == "image/webp"
     assert storage.content_type("pdf") == "application/pdf"
-    assert set(storage.SUFFIX_TYPES) == {"jpg", "jpeg", "png", "webp", "pdf"}
+    assert set(storage.SUFFIX_TYPES) == {"jpg", "jpeg", "png", "webp", "pdf", "svg"}
+    assert storage.content_type("svg") == "image/svg+xml"
     with pytest.raises(KeyError):
-        storage.content_type("svg")
+        storage.content_type("docx")
+    # SVG keys are accepted in the art category alone (PR-21): the photo and
+    # document categories keep refusing it.
+    assert not storage._allowed_suffix("photo", "svg")
+    assert not storage._allowed_suffix("document", "svg")
+    assert storage._allowed_suffix("art", "svg")
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes are a POSIX property")

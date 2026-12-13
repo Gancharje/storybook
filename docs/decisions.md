@@ -4810,3 +4810,193 @@ assert real local evidence, disabled V02 and no rendering or writes;
 the report retains all 39 types and existing L5 eligibility fences.
 Synthetic exported examples are not approval of a real book. Final
 CI belongs to the Lead's exact records-head gate.
+
+## ADR-0075 — PR-21: graphics ownership and SVG security package
+
+*Status: accepted design; B–E reviewed at `bb62f8e6`; final gate pending.*
+
+**Decision.** Knowledge authenticates the existing typed evidence; artwork
+owns deterministic local SVG generation, preparation, independent verifier
+and recovery; catalog owns semantic request lifecycle and private durable
+publication. No model SVG, network retrieval, new semantic role or new
+runtime dependency. Only art-category keys admit SVG; authenticated
+private delivery is attachment-only, nosniff, private/no-store and
+restrictive content policy. No caller path or external SVG is trusted.
+Use the bounded streaming parser and closed element/attribute/value
+grammar in `artwork/graphics/svg.py`; refuse DTD, entities (except ordinary
+XML escapes), foreign namespaces, scripts, handlers, CSS, arbitrary URLs,
+processing instructions and dangling clip references. Serialize text
+structurally under the shared storable-text rule. Only vetted internal
+clip IDs are allowed. The bounded proof uses authenticated Noto Serif/Lato
+font bytes, actual transformed ReportLab text runs, PDFium glyph extents,
+text extraction and text-only reference pixel comparison, not a nonblank
+raster alone. Occlusion, substituted font, displacement and overflow
+fail closed. White text zones are conservative, not support for arbitrary
+backgrounds. No runtime font download or font redistribution.
+
+**Limits.** 256 KiB SVG, 1024 elements, depth 16, 24 attributes/element,
+8192 characters per attribute and text bound, 4096 aggregate path commands,
+240 mm slot edge, 4096 raster edge and 16 million raster pixels. Existing
+PR-20 resource limits still apply. The actual synthetic export is a review
+input, not a certification; visual review at full size and reduced size
+remains the Lead/owner gate. No production change in F.
+
+## ADR-0076 — PR-21: renderer identity and measurement/anchor authentication
+
+*Status: accepted design; B/C and durable E reviewed at `bb62f8e6`.*
+
+**Decision.** The configuration binds canonical physical micrometre geometry,
+viewBox, target mapping (300 ppi for durable graphics), renderer and
+serialization version, options, effective styles, font and asset hashes,
+installed rendering-library versions, authenticated evidence and request
+binding. Independent reconstruction precedes admission; exact effective
+identity, immutable proof and actual stored bytes govern reuse. Changed
+inputs require authorized replacement. I01 is an exact category or
+confirmed numeric scale, label and unit; no inferred sentiment score.
+I02 is a vetted pictogram with exact label and verified sensory predicate.
+I03 requires an explicit confirmed preference; selection of a photo is
+not such a preference. I07 requires 2–8 comparable confirmed measurements
+with common predicate, unit, period and basis; signed bars preserve zero
+and equality, no invented minimum. Nonfinite values, more than 15
+significant decimal digits, absolute values above 10^12, nonzero below
+10^-12, and ratios that cannot be drawn faithfully are unavailable or
+fall back to text. I09 permits 2–6 distinct subjects with authenticated
+qualitative values and explicit qualitative label only.
+
+R21-1: the frozen I04 payload lacks the period/basis contract, and numeric
+I09 also lacks complete measurement binding. Both remain unavailable;
+no default or inferred period/basis/unit, even if an isolated measurement
+proof exists. A versioned measurement-evidence binding is a future owner
+decision, not a change to the frozen schemas here. I05 uses the confirmed
+oriented bbox of the same subject/scope, exact displayed photo production,
+source crop, destination padding, orientation, physical placement and clip.
+Require complete visible anchor and safe fixed leader/caption area. A
+mismatch or unsafe placement falls back to caption; stale displayed
+production or placement cannot reuse a proof. I06 uses ordered authenticated
+originals and proxies, bounded deterministic equal-size Pillow samples,
+color-managed decoding and median-cut quantization (no dither), rank by
+population then RGB. 3–8 distinct swatches; at most 12 sources,
+256×256 samples/source, 120 million aggregate original pixels,
+240 MiB aggregate original/proxy bytes, plus PR-20 per-source bounds.
+The verifier independently recomputes swatches; no emotional interpretation,
+new Evidence or weakening of the legacy measured_palette predicate.
+
+**Consequences.** Exact source/evidence/configuration authentication is
+required on consumption; per-verification work is bounded but recursive
+dependency authentication under the trip fence carries a cost. No raster
+quantization, SVG rendering or inference under the durable lock.
+Performance measurement remains a follow-up. Tests pin altered evidence,
+version/geometry identity, signed/extreme values, displayed projection
+including asymmetric crop/padding/offset, original/proxy tamper and reuse.
+
+## ADR-0077 — PR-21: decoration preparation contract and template-owned z/clip
+
+*Status: accepted design; D round 2 closed; final gate pending.*
+
+**Decision.** D01 arrow, D02 dash, D03 frame, D04 medallion, D05 decorative
+stamp, D06 ribbon, D07 texture and D08 separator are versioned locally
+authored geometric assets in `artwork/graphics/assets/`, with CC0 license
+and pinned SHA-256 manifest covering assets, styles and placements. The
+trusted template library supplies template ID/variant/content digest,
+placement ID/type/style, physical rectangle, clip and explicit z-order
+and overlap permissions. Resolve trusted content anew at preparation and
+independent verification; caller-provided geometry or identity assertions
+cannot authorize a decoration. Clip actual polygons against the explicit
+rectangle or refuse an empty/unsafe result; protected regions cannot be
+obscured; only expressly allowed overlaps and unambiguous stacking.
+Credential-like stamp compositions, official emblems, seals, signatures
+and text are outside the closed vocabulary.
+
+**Consequences.** `DecorationPlacement`, `PreparedDecoration` and
+`DecorationVerification` are separate proof values, not semantic
+ComponentRequests, not database rows or prematurely persisted PagePlans.
+Exact reconstruction from trusted placement content includes checksums,
+version, configuration and output bytes. The local proof layouts are
+explicitly proof-only, never selectable production templates. Final
+template-selection persistence belongs to the later template integration.
+Tests discriminate substituted valid asset/style/placement bytes, clipping,
+stacking and forbidden credential-like compositions. No external artwork.
+
+## ADR-0078 — PR-21: V11 relation authentication and textual fallbacks
+
+*Status: accepted design; D/E closed at reviewed implementation heads.*
+
+**Decision.** V11 is a bounded non-geographic schematic, at most 12
+confirmed distinct nodes and 24 supported edges. Each relation is
+authenticated against the current typed L2 link or exact host-verified
+schematic_relation evidence, not merely two confirmed endpoints. Fixed
+node legend and relation rows; no geographic coordinates, invented route,
+distance or arbitrary adjacency. Empty, duplicate or unsupported edges
+cannot certify a connected diagram. If relations are unavailable, return
+only authenticated textual place names; an unavailable node is not a
+license to invent a name. I08 uses 2–6 confirmed distinct actions with
+explicitly verified order; otherwise text. Other fallbacks preserve the
+confirmed fact or omit unavailable decoration/palette; no speculative
+rendering to make a component ready.
+
+**Consequences.** Every edge remains bound to its exact cited evidence.
+The durable verifier checks the current relation closure and stored bytes.
+Fallbacks are explicit, not disguised ready SVG outputs. The generation
+pin includes supported V11 plus a manifest-only empty-edge text variant,
+and the signed chart and qualitative comparison.
+
+## ADR-0079 — PR-21: type-specific verification migration 0006 and reachability integration
+
+*Status: accepted design; E round 2 reviewed at `bb62f8e6`; populated
+migration walk confirmed by the Lead; the F records review returned
+five LOW corrections, applied by the Lead in the records round 2; the
+final records gate pending.*
+
+**Decision.** Extend catalog's immutable ProductionVerification with
+type-specific diagram bindings in `0006_graphics_verification`, keeping
+0005 and its six photographic types, source checks, mask rules and history
+immutability intact. Reserved `local-pr21-svg-*` versions require
+matching diagram proof in Python and SQL; source-free graphics bind
+typed claims/relations, I05 binds displayed production, I06 exact
+ordered original/proxy source identities. SVG goes through the same
+durable Component/ProductionRecord/ProductionVerification publication
+path, not ordinary Evidence. Independently reconstruct outside locks;
+complete's durable acquisition uses jobs.services.lease_fence,
+trip → job → request, expiry recheck before commit. No semantic corpus,
+snapshot, plan or manuscript change; no transport, ModelCall or budget
+mutation. Existing aged trip-fenced orphan/temporary cleanup includes
+SVG and respects committed references and active workers. Windows worker
+isolation remains unavailable by design (fail closed); no segmentation
+activation or runtime model install.
+
+Reverse 0006 transactionally suspends only the proof deletion guard
+for the deletion of PR-21 versioned proofs and restores it; preserves
+PR-20 proofs and immutable production/component/file history. The
+restored 0005 local-* reserved-version requirement and Python checks
+mean surviving PR-21 outputs are unverifiable, never legacy-eligible.
+Reapplying 0006 does not backfill or recertify them; replacement requires
+owner authorization. The populated 0005 ↔ 0006 walk was demonstrated by
+the Lead. Older checkpoints lacking authenticated digests/proofs cannot
+be promoted to new authenticated checkpoints or silently reused as
+authenticated ones; this PR does not retroactively authenticate legacy
+checkpoints. PR-19's explicitly weaker unpaid recovery guarantee is
+unchanged: a server-owned checkpoint with an exact successful-call and
+request binding but absent response digests still recovers without
+payment (the binding is to the successful call and the exact request,
+not independent response-byte authentication).
+
+**Consequences.** Reachability is observational (`evaluated: false`),
+all 39 types retained. Installed diagram routes use read-only semantic
+prerequisites, I04 unavailable under R21-1, D renderers proof-only,
+segmentation conditional on approved configuration. I05 additionally
+requires a current reserved SVG production and immutable displayed
+placement verification; authenticated legacy raster I05 does not
+enable the SVG route. No read invokes rendering, quantization or
+inference and no report certifies template fit or readiness.
+Durable integration tests cover non-vacuous SQL branch substitutions,
+publication/reuse of I01/I05/I06/V11, invalidated placement/relation,
+legacy I05 negative control, recovery, upstream invariance and spend.
+Final implementation CI 49157370447 succeeded at `bb62f8e6`.
+F generation is COMPLETE at the Lead's artifacts commit `6c35b481`:
+28 synthetic artifacts through the actual production path; the exporter
+sanitizer drops internal storage-key names (the committed manifests
+themselves carry no cache_key; the README names the dropped key only to
+document the sanitizer) while keeping the evidence digests; gitleaks
+clean; the Lead's collect-only 100; records corrections `ce76ad68` and
+the records round 2. The exact final records/artifacts-head gate is
+pending.

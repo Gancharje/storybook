@@ -1,0 +1,54 @@
+{
+  "fallback": "T05",
+  "fixture_inputs": [
+    {
+      "fixture": "tests/fixtures/photos/landscape.jpg",
+      "format": "JPEG",
+      "oriented_size": [
+        960,
+        640
+      ],
+      "original_hash": "a9a489865a05e21239dc8a5b05ba30b7265e9b4553486e564a94499e7efff35b",
+      "proxy_hash": "355e381ca2ac6696574112969584150bb939f5a60c67748456b4e48edbe952a4"
+    },
+    {
+      "fixture": "tests/fixtures/photos/portrait.png",
+      "format": "PNG",
+      "oriented_size": [
+        600,
+        900
+      ],
+      "original_hash": "7fb675b07a21ce5c5025c896a212d2770f908a9821f00d40d5018b10c6d8a224",
+      "proxy_hash": "fd6bb93d77d23e9f10733635697f2293b1a729e7442078407073c8bd96187333"
+    },
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "label": "SYNTHETIC TEST ONLY",
+  "measurement_evidence": {
+    "basis": "duration",
+    "period": "morning",
+    "unit": "min",
+    "value": 3
+  },
+  "output": null,
+  "payload": {
+    "claim_ref": "synthetic-ref-55",
+    "label": "Synthetic walk",
+    "unit": "min",
+    "value": 3
+  },
+  "reason": "The frozen numeric payload does not express a measurement period.",
+  "request": "synthetic-ref-56",
+  "rule": "R21-1: frozen payload lacks period/basis; no default",
+  "status": "unavailable",
+  "type": "I04"
+}
