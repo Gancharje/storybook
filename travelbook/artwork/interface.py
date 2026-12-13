@@ -117,7 +117,10 @@ def validate_working_size(source_size, target_pixels, *, resident_bytes=0):
     if source_pixels > MAX_INPUT_PIXELS or source_pixels < 1:
         raise refused("input_limit", "The original exceeds the input pixel limit.")
     estimate = (
-        24 * source_pixels + 16 * canvas + 2 * MAX_INPUT_BYTES + 2 * MAX_ENCODED_BYTES
+        24 * source_pixels
+        + 16 * canvas
+        + 2 * MAX_INPUT_BYTES
+        + 2 * MAX_ENCODED_BYTES
         + resident_bytes
     )
     if estimate > MAX_WORKING_BYTES:
@@ -239,6 +242,7 @@ class Geometry:
 @dataclass(frozen=True)
 class SourcePlacement:
     """One exact original and its cell; local and canvas coordinates are distinct."""
+
     source_ref: str
     original_hash: str
     proxy_hash: str
@@ -258,6 +262,7 @@ class SourcePlacement:
 @dataclass(frozen=True)
 class Artifact:
     """Prepared bytes, not a catalog Component or a claim of publication."""
+
     data: bytes = field(repr=False)
     content_hash: str
     configuration_hash: str
@@ -372,7 +377,9 @@ def _artifact_permissions(request, asset):
 
     trip = request.evidence_trip
     if trip is None or str(getattr(trip, "pk", "")) != request.trip_id:
-        raise refused("component_unavailable", "The artifact has no current documentary permission.")
+        raise refused(
+            "component_unavailable", "The artifact has no current documentary permission."
+        )
     facts = knowledge.artifact_preparation_requirements(
         trip, request.request_id, expected_revision=request.revision
     )
@@ -444,7 +451,8 @@ def produce(
         # memo hit. Do not retain a collection of original/proxy byte buffers.
         permissions = (
             _artifact_permissions(request, source_assets[0])
-            if request.component_type == "V12" else None
+            if request.component_type == "V12"
+            else None
         )
         for asset in source_assets:
             photos.read_source(asset)

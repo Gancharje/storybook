@@ -912,8 +912,10 @@ def artifact_preparation_requirements(trip, request):
     minimum full-frame raster dimensions at which it was inspected. Neither
     permission nor a legibility assertion is derived from the image encoder.
     """
-    _require(request.type == "V12" and request.status in ("approved", "queued", "ready"),
-             "A real artifact requires an admitted request.")
+    _require(
+        request.type == "V12" and request.status in ("approved", "queued", "ready"),
+        "A real artifact requires an admitted request.",
+    )
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     graph = _graph_reader(trip)
     hashes = checked_hashes(trip, request, "document", graph=graph)
@@ -923,26 +925,32 @@ def artifact_preparation_requirements(trip, request):
     obj = request.payload["object_ref"]
     facts = {"asset_ref": photo, "object_ref": obj, "content_hash": original.content_hash}
     evidence.proof(
-        evidence.root, "verified_artifact",
+        evidence.root,
+        "verified_artifact",
         {"kind": "verified_artifact", **facts, "rights_confirmed": True},
         source_refs={photo},
     )
     candidates = [
-        edge["original_data"] for edge in evidence.edges(evidence.root)
-        if edge["status"] == "verified" and edge["provenance"].get("producer") == "host"
+        edge["original_data"]
+        for edge in evidence.edges(evidence.root)
+        if edge["status"] == "verified"
+        and edge["provenance"].get("producer") == "host"
         and isinstance(edge["original_data"], dict)
         and edge["original_data"].get("kind") == "verified_artifact_legibility"
     ]
     _require(candidates, "The artifact has no verified legibility evidence.")
     minimum = candidates[0].get("minimum_content_pixels")
     _require(
-        isinstance(minimum, list) and len(minimum) == 2
+        isinstance(minimum, list)
+        and len(minimum) == 2
         and all(type(n) is int and n > 0 for n in minimum)
-        and minimum[0] <= original.width and minimum[1] <= original.height,
+        and minimum[0] <= original.width
+        and minimum[1] <= original.height,
         "The verified artifact legibility dimensions are invalid.",
     )
     evidence.proof(
-        evidence.root, "verified_artifact_legibility",
+        evidence.root,
+        "verified_artifact_legibility",
         {"kind": "verified_artifact_legibility", **facts, "minimum_content_pixels": minimum},
         source_refs={photo},
     )

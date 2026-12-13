@@ -22,7 +22,8 @@ from travelbook.knowledge import services as knowledge
 def prepare(kind, assets, target, constraints, *, request=None):
     if request is None:
         request = replace(
-            request_for(assets[0]), component_type=kind,
+            request_for(assets[0]),
+            component_type=kind,
             source_refs=tuple(asset.asset_ref for asset in assets),
         )
     return interface.produce(request, target, target, assets, constraints, "local-test")
@@ -38,9 +39,11 @@ def test_v01_exact_hero_binding_and_protected_union():
     hero = source(picture(size=(320, 160)))
     other = source(picture(size=(320, 160), color="green"))
     request = request_for(hero)
-    constraints = (interface.PhotoConstraints(
-        protected_boxes=((0, 0, 0.2, 0.4), (0.8, 0.6, 1, 1)),
-    ),)
+    constraints = (
+        interface.PhotoConstraints(
+            protected_boxes=((0, 0, 0.2, 0.4), (0.8, 0.6, 1, 1)),
+        ),
+    )
     result = prepare("V01", (hero,), (120, 120), constraints, request=request)
     assert result.component_type == "V01"
     assert result.request_id == request.request_id
@@ -59,8 +62,9 @@ def test_v06_ordered_manifest_and_secondary_cell_protection():
     first = source(picture(size=(320, 160), color="red"))
     second = source(picture(size=(320, 160), color="lime"))
     assets = (first, second)
-    request = replace(request_for(first), component_type="V06",
-                      source_refs=(first.asset_ref, second.asset_ref))
+    request = replace(
+        request_for(first), component_type="V06", source_refs=(first.asset_ref, second.asset_ref)
+    )
     constraints = (
         interface.PhotoConstraints(),
         interface.PhotoConstraints(protected_boxes=((0, 0, 1, 1),)),
@@ -87,8 +91,9 @@ def test_v06_ordered_manifest_and_secondary_cell_protection():
     assert prepare("V06", assets, (248, 120), constraints, request=request) is result
     refusal("invalid_sources", "V06", assets[::-1], (248, 120), constraints, request=request)
     # Removing a secondary protection cannot reuse the previous artifact.
-    cropped = prepare("V06", assets, (248, 120),
-                      (constraints[0], interface.PhotoConstraints()), request=request)
+    cropped = prepare(
+        "V06", assets, (248, 120), (constraints[0], interface.PhotoConstraints()), request=request
+    )
     assert cropped.configuration_hash != result.configuration_hash
     assert cropped.cells[1].geometry.fit_mode == "cover"
     assert cropped.content_hash != result.content_hash
@@ -98,19 +103,23 @@ def test_v06_aggregate_bound_before_any_source_or_canvas(monkeypatch):
     first, second = source(picture()), source(picture(color="lime"))
     target = (248, 120)
     # Each source and even the full target pass the single-photo estimate.
-    allowance = (24 * 320 * 240 + 16 * target[0] * target[1]
-                 + 2 * interface.MAX_INPUT_BYTES + 2 * interface.MAX_ENCODED_BYTES)
+    allowance = (
+        24 * 320 * 240
+        + 16 * target[0] * target[1]
+        + 2 * interface.MAX_INPUT_BYTES
+        + 2 * interface.MAX_ENCODED_BYTES
+    )
     monkeypatch.setattr(interface, "MAX_WORKING_BYTES", allowance)
     interface.validate_working_size(first.oriented_size, target)
 
     def never(*args, **kwargs):
         pytest.fail("montage allocated or opened a source before aggregate admission")
 
-    assets = tuple(replace(asset, open_original=never, open_proxy=never)
-                   for asset in (first, second))
+    assets = tuple(
+        replace(asset, open_original=never, open_proxy=never) for asset in (first, second)
+    )
     monkeypatch.setattr(Image, "new", never)
-    refusal("working_limit", "V06", assets, target,
-            (interface.PhotoConstraints(),) * 2)
+    refusal("working_limit", "V06", assets, target, (interface.PhotoConstraints(),) * 2)
 
 
 def test_v06_fixed_four_cells_and_sequential_source_decode(monkeypatch):
@@ -133,13 +142,20 @@ def test_v06_fixed_four_cells_and_sequential_source_decode(monkeypatch):
     monkeypatch.setattr(photos, "decoded_source", tracked)
     result = prepare("V06", assets, (248, 248), (interface.PhotoConstraints(),) * 4)
     assert tuple(cell.cell_rectangle for cell in result.cells) == (
-        (0, 0, 120, 120), (128, 0, 248, 120),
-        (0, 128, 120, 248), (128, 128, 248, 248),
+        (0, 0, 120, 120),
+        (128, 0, 248, 120),
+        (0, 128, 120, 248),
+        (128, 128, 248, 248),
     )
     assert result.source_refs == tuple(asset.asset_ref for asset in assets)
     assert not active
-    refusal("source_limit", "V06", (*assets, source(picture())), (248, 248),
-            (interface.PhotoConstraints(),) * 5)
+    refusal(
+        "source_limit",
+        "V06",
+        (*assets, source(picture())),
+        (248, 248),
+        (interface.PhotoConstraints(),) * 5,
+    )
 
 
 def test_v07_single_wide_original_never_stitches():
@@ -150,8 +166,9 @@ def test_v07_single_wide_original_never_stitches():
     assert result.geometry.fit_mode == "cover"
     assert result.geometry.source_rectangle == (0, 40, 480, 200)
     assert result.output_dimensions == (240, 80)
-    refusal("invalid_sources", "V07", (first, other), (240, 80),
-            (interface.PhotoConstraints(),) * 2)
+    refusal(
+        "invalid_sources", "V07", (first, other), (240, 80), (interface.PhotoConstraints(),) * 2
+    )
 
 
 def test_v10_anchored_detail_and_honest_original_fallback():
@@ -174,9 +191,13 @@ def test_v10_anchored_detail_and_honest_original_fallback():
     assert missing.geometry.fallback_reason == "missing_anchor"
     assert missing.geometry.source_rectangle == (0, 0, 320, 240)
     assert missing.geometry.destination_rectangle == (0, 10, 80, 70)
-    protected = prepare("V10", (asset,), (80, 80), (replace(
-        constraints[0], protected_boxes=((0, 0, 1, 1),)
-    ),), request=request)
+    protected = prepare(
+        "V10",
+        (asset,),
+        (80, 80),
+        (replace(constraints[0], protected_boxes=((0, 0, 1, 1),)),),
+        request=request,
+    )
     assert protected.representation == "original_fallback"
     assert protected.anchor_ref is None
     assert protected.geometry.fallback_reason
@@ -185,8 +206,10 @@ def test_v10_anchored_detail_and_honest_original_fallback():
 
 @pytest.mark.django_db(transaction=True)
 @runs_the_handler
-@pytest.mark.parametrize("case", ["missing_rights", "false_rights", "wrong_hash", "missing_legibility",
-                                  "too_small", "success"])
+@pytest.mark.parametrize(
+    "case",
+    ["missing_rights", "false_rights", "wrong_hash", "missing_legibility", "too_small", "success"],
+)
 def test_v12_requires_current_rights_and_legibility(book, settings, case):
     asset_ref = book.uploads[0]
     row = book.photos_of()[asset_ref]
@@ -196,40 +219,70 @@ def test_v12_requires_current_rights_and_legibility(book, settings, case):
     from tests.test_artwork_geometry import digest
 
     asset = interface.SourceAsset(
-        asset_ref=asset_ref, original_hash=row.content_hash, proxy_hash=digest(proxy_data),
+        asset_ref=asset_ref,
+        original_hash=row.content_hash,
+        proxy_hash=digest(proxy_data),
         oriented_size=(row.width, row.height),
         open_original=lambda: storage.open(row.original_key),
         open_proxy=lambda: storage.open(row.proxy_key),
     )
-    request = make(book, "V12", "artifact", asset_ref, asset_ref, [asset_ref],
-                   {"asset_id": asset_ref, "object_ref": None})
-    lifecycle.transition(book.trip, request.pk, "approved",
-                         expected_revision=book.trip.current_revision)
+    request = make(
+        book,
+        "V12",
+        "artifact",
+        asset_ref,
+        asset_ref,
+        [asset_ref],
+        {"asset_id": asset_ref, "object_ref": None},
+    )
+    lifecycle.transition(
+        book.trip, request.pk, "approved", expected_revision=book.trip.current_revision
+    )
 
     def proof(data):
         return knowledge.append_evidence(
-            book.trip, source_ref=asset_ref, target_ref=f"request:{request.pk}",
-            status="verified", original_data=data, provenance_value={"producer": "host"},
+            book.trip,
+            source_ref=asset_ref,
+            target_ref=f"request:{request.pk}",
+            status="verified",
+            original_data=data,
+            provenance_value={"producer": "host"},
         )
 
     if case != "missing_rights":
-        proof({
-            "kind": "verified_artifact", "asset_ref": asset_ref, "object_ref": None,
-            "rights_confirmed": case != "false_rights",
-            "content_hash": "0" * 64 if case == "wrong_hash" else row.content_hash,
-        })
+        proof(
+            {
+                "kind": "verified_artifact",
+                "asset_ref": asset_ref,
+                "object_ref": None,
+                "rights_confirmed": case != "false_rights",
+                "content_hash": "0" * 64 if case == "wrong_hash" else row.content_hash,
+            }
+        )
     if case != "missing_legibility":
-        proof({
-            "kind": "verified_artifact_legibility", "asset_ref": asset_ref, "object_ref": None,
-            "content_hash": row.content_hash, "minimum_content_pixels": [240, 160],
-        })
+        proof(
+            {
+                "kind": "verified_artifact_legibility",
+                "asset_ref": asset_ref,
+                "object_ref": None,
+                "content_hash": row.content_hash,
+                "minimum_content_pixels": [240, 160],
+            }
+        )
     projection = replace(
-        request_for(asset), trip_id=str(book.trip.pk), request_id=str(request.pk),
-        revision=book.trip.current_revision, component_type="V12",
+        request_for(asset),
+        trip_id=str(book.trip.pk),
+        request_id=str(request.pk),
+        revision=book.trip.current_revision,
+        component_type="V12",
         evidence_trip=book.trip,
     )
-    args = ("V12", (asset,), (120, 80) if case == "too_small" else (240, 160),
-            (interface.PhotoConstraints(),))
+    args = (
+        "V12",
+        (asset,),
+        (120, 80) if case == "too_small" else (240, 160),
+        (interface.PhotoConstraints(),),
+    )
     if case != "success":
         refusal("component_unavailable", *args, request=projection)
         return
@@ -247,8 +300,13 @@ def test_v12_requires_current_rights_and_legibility(book, settings, case):
         assert original.read() == original_bytes
     # Current proof must still be checked on repeated delivery; a contradictory
     # host record does not become an authorized cached artifact.
-    proof({
-        "kind": "verified_artifact", "asset_ref": asset_ref, "object_ref": None,
-        "rights_confirmed": False, "content_hash": row.content_hash,
-    })
+    proof(
+        {
+            "kind": "verified_artifact",
+            "asset_ref": asset_ref,
+            "object_ref": None,
+            "rights_confirmed": False,
+            "content_hash": row.content_hash,
+        }
+    )
     refusal("component_unavailable", *args, request=projection)

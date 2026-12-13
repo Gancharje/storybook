@@ -38,8 +38,10 @@ def montage_cells(target, count):
     if count == 3:
         return ((0, 0, left, h), (right, 0, w, top), (right, bottom, w, h))
     return (
-        (0, 0, left, top), (right, 0, w, top),
-        (0, bottom, left, h), (right, bottom, w, h),
+        (0, 0, left, top),
+        (right, 0, w, top),
+        (0, bottom, left, h),
+        (right, bottom, w, h),
     )
 
 
