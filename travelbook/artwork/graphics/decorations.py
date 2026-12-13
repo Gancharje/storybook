@@ -83,17 +83,21 @@ def _layout(template_id, variant):
 
 
 def _rect(value):
-    if (not isinstance(value, (tuple, list)) or len(value) != 4
-            or any(type(n) is not int for n in value)
-            or not 0 <= value[0] < value[2] <= 240000
-            or not 0 <= value[1] < value[3] <= 240000):
+    if (
+        not isinstance(value, (tuple, list))
+        or len(value) != 4
+        or any(type(n) is not int for n in value)
+        or not 0 <= value[0] < value[2] <= 240000
+        or not 0 <= value[1] < value[3] <= 240000
+    ):
         _refuse("Invalid decoration rectangle.")
     return tuple(value)
 
 
 def _contains(outer, inner):
-    return (outer[0] <= inner[0] < inner[2] <= outer[2]
-            and outer[1] <= inner[1] < inner[3] <= outer[3])
+    return (
+        outer[0] <= inner[0] < inner[2] <= outer[2] and outer[1] <= inner[1] < inner[3] <= outer[3]
+    )
 
 
 def _overlap(a, b):
@@ -115,13 +119,24 @@ def _validate_layout(layout):
         # A closed vocabulary of approved abstract shapes and styles. In
         # particular D05 admits no text, signature, seal, logo or emblem,
         # and cannot select a different asset or credential-like style.
-        if (set(item) != _FIELDS or item["kind"] not in KINDS
-                or item["asset"] != item["kind"] or item["style_key"] != "paper-v1"):
+        if (
+            set(item) != _FIELDS
+            or item["kind"] not in KINDS
+            or item["asset"] != item["kind"]
+            or item["style_key"] != "paper-v1"
+        ):
             _refuse()
         ident = item["placement_id"]
         z = item["z"]
-        if (not isinstance(ident, str) or not ident or len(ident) > 64
-                or type(z) is not int or not -100 <= z <= 100 or ident in ids or z in zs):
+        if (
+            not isinstance(ident, str)
+            or not ident
+            or len(ident) > 64
+            or type(z) is not int
+            or not -100 <= z <= 100
+            or ident in ids
+            or z in zs
+        ):
             _refuse("Ambiguous decoration stacking.")
         ids.add(ident)
         zs.add(z)
@@ -136,9 +151,11 @@ def _validate_layout(layout):
             _refuse("Invalid decoration overlap permission.")
         permissions.add(frozenset(pair))
     for index, first in enumerate(placements):
-        for second in placements[index+1:]:
-            if (_overlap(first["clip_um"], second["clip_um"])
-                    and frozenset((first["placement_id"], second["placement_id"])) not in permissions):
+        for second in placements[index + 1 :]:
+            if (
+                _overlap(first["clip_um"], second["clip_um"])
+                and frozenset((first["placement_id"], second["placement_id"])) not in permissions
+            ):
                 _refuse("Unapproved decoration overlap.")
 
 
@@ -147,21 +164,25 @@ def _clip_polygon(points, clip):
     # their metadata. Fractions preserve intersection coordinates until SVG
     # serialization; no renderer-specific clipPath interpretation is needed.
     for axis, boundary, keep_greater in (
-        (0, clip[0], True), (0, clip[2], False),
-        (1, clip[1], True), (1, clip[3], False),
+        (0, clip[0], True),
+        (0, clip[2], False),
+        (1, clip[1], True),
+        (1, clip[3], False),
     ):
         if not points:
             break
 
-        def inside(point):
-            return point[axis] >= boundary if keep_greater else point[axis] <= boundary
+        def inside(point, _axis=axis, _boundary=boundary, _keep=keep_greater):
+            return point[_axis] >= _boundary if _keep else point[_axis] <= _boundary
 
         output = []
         previous = points[-1]
         for point in points:
             if inside(previous) != inside(point):
                 fraction = (boundary - previous[axis]) / (point[axis] - previous[axis])
-                output.append(tuple(a + fraction * (b-a) for a, b in zip(previous, point, strict=True)))
+                output.append(
+                    tuple(a + fraction * (b - a) for a, b in zip(previous, point, strict=True))
+                )
             if inside(point):
                 output.append(point)
             previous = point
@@ -170,35 +191,45 @@ def _clip_polygon(points, clip):
 
 
 def _area(points):
-    return sum(a[0]*b[1] - a[1]*b[0] for a, b in zip(points, points[1:]+points[:1], strict=True))
+    return sum(
+        a[0] * b[1] - a[1] * b[0] for a, b in zip(points, points[1:] + points[:1], strict=True)
+    )
 
 
 def _render(placement, catalog, style):
     filename = placement.asset + ".json"
     asset = _load(filename, catalog)
-    if (asset["kind"] != placement.kind or asset["version"] != "local-shapes-v1"
-            or not 1 <= len(asset["polygons"]) <= 64):
+    if (
+        asset["kind"] != placement.kind
+        or asset["version"] != "local-shapes-v1"
+        or not 1 <= len(asset["polygons"]) <= 64
+    ):
         _refuse()
     x0, y0, x1, y1 = placement.rect_um
-    width, height = x1-x0, y1-y0
+    width, height = x1 - x0, y1 - y0
     clip = tuple(Fraction(v - (x0, y0)[i % 2]) for i, v in enumerate(placement.clip_um))
-    root = svg.canvas(width/1000, height/1000)
+    root = svg.canvas(width / 1000, height / 1000)
     for polygon in asset["polygons"]:
         points = polygon["points"]
-        if (set(polygon) != {"tone", "points"} or polygon["tone"] not in style
-                or not 3 <= len(points) <= 64
-                or any(len(p) != 2 or any(type(n) is not int or not 0 <= n <= 1000 for n in p)
-                       for p in points)):
+        if (
+            set(polygon) != {"tone", "points"}
+            or polygon["tone"] not in style
+            or not 3 <= len(points) <= 64
+            or any(
+                len(p) != 2 or any(type(n) is not int or not 0 <= n <= 1000 for n in p)
+                for p in points
+            )
+        ):
             _refuse()
-        local = [(Fraction(x*width, 1000), Fraction(y*height, 1000)) for x, y in points]
+        local = [(Fraction(x * width, 1000), Fraction(y * height, 1000)) for x, y in points]
         clipped = _clip_polygon(local, clip)
         if len(clipped) < 3 or not _area(clipped):
             continue
         commands = [
-            f"{'M' if i == 0 else 'L'} {svg.number(float(x/1000))} {svg.number(float(y/1000))}"
+            f"{'M' if i == 0 else 'L'} {svg.number(float(x / 1000))} {svg.number(float(y / 1000))}"
             for i, (x, y) in enumerate(clipped)
         ]
-        svg.child(root, "path", d=" ".join(commands + ["Z"]), fill=style[polygon["tone"]])
+        svg.child(root, "path", d=" ".join([*commands, "Z"]), fill=style[polygon["tone"]])
     if not len(root):
         _refuse("Decoration is completely clipped.")
     data = svg.encode(root)
@@ -207,16 +238,25 @@ def _render(placement, catalog, style):
     binding["rect_um"] = list(placement.rect_um)
     binding["clip_um"] = list(placement.clip_um)
     manifest = {
-        "type": placement.kind, "version": VERSION,
-        "geometry": identity.geometry(width/1000, height/1000),
-        "font_hashes": {}, "style": style,
-        "asset_hashes": {filename: catalog["files"][filename],
-                         "manifest.json": MANIFEST_SHA256,
-                         "LICENSE.txt": catalog["files"]["LICENSE.txt"]},
-        "payload_digest": identity.digest(binding), "evidence_hashes": {},
-        "request_binding": binding, "library_versions": identity.library_versions(),
-        "renderer_options": {"serialization": "closed-xml-v1", "clip": "polygon-rect-v1",
-                             "proof_scale": 1},
+        "type": placement.kind,
+        "version": VERSION,
+        "geometry": identity.geometry(width / 1000, height / 1000),
+        "font_hashes": {},
+        "style": style,
+        "asset_hashes": {
+            filename: catalog["files"][filename],
+            "manifest.json": MANIFEST_SHA256,
+            "LICENSE.txt": catalog["files"]["LICENSE.txt"],
+        },
+        "payload_digest": identity.digest(binding),
+        "evidence_hashes": {},
+        "request_binding": binding,
+        "library_versions": identity.library_versions(),
+        "renderer_options": {
+            "serialization": "closed-xml-v1",
+            "clip": "polygon-rect-v1",
+            "proof_scale": 1,
+        },
         "output_hash": sha256(data).hexdigest(),
     }
     manifest["configuration_hash"] = identity.configuration_hash(manifest)
@@ -232,12 +272,24 @@ def prepare_all(template_id, variant):
     styles = _load("styles.json", catalog)
     template_digest = identity.digest(layout)
     placements = [
-        DecorationPlacement(template_id, variant, catalog["version"], template_digest,
-                            item["placement_id"], item["kind"], item["asset"], item["style_key"],
-                            tuple(item["rect_um"]), tuple(item["clip_um"]), item["z"])
+        DecorationPlacement(
+            template_id,
+            variant,
+            catalog["version"],
+            template_digest,
+            item["placement_id"],
+            item["kind"],
+            item["asset"],
+            item["style_key"],
+            tuple(item["rect_um"]),
+            tuple(item["clip_um"]),
+            item["z"],
+        )
         for item in layout["placements"]
     ]
-    return tuple(_render(p, catalog, styles[p.style_key]) for p in sorted(placements, key=lambda p: p.z))
+    return tuple(
+        _render(p, catalog, styles[p.style_key]) for p in sorted(placements, key=lambda p: p.z)
+    )
 
 
 def prepare(template_id, variant, placement_id):

@@ -13,9 +13,7 @@ TEMPLATE = "pr21-decor-proof"
 def test_all_decorations_bind_trusted_placement_and_z_order():
     prepared = decorations.prepare_all(TEMPLATE, "base")
     assert {item.placement.kind for item in prepared} == {f"D{i:02}" for i in range(1, 9)}
-    assert [item.placement.z for item in prepared] == sorted(
-        item.placement.z for item in prepared
-    )
+    assert [item.placement.z for item in prepared] == sorted(item.placement.z for item in prepared)
     for item in prepared:
         assert svg.validate(item.data)
         assert item.verification.manifest["request_binding"]["template_id"] == TEMPLATE
@@ -64,12 +62,15 @@ def test_decoration_overlap_requires_exact_template_permission():
         decorations._validate_layout(layout)
 
 
-@pytest.mark.parametrize("change", [
-    {"style_key": "official-seal"},
-    {"asset": "signature"},
-    {"text": "Official credential"},
-    {"emblem": "government"},
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"style_key": "official-seal"},
+        {"asset": "signature"},
+        {"text": "Official credential"},
+        {"emblem": "government"},
+    ],
+)
 def test_stamp_refuses_credential_like_composition(change):
     layout = deepcopy(decorations._layout(TEMPLATE, "base"))
     stamp = next(p for p in layout["placements"] if p["kind"] == "D05")

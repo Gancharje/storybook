@@ -955,8 +955,10 @@ def graphics_preparation_requirements(trip, request, *, displayed=None):
     by a wire request. Recover the actual current photographic production
     under the same evidence fence before accepting its placement identity.
     """
-    _require(request.type in ("I04", "I05", "I06", "I07", "I08", "I09", "V11"),
-             "Not a local infographic or schematic.")
+    _require(
+        request.type in ("I04", "I05", "I06", "I07", "I08", "I09", "V11"),
+        "Not a local infographic or schematic.",
+    )
     _require(
         request.status in ("approved", "queued", "failed", "ready"),
         "Graphic request is not approved.",
