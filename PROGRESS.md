@@ -13,7 +13,7 @@ Windows x64, Python 3.12.16, uv 0.13.8, PostgreSQL 16.16; no local Docker, make 
 
 ## Current PR
 
-PR-21 — Information graphics and decor — is open as draft [PR #58](https://github.com/Gancharje/storybook/pull/58) on `tb/pr-21-info-graphics-v2` into main, base `60690898` (PR-20). Design A and implementation B–E are closed by the independent reviewers; the final reviewed implementation head `bb62f8e6` has six successful CI jobs in run 49157370447, and the Lead walked the populated catalog 0005 ↔ 0006 lane. F adds the synthetic generation pin and records; generation pending the Lead's execution. The Lead will review and commit the actual artifacts, run collect-only, obtain final records review and record the exact final run number and conclusion in the PR body via the Lead's gate. PR-21 is not merged. The parked branch `tb/pr-21-info-graphics` / #41 is historical, not evidence for #58. Decisions: ADR-0075 … ADR-0079. PR-22 … PR-36 follow in order.
+PR-21 — Information graphics and decor — is open as draft [PR #58](https://github.com/Gancharje/storybook/pull/58) on `tb/pr-21-info-graphics-v2` into main, base `60690898` (PR-20). Design A and implementation B–E are closed by the independent reviewers; the final reviewed implementation head `bb62f8e6` has six successful CI jobs in run 49157370447, and the Lead walked the populated catalog 0005 ↔ 0006 lane. F adds the synthetic generation pin and records; the Lead executed the generation and committed the 28 reviewed synthetic artifacts at `6c35b481` with the exporter sanitizer that drops internal `cache_key` references (gitleaks clean; the Lead's collect-only is 100 collected). The records review and the exact final run number and conclusion in the PR body remain, via the Lead's gate. PR-21 is not merged. The parked branch `tb/pr-21-info-graphics` / #41 is historical, not evidence for #58. Decisions: ADR-0075 … ADR-0079. PR-22 … PR-36 follow in order.
 
 ## Completed PRs with evidence
 
@@ -67,7 +67,7 @@ Heads and states as they stood when each row was last written — the lanes of t
 |---|---|---|---|
 | PR-19 historical implementation (parked) | `tb/pr-19-component-lifecycle`, https://github.com/Gancharje/storybook/pull/9 | historical lane only; not evidence for merged PR #56 | superseded by the merged PR-19 integration |
 | PR-20 historical implementation (parked) | `tb/pr-20-artifact-production`, https://github.com/Gancharje/storybook/pull/38 | historical lane only | superseded by PR #57 |
-| PR-21 Information graphics and decor | `tb/pr-21-info-graphics-v2`, [#58](https://github.com/Gancharje/storybook/pull/58), draft | A–E closed; implementation `bb62f8e6`, CI 49157370447 green; F generation pin and records | Lead generation, artifact review/commit, collect-only, records review and exact final-head gate |
+| PR-21 Information graphics and decor | `tb/pr-21-info-graphics-v2`, [#58](https://github.com/Gancharje/storybook/pull/58), draft | A–E closed; implementation `bb62f8e6`, CI 49157370447 green; F generation pin and records; generation COMPLETE at `6c35b481` (gitleaks clean, collect-only 100) | records review and exact final-head gate |
 | PR-21 historical implementation (parked) | `tb/pr-21-info-graphics`, #41 | historical lane only | superseded by PR #58 |
 | PR-22 Runware art provider | `tb/pr-22-art-provider` at `70e4f8d`; no pull request | written; one review (six high, eight medium, four low: block); one fix round after PR-06 and PR-07 are in `main`; no live call — the gate waits for the key | PR-07, PR-19, PR-20 |
 | PR-23 Fixed template library | `tb/pr-23-template-library`, https://github.com/Gancharje/storybook/pull/36 (draft) | implemented; five reviews; the fifth round is in (the golden tests scoped to the golden set; the sweep over the pinned style table; a section on what the next pull requests must know); CI on the new head is the gate | merge after PR-22 and PR-15 |
@@ -98,7 +98,7 @@ Order of merging follows the handoff's PR index: PR-00 … PR-20 are merged; PR-
 | Lead's PR-19 test lanes; connector-only coder | `tb/pr-19-component-registry`, #56 | merged as `8a4f2ddc`; earlier evidence below |
 | Lead's PR-20 test lanes; connector-only coder | `tb/pr-20-artifact-production-v2`, #57 | merged, squash `60690898`; generated examples retained in `docs/evidence/pr-20/` |
 | `lanes/D19`, `lanes/D` | `tb/pr-19-component-lifecycle`, `tb/pr-20-artifact-production` | historical parked lanes, not evidence for the active PR #57 |
-| Lead's PR-21 test lane (`lane_f21n`); connector-only coder | `tb/pr-21-info-graphics-v2`, #58 | A–E closed at reviewed implementation `bb62f8e6`; F generation pending the Lead's execution |
+| Lead's PR-21 test lane (`lane_f21n`); connector-only coder | `tb/pr-21-info-graphics-v2`, #58 | A–E closed at reviewed implementation `bb62f8e6`; F generation COMPLETE at `6c35b481`: 28 synthetic artifacts, gitleaks clean, collect-only 100 |
 | `lanes/U` | `tb/pr-21-info-graphics` | historical parked PR-21 implementation, not evidence for #58 |
 | `lanes/V` | `tb/pr-22-art-provider` | PR-22: half of its fifth round is built (L1 and L2 of it); L3, L7 and the records are left; then the live gate of the Lead (cap 0.50 USD) |
 | `lanes/T`, `lanes/W`, `lanes/W25`, `lanes/W26` | `tb/pr-23-template-library`, `tb/pr-24-topic-templates`, `tb/pr-25-template-coverage`, `tb/pr-26-slot-matcher` | PR-23 … PR-26: parked at their pushed heads; the third review of PR-26 said MERGE |
@@ -147,7 +147,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
   | test_catalog_reachability.py | 5 |
   | Total | 96 |
 
-  The test shards reported 1503 passed / 4 skipped, 1507 passed, and 1508 passed respectively. These are CI executions, not a separately executed collect-only command. F adds one generation pin (97 expected by arithmetic; actual collection count pending the Lead's execution). Reproduction selectors for the Lead's configured lane, not claimed executed by the connector coder:
+  The test shards reported 1503 passed / 4 skipped, 1507 passed, and 1508 passed respectively. These are CI executions, not a separately executed collect-only command. F adds one generation pin (97 expected by arithmetic). The Lead's ACTUAL collect-only at the artifacts head `6c35b481` is **100 collected** (the generation pin included; CI observed-case counts and collected items differ, as in PR-20). Reproduction selectors for the Lead's configured lane, not claimed executed by the connector coder:
 
   ```sh
   python -m pytest tests/test_artwork_graphics.py tests/test_graphics_evidence.py tests/test_graphics_measurements.py tests/test_graphics_local_evidence.py tests/test_graphics_decorations.py tests/test_graphics_schematic.py tests/test_graphics_production.py tests/test_catalog_reachability.py --collect-only -q
@@ -156,7 +156,7 @@ None verified live. Documentation checked 2026-12-05: `google:gemma@4-31b`, `dee
   python manage.py migrate catalog 0006_graphics_verification
   ```
 
-  Historical coder-head CI (superseded, not final gate evidence): B 49118673309; C and its review fixes; D 49127733048, 49129854400; E 49136340148, 49153989075. Round-1 reviewed head `c8394b7f` run 49137144297 green, superseded. Final reviewed implementation `bb62f8e6`: run 49157370447 all six jobs SUCCESS (verified through connector); does not include F. Final records/artifacts-head run number, exact SHA and TESTS/six-check conclusion: **pending the Lead's gate**, to stand in PR #58's body. No final gate claimed. Generation instructions: `docs/evidence/pr-21/README.md`; generation pending the Lead's execution.
+  Historical coder-head CI (superseded, not final gate evidence): B 49118673309; C and its review fixes; D 49127733048, 49129854400; E 49136340148, 49153989075. Round-1 reviewed head `c8394b7f` run 49137144297 green, superseded. Final reviewed implementation `bb62f8e6`: run 49157370447 all six jobs SUCCESS (verified through connector); does not include F. Generation COMPLETE at the Lead's artifacts commit `6c35b481` (28 synthetic artifacts; the exporter sanitizer drops internal `cache_key` references; gitleaks clean; the Lead's collect-only 100; the Lead's records correction commit follows). Final records/artifacts-head run number, exact SHA and TESTS/six-check conclusion: **pending the Lead's gate**, to stand in PR #58's body. No final gate claimed. Generation instructions: `docs/evidence/pr-21/README.md`.
 
 - PR-20 on `tb/pr-20-artifact-production-v2` (draft #57), design accepted in round 2; both independent reviewers MERGE at the closed implementation heads. Lead's verified selections:
 
@@ -415,7 +415,7 @@ CI (ADR-0042): the files of the suite in three shards balanced by the tests pyte
 
 ## Next precise action
 
-1. PR-21, draft #58: A–E closed at `bb62f8e6`; run the synthetic generation pin on the Lead's isolated lane with `TRAVELBOOK_EXPORT_PR21_EXAMPLES=1`, review actual output and manifests (full size and reduced; I05 against the displayed photo), stage only the 28 named synthetic files, record generation/collect-only results, then obtain records review and record the exact final records/artifacts-head CI in the PR body at the Lead's gate before the squash decision. No final approval claimed.
+1. PR-21, draft #58: A–E closed at `bb62f8e6`; batch F generation COMPLETE at the Lead's artifacts commit `6c35b481` (28 reviewed synthetic artifacts; the exporter sanitizer drops internal `cache_key` references; gitleaks clean; the Lead's collect-only 100), records correction next. Deliver the batch F re-read to the three reviewers; on MERGE run the Lead's gate (`gh pr ready 58`, then the finish script) recording the exact final records/artifacts-head CI in the PR body before the squash decision. No final approval claimed.
 2. The change of CI (`ci/test-shards`, ADR-0042) is merged — https://github.com/Gancharje/storybook/pull/49, `62685bf0`, 2026-12-10 19:35 MSK: four green runs, the `test` job 9:12 → 5:05 on the suite of PR-11.
 3. Then one at a time, each through the same gate — the move onto `main`, three reviewers before the push, one run of CI, the squash: PR-22 … PR-36.
 4. Owed from `main`, a small pull request of its own: the shared guard of the kept answers of L2 and L3; the package import in the import rule of L2; `revision=job.revision` in the kept filter of the gate.

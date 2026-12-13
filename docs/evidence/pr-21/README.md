@@ -84,9 +84,14 @@ Collect-only on the configured lane:
 python -m pytest tests/test_artwork_graphics.py tests/test_graphics_evidence.py tests/test_graphics_measurements.py tests/test_graphics_local_evidence.py tests/test_graphics_decorations.py tests/test_graphics_schematic.py tests/test_graphics_production.py tests/test_catalog_reachability.py --collect-only -q
 ```
 
-**Status:** generation pending the Lead's execution. No rendered artifacts
-or visual review result claimed. At the final reviewed implementation
-head `bb62f8e6`, CI 49157370447 ran 96 cases in those eight files
-(six jobs successful overall); F adds one pin, not a measured collection
-result. Actual collect-only and final exact records/artifacts-head CI
-are pending the Lead's gate. LOCAL: not run (no local checkout).
+**Status:** generation COMPLETE. The pin passed on the Lead's isolated
+lane `lane_f21n` with the export flag; the 28 named synthetic files were
+generated through the actual preparation/publication path, reviewed
+before staging per the procedure above, and committed at `6c35b481`
+together with the exporter sanitizer that drops internal `cache_key`
+references (the committed evidence is gitleaks clean; content and output
+digests are retained). The Lead's collect-only at that head is 100
+collected. The final exact records/artifacts-head CI run stands in PR
+#58's body via the Lead's gate. LOCAL: the pin and the eight-file set on
+the Lead's configured lane. No visual-acceptance claim beyond the
+recorded review findings.
