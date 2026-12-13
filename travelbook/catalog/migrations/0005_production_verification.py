@@ -135,14 +135,28 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="ProductionVerification",
             fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True, primary_key=True, serialize=False, verbose_name="ID"
+                    ),
+                ),
                 ("corpus_generation", models.PositiveBigIntegerField()),
                 ("admitted_key", models.CharField(max_length=64)),
-                ("origin", models.CharField(max_length=12, choices=[
-                    ("document", "Document"), ("photo_crop", "Crop of a photo"),
-                    ("diagram", "Diagram"), ("generated", "Generated"),
-                    ("decorative", "Decorative"), ("text", "Text"),
-                ])),
+                (
+                    "origin",
+                    models.CharField(
+                        max_length=12,
+                        choices=[
+                            ("document", "Document"),
+                            ("photo_crop", "Crop of a photo"),
+                            ("diagram", "Diagram"),
+                            ("generated", "Generated"),
+                            ("decorative", "Decorative"),
+                            ("text", "Text"),
+                        ],
+                    ),
+                ),
                 ("request_digest", models.CharField(max_length=64)),
                 ("source_hashes", models.JSONField()),
                 ("semantic_hash", models.CharField(max_length=64)),
@@ -154,35 +168,49 @@ class Migration(migrations.Migration):
                 ("mask_hash", models.CharField(blank=True, max_length=64)),
                 ("mask_data", models.BinaryField(null=True, editable=False)),
                 ("verified_at", models.DateTimeField(auto_now_add=True)),
-                ("request", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE,
-                    related_name="verifications", to="catalog.componentrequest")),
-                ("revision", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE,
-                    to="trips.revision")),
+                (
+                    "request",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE,
+                        related_name="verifications",
+                        to="catalog.componentrequest",
+                    ),
+                ),
+                (
+                    "revision",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="trips.revision"
+                    ),
+                ),
             ],
-            options={"constraints": [
-                models.UniqueConstraint(fields=["request", "admitted_key"], name="catalog_verification_identity"),
-                models.CheckConstraint(
-                    condition=models.Q(admitted_key__regex=r"^[0-9a-f]{64}$")
-                    & models.Q(request_digest__regex=r"^[0-9a-f]{64}$")
-                    & models.Q(semantic_hash__regex=r"^[0-9a-f]{64}$")
-                    & models.Q(configuration_hash__regex=r"^[0-9a-f]{64}$")
-                    & models.Q(output_hash__regex=r"^[0-9a-f]{64}$")
-                    & models.Q(origin__in=("document", "photo_crop"))
-                    & ~models.Q(verifier_version="")
-                    & models.Q(production_version__startswith="pr20-local-"),
-                    name="catalog_verification_shape",
-                ),
-                models.CheckConstraint(
-                    condition=db.json_is("source_hashes", "array")
-                    & db.json_is("manifest", "object"),
-                    name="catalog_verification_json",
-                ),
-                models.CheckConstraint(
-                    condition=models.Q(mask_hash="", mask_data__isnull=True)
-                    | models.Q(mask_hash__regex=r"^[0-9a-f]{64}$", mask_data__isnull=False),
-                    name="catalog_verification_mask",
-                ),
-            ]},
+            options={
+                "constraints": [
+                    models.UniqueConstraint(
+                        fields=["request", "admitted_key"], name="catalog_verification_identity"
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(admitted_key__regex=r"^[0-9a-f]{64}$")
+                        & models.Q(request_digest__regex=r"^[0-9a-f]{64}$")
+                        & models.Q(semantic_hash__regex=r"^[0-9a-f]{64}$")
+                        & models.Q(configuration_hash__regex=r"^[0-9a-f]{64}$")
+                        & models.Q(output_hash__regex=r"^[0-9a-f]{64}$")
+                        & models.Q(origin__in=("document", "photo_crop"))
+                        & ~models.Q(verifier_version="")
+                        & models.Q(production_version__startswith="pr20-local-"),
+                        name="catalog_verification_shape",
+                    ),
+                    models.CheckConstraint(
+                        condition=db.json_is("source_hashes", "array")
+                        & db.json_is("manifest", "object"),
+                        name="catalog_verification_json",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(mask_hash="", mask_data__isnull=True)
+                        | models.Q(mask_hash__regex=r"^[0-9a-f]{64}$", mask_data__isnull=False),
+                        name="catalog_verification_mask",
+                    ),
+                ]
+            },
         ),
         migrations.RunSQL(FORWARD, REVERSE),
     ]

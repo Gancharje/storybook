@@ -841,7 +841,9 @@ class _Evidence:
         return dict(sorted(self.hashes.items()))
 
 
-def checked_hashes(trip, request, origin, *, data=None, graph=None, ancestors=frozenset(), local=False):
+def checked_hashes(
+    trip, request, origin, *, data=None, graph=None, ancestors=frozenset(), local=False
+):
     """Authenticate canonical evidence and its transitive content under the trip fence."""
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
     _require(
@@ -986,26 +988,37 @@ def local_preparation_requirements(trip, request, *, hashes=None):
     used only for that object's current, exact original.
     """
     _require(_graph_reader is not None, "The currentness graph is unavailable.")
-    _require(request.type in ("V01", "V02", "V06", "V07", "V10", "V12"),
-             "There is no local visual production capability.")
-    _require(request.status in ("approved", "queued", "failed", "ready"),
-             "Local production requires an approved request.")
+    _require(
+        request.type in ("V01", "V02", "V06", "V07", "V10", "V12"),
+        "There is no local visual production capability.",
+    )
+    _require(
+        request.status in ("approved", "queued", "failed", "ready"),
+        "Local production requires an approved request.",
+    )
     graph = _graph_reader(trip)
     origin = "document" if request.type == "V12" else "photo_crop"
     if hashes is None:
         hashes = checked_hashes(trip, request, origin, graph=graph, local=True)
     evidence = _Evidence(trip, request, graph, frozenset())
-    assets = (request.payload["asset_ids"] if request.type == "V06"
-              else [request.payload["asset_id"]])
-    _require(1 <= len(assets) <= 4 and len(set(assets)) == len(assets),
-             "The selected local sources exceed the production bounds.")
+    assets = (
+        request.payload["asset_ids"] if request.type == "V06" else [request.payload["asset_id"]]
+    )
+    _require(
+        1 <= len(assets) <= 4 and len(set(assets)) == len(assets),
+        "The selected local sources exceed the production bounds.",
+    )
     anchor_ref = request.payload.get("object_ref")
     bbox = None
     if anchor_ref is not None:
         candidate = evidence.object(anchor_ref, assets[0])
         if candidate.bbox_xmin is not None:
-            bbox = [candidate.bbox_xmin, candidate.bbox_ymin,
-                    candidate.bbox_xmax, candidate.bbox_ymax]
+            bbox = [
+                candidate.bbox_xmin,
+                candidate.bbox_ymin,
+                candidate.bbox_xmax,
+                candidate.bbox_ymax,
+            ]
     constraints = []
     for asset in assets:
         boxes = []
@@ -1020,7 +1033,11 @@ def local_preparation_requirements(trip, request, *, hashes=None):
             if ref.startswith("object:"):
                 if row.get("asset_ref") != asset:
                     continue
-                if row.get("bbox") and row.get("certainty") == "visible" and ref not in graph["issues"]:
+                if (
+                    row.get("bbox")
+                    and row.get("certainty") == "visible"
+                    and ref not in graph["issues"]
+                ):
                     boxes.append(row["bbox"])
                 else:
                     boxes.append(None)
@@ -1028,14 +1045,17 @@ def local_preparation_requirements(trip, request, *, hashes=None):
                 # No spatial coordinates for story/claim/observation protection.
                 # Preserve all selected originals conservatively.
                 boxes.append(None)
-        constraints.append({
-            "fit": "contain" if request.type == "V12" else "cover",
-            "protected_boxes": boxes,
-            "detail_box": bbox if request.type == "V10" else None,
-        })
+        constraints.append(
+            {
+                "fit": "contain" if request.type == "V12" else "cover",
+                "protected_boxes": boxes,
+                "detail_box": bbox if request.type == "V10" else None,
+            }
+        )
     permissions = (
         artifact_preparation_requirements(trip, request, graph=graph, hashes=hashes)
-        if request.type == "V12" else None
+        if request.type == "V12"
+        else None
     )
     return {
         "type": request.type,
@@ -1047,14 +1067,20 @@ def local_preparation_requirements(trip, request, *, hashes=None):
         "evidence_hashes": hashes,
         "permissions": permissions,
         "producer": request.producer,
-        "request_digest": _hash({
-            **_specification(request),
-            "request": str(request.pk), "trip": str(trip.pk),
-            "revision": request.revision.number, "producer": request.producer,
-            "dependencies": request.dependencies, "activation": request.activation,
-            "allowed_representation": request.allowed_representation,
-            "variant": request.variant, "spec_version": request.spec_version,
-        }),
+        "request_digest": _hash(
+            {
+                **_specification(request),
+                "request": str(request.pk),
+                "trip": str(trip.pk),
+                "revision": request.revision.number,
+                "producer": request.producer,
+                "dependencies": request.dependencies,
+                "activation": request.activation,
+                "allowed_representation": request.allowed_representation,
+                "variant": request.variant,
+                "spec_version": request.spec_version,
+            }
+        ),
     }
 
 

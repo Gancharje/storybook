@@ -70,32 +70,42 @@ def _sources(trip, refs):
                 raise verified.unavailable()
         except (OSError, InvalidKey):
             raise verified.unavailable() from None
-        sources.append(interface.SourceAsset(
-            asset_ref=ref,
-            original_hash=asset.content_hash,
-            proxy_hash=hashlib.sha256(proxy).hexdigest(),
-            oriented_size=(asset.width, asset.height),
-            open_original=partial(storage.open, asset.original_key),
-            open_proxy=partial(storage.open, asset.proxy_key),
-        ))
+        sources.append(
+            interface.SourceAsset(
+                asset_ref=ref,
+                original_hash=asset.content_hash,
+                proxy_hash=hashlib.sha256(proxy).hexdigest(),
+                oriented_size=(asset.width, asset.height),
+                open_original=partial(storage.open, asset.original_key),
+                open_proxy=partial(storage.open, asset.proxy_key),
+            )
+        )
     return tuple(sources)
 
 
 def _source_manifest(assets):
     return [
-        {"asset_ref": asset.asset_ref, "original_hash": asset.original_hash,
-         "proxy_hash": asset.proxy_hash, "oriented_size": list(asset.oriented_size)}
+        {
+            "asset_ref": asset.asset_ref,
+            "original_hash": asset.original_hash,
+            "proxy_hash": asset.proxy_hash,
+            "oriented_size": list(asset.oriented_size),
+        }
         for asset in assets
     ]
 
 
 def _constraints(requirements):
-    return tuple(interface.PhotoConstraints(
-        fit=item["fit"],
-        protected_boxes=tuple(None if box is None else tuple(box)
-                              for box in item["protected_boxes"]),
-        detail_box=None if item["detail_box"] is None else tuple(item["detail_box"]),
-    ) for item in requirements["constraints"])
+    return tuple(
+        interface.PhotoConstraints(
+            fit=item["fit"],
+            protected_boxes=tuple(
+                None if box is None else tuple(box) for box in item["protected_boxes"]
+            ),
+            detail_box=None if item["detail_box"] is None else tuple(item["detail_box"]),
+        )
+        for item in requirements["constraints"]
+    )
 
 
 @transaction.atomic
@@ -118,11 +128,13 @@ def _model_fields(model):
 
 
 def _segmentation_config(target, constraints, requirements, model, backend):
-    return verified.digest({
-        "adapter": interface.configuration_identity(_config(target, constraints)),
-        "segmentation": segmentation.configuration_identity(model, backend),
-        "bbox": requirements["bbox"],
-    })
+    return verified.digest(
+        {
+            "adapter": interface.configuration_identity(_config(target, constraints)),
+            "segmentation": segmentation.configuration_identity(model, backend),
+            "bbox": requirements["bbox"],
+        }
+    )
 
 
 def _mask_geometry(size):
@@ -154,7 +166,8 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
     kind = requirements["type"]
     anchor = requirements["anchor_ref"]
     manifest = {
-        "type": kind, "target_pixels": list(target),
+        "type": kind,
+        "target_pixels": list(target),
         "sources": _source_manifest(assets),
         "constraints": requirements["constraints"],
         "bbox": requirements["bbox"],
@@ -168,8 +181,11 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
             raise verified.unavailable()
         with photos.decoded_source(assets[0], target_pixels=target) as decoded:
             cutout = segmentation.segment(
-                decoded.image, tuple(requirements["bbox"]), constraints[0],
-                model=model, backend=backend,
+                decoded.image,
+                tuple(requirements["bbox"]),
+                constraints[0],
+                model=model,
+                backend=backend,
             )
             if cutout.status != "prepared":
                 raise interface.refused("component_unavailable", "The local cutout is unavailable.")
@@ -178,40 +194,57 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
             data = _safe_cutout(artifact.data)
             configuration = _segmentation_config(target, constraints, requirements, model, backend)
             cells = (local._placement(assets[0], decoded, (0, 0, *target), _mask_geometry(target)),)
-            manifest.update({
-                "mask_hash": artifact.mask_hash,
-                "source_pixel_hash": artifact.source_pixel_hash,
-                "model": _model_fields(model),
-            })
+            manifest.update(
+                {
+                    "mask_hash": artifact.mask_hash,
+                    "source_pixel_hash": artifact.source_pixel_hash,
+                    "model": _model_fields(model),
+                }
+            )
         representation = "cutout"
     else:
         request = interface.ProductionRequest(
-            trip_id=str(trip.pk), request_id=str(request_id), revision=revision,
-            corpus_generation=generation, component_type=kind,
+            trip_id=str(trip.pk),
+            request_id=str(request_id),
+            revision=revision,
+            corpus_generation=generation,
+            component_type=kind,
             source_refs=tuple(requirements["source_refs"]),
             request_digest=requirements["request_digest"],
             anchor_ref=anchor if kind == "V10" else None,
             evidence_trip=trip if kind == "V12" else None,
         )
-        artifact = interface.produce(request, target, target, assets, constraints,
-                                     requirements["request_digest"])
+        artifact = interface.produce(
+            request, target, target, assets, constraints, requirements["request_digest"]
+        )
         data, cells = artifact.data, artifact.cells
         representation, anchor = artifact.representation, artifact.anchor_ref
         configuration = artifact.configuration_hash
         # A full-frame V10 fallback is a suggestion for V01, not a ready detail.
         if representation == "original_fallback":
-            raise interface.refused("component_unavailable", "The anchored detail needs a photo fallback.")
-    manifest.update({
-        "representation": representation, "anchor_ref": anchor,
-        "geometry": {"width": target[0], "height": target[1], "alpha": kind == "V02"},
-        "cells": [asdict(cell) | {"destination_rectangle": cell.destination_rectangle}
-                  for cell in cells],
-    })
+            raise interface.refused(
+                "component_unavailable", "The anchored detail needs a photo fallback."
+            )
+    manifest.update(
+        {
+            "representation": representation,
+            "anchor_ref": anchor,
+            "geometry": {"width": target[0], "height": target[1], "alpha": kind == "V02"},
+            "cells": [
+                asdict(cell) | {"destination_rectangle": cell.destination_rectangle}
+                for cell in cells
+            ],
+        }
+    )
     return Proposal(
-        data=data, mask_data=mask, origin=requirements["origin"],
-        request_digest=requirements["request_digest"], corpus_generation=generation,
+        data=data,
+        mask_data=mask,
+        origin=requirements["origin"],
+        request_digest=requirements["request_digest"],
+        corpus_generation=generation,
         evidence_hashes=requirements["evidence_hashes"],
-        configuration_hash=configuration, manifest=_json(manifest),
+        configuration_hash=configuration,
+        manifest=_json(manifest),
     )
 
 
@@ -231,7 +264,9 @@ def _expected_geometry(kind, asset, target, constraint, permissions, anchor):
             raise verified.unavailable()
         return _mask_geometry(target)
     if kind == "V10":
-        geometry = photos.detail_geometry(asset.oriented_size, target, constraint, anchor_ref=anchor)
+        geometry = photos.detail_geometry(
+            asset.oriented_size, target, constraint, anchor_ref=anchor
+        )
         if geometry.fit_mode != "cover" or geometry.fallback_reason is not None:
             raise verified.unavailable()
         return geometry
@@ -270,7 +305,8 @@ def check_current(trip, request, row, hashes):
             or manifest["bbox"] != requirements["bbox"]
             or manifest["requested_anchor"] != requirements["anchor_ref"]
             or manifest["permissions"] != _json(requirements["permissions"])
-            or manifest["geometry"] != {"width": target[0], "height": target[1], "alpha": kind == "V02"}
+            or manifest["geometry"]
+            != {"width": target[0], "height": target[1], "alpha": kind == "V02"}
         ):
             raise verified.unavailable()
         if kind == "V02":
@@ -280,8 +316,10 @@ def check_current(trip, request, row, hashes):
             model = segmentation.ModelApproval(cache_root=Path("/"), **manifest["model"])
             backend = segmentation.LocalBackend(model.backend_id, model.backend_version, None)
             if (
-                model.approved is not True or model.redistribution_verified is not True
-                or model.commercial_use_verified is not True or model.license_id not in segmentation.LICENSES
+                model.approved is not True
+                or model.redistribution_verified is not True
+                or model.commercial_use_verified is not True
+                or model.license_id not in segmentation.LICENSES
                 or requirements["bbox"] is None
             ):
                 raise verified.unavailable()
@@ -291,32 +329,48 @@ def check_current(trip, request, row, hashes):
         if configuration != row.configuration_hash:
             raise verified.unavailable()
         expected_representation = {
-            "V02": "cutout", "V06": "montage", "V10": "detail", "V12": "artifact"
+            "V02": "cutout",
+            "V06": "montage",
+            "V10": "detail",
+            "V12": "artifact",
         }.get(kind, "photo")
-        if (
-            manifest["representation"] != expected_representation
-            or manifest["anchor_ref"] != (requirements["anchor_ref"] if kind in ("V02", "V10") else None)
+        if manifest["representation"] != expected_representation or manifest["anchor_ref"] != (
+            requirements["anchor_ref"] if kind in ("V02", "V10") else None
         ):
             raise verified.unavailable()
-        rectangles = (local.validate_montage(assets, target) if kind == "V06"
-                      else ((0, 0, *target),))
+        rectangles = local.validate_montage(assets, target) if kind == "V06" else ((0, 0, *target),)
         for asset, constraint, rect, cell in zip(
             assets, constraints, rectangles, manifest["cells"], strict=True
         ):
             size = (rect[2] - rect[0], rect[3] - rect[1])
-            geometry = _expected_geometry(kind, asset, size, constraint,
-                                          requirements["permissions"], requirements["anchor_ref"])
+            geometry = _expected_geometry(
+                kind,
+                asset,
+                size,
+                constraint,
+                requirements["permissions"],
+                requirements["anchor_ref"],
+            )
             # Source orientation and color interpretation were measured at
             # admission and are bound by the exact original/proxy digests.
             if cell["orientation"] not in range(1, 9) or cell["color_policy"] not in (
-                "icc_to_srgb", "untagged_to_srgb"
+                "icc_to_srgb",
+                "untagged_to_srgb",
             ):
                 raise verified.unavailable()
             expected = interface.SourcePlacement(
-                asset.asset_ref, asset.original_hash, asset.proxy_hash, asset.oriented_size,
-                cell["orientation"], cell["color_policy"], rect, geometry,
+                asset.asset_ref,
+                asset.original_hash,
+                asset.proxy_hash,
+                asset.oriented_size,
+                cell["orientation"],
+                cell["color_policy"],
+                rect,
+                geometry,
             )
-            if cell != _json(asdict(expected) | {"destination_rectangle": expected.destination_rectangle}):
+            if cell != _json(
+                asdict(expected) | {"destination_rectangle": expected.destination_rectangle}
+            ):
                 raise verified.unavailable()
     except (KeyError, TypeError, ValueError, ApiError) as error:
         raise verified.unavailable() from error

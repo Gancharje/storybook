@@ -36,6 +36,7 @@ def acquisition(job):
     The lease fence takes trip then job. Catalog takes the request lock
     only after entry, and calls the expiry check after all writes.
     """
+
     @contextmanager
     def held():
         expected = _input(job)
@@ -54,15 +55,22 @@ def acquisition(job):
 
 def prepare(job, *, model=None, backend=None):
     request_id, target = _input(job)
-    return verification.prepare(job.trip, request_id, job.revision, target,
-                                model=model, backend=backend)
+    return verification.prepare(
+        job.trip, request_id, job.revision, target, model=model, backend=backend
+    )
 
 
 def admit(job, proposal, *, model=None, backend=None):
     request_id, target = _input(job)
     return lifecycle.admit_local(
-        job.trip, request_id, expected_revision=job.revision, target=target,
-        proposal=proposal, acquisition=acquisition(job), model=model, backend=backend,
+        job.trip,
+        request_id,
+        expected_revision=job.revision,
+        target=target,
+        proposal=proposal,
+        acquisition=acquisition(job),
+        model=model,
+        backend=backend,
     )
 
 
@@ -73,9 +81,15 @@ def complete(job, proposal, attempt):
     # The producer is pinned by the independently reconstructed manifest.
     # Catalog also checks it against the locked persisted request.
     return lifecycle.complete(
-        job.trip, request_id, expected_revision=job.revision, attempt_id=attempt.pk,
-        origin=proposal.origin, data=proposal.data, production_version=proposal.production_version,
-        configuration_hash=proposal.configuration_hash, evidence_hashes=proposal.evidence_hashes,
+        job.trip,
+        request_id,
+        expected_revision=job.revision,
+        attempt_id=attempt.pk,
+        origin=proposal.origin,
+        data=proposal.data,
+        production_version=proposal.production_version,
+        configuration_hash=proposal.configuration_hash,
+        evidence_hashes=proposal.evidence_hashes,
         provenance_value={"producer": proposal.manifest["producer"]},
         acquisition=acquisition(job),
     )
@@ -84,8 +98,11 @@ def complete(job, proposal, attempt):
 def _reuse(job):
     request_id, target = _input(job)
     return lifecycle.reuse_local(
-        job.trip, request_id, expected_revision=job.revision,
-        target=target, acquisition=acquisition(job),
+        job.trip,
+        request_id,
+        expected_revision=job.revision,
+        target=target,
+        acquisition=acquisition(job),
     )
 
 
@@ -115,8 +132,12 @@ def review_mask(user, trip_id, request_id):
 
 def review_cutout(user, trip_id, request_id, *, expected_revision, mask_hash, accepted):
     return lifecycle.review_cutout(
-        user, trip_id, request_id, expected_revision=expected_revision,
-        mask_hash=mask_hash, accepted=accepted,
+        user,
+        trip_id,
+        request_id,
+        expected_revision=expected_revision,
+        mask_hash=mask_hash,
+        accepted=accepted,
     )
 
 

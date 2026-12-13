@@ -27,13 +27,17 @@ def local_version(version):
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
-    ).encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+    ).hexdigest()
 
 
 def unavailable():
-    return unprocessable("component_unavailable", "The downstream production verification is unavailable.")
+    return unprocessable(
+        "component_unavailable", "The downstream production verification is unavailable."
+    )
 
 
 def reconstruct(trip, request_id, revision, target, proposal, *, model=None, backend=None):
@@ -79,19 +83,25 @@ def persist(request, key, proposal):
 
 def authenticate(trip, request, row, origin, version, configuration, hashes, data):
     if (
-        row is None or _check is None
-        or row.request_id != request.pk or row.revision_id != request.revision_id
+        row is None
+        or _check is None
+        or row.request_id != request.pk
+        or row.revision_id != request.revision_id
         or row.corpus_generation != trip_corpus.generation(trip)
-        or row.origin != origin or row.production_version != version
-        or row.configuration_hash != configuration or row.semantic_hash != digest(hashes)
+        or row.origin != origin
+        or row.production_version != version
+        or row.configuration_hash != configuration
+        or row.semantic_hash != digest(hashes)
         or not local_version(version)
-        or not isinstance(data, bytes) or not 0 < len(data) <= MAX_ART_BYTES
+        or not isinstance(data, bytes)
+        or not 0 < len(data) <= MAX_ART_BYTES
         or hashlib.sha256(data).hexdigest() != row.output_hash
     ):
         raise unavailable()
     if request.type == "V02":
         if (
-            row.mask_data is None or not 0 < len(row.mask_data) <= MAX_ART_BYTES
+            row.mask_data is None
+            or not 0 < len(row.mask_data) <= MAX_ART_BYTES
             or hashlib.sha256(row.mask_data).hexdigest() != row.mask_hash
             or row.manifest.get("mask_hash") != row.mask_hash
         ):

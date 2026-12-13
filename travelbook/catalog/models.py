@@ -364,8 +364,7 @@ class ProductionVerification(models.Model):
                 name="catalog_verification_shape",
             ),
             models.CheckConstraint(
-                condition=db.json_is("source_hashes", "array")
-                & db.json_is("manifest", "object"),
+                condition=db.json_is("source_hashes", "array") & db.json_is("manifest", "object"),
                 name="catalog_verification_json",
             ),
             models.CheckConstraint(

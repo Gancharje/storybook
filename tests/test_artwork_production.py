@@ -10,7 +10,7 @@ from threading import Event
 import pytest
 from django.conf import settings
 from django.core.management import call_command
-from django.db import DatabaseError, connection, transaction
+from django.db import DatabaseError, transaction
 from django.utils import timezone
 from PIL import Image, ImageDraw
 
@@ -27,7 +27,11 @@ from tests.test_materialization_evidence import make, ref
 from travelbook.artwork import recovery, segmentation, services
 from travelbook.catalog import lifecycle
 from travelbook.catalog.models import (
-    Component, ComponentRequest, LifecycleEvent, ProductionRecord, ProductionVerification,
+    Component,
+    ComponentRequest,
+    LifecycleEvent,
+    ProductionRecord,
+    ProductionVerification,
 )
 from travelbook.core.errors import ApiError
 from travelbook.core.storage import LocalStorage
@@ -48,8 +52,12 @@ pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
 def claim(trip, request, size=(240, 160), *, version="synthetic"):
     payload = {"request_id": str(request.pk), "target_pixels": list(size)}
     row = Job.objects.create(
-        trip=trip, revision=trip.current_revision, operation=services.OPERATION,
-        input_hash=jobs.input_hash(payload), config_version=version, payload=payload,
+        trip=trip,
+        revision=trip.current_revision,
+        operation=services.OPERATION,
+        input_hash=jobs.input_hash(payload),
+        config_version=version,
+        payload=payload,
         max_attempts=3,
     )
     job = runner.claim(row.pk, "artwork-test")
@@ -66,9 +74,9 @@ def approve(trip, request):
 @pytest.fixture
 def local_job(book):
     asset = book.uploads[0]
-    request = approve(book.trip, make(
-        book, "V01", "hero", asset, asset, [asset], {"asset_id": asset}
-    ))
+    request = approve(
+        book.trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset})
+    )
     return claim(book.trip, request)
 
 
@@ -83,7 +91,9 @@ def record(job):
 def current(job, *, review=True):
     with transaction.atomic():
         return lifecycle.current_production(
-            job.trip, "request", request_id(job),
+            job.trip,
+            "request",
+            request_id(job),
             lambda request, origin, data, **kw: knowledge._materialization_evidence(
                 job.trip, request, origin, data=data, **kw
             ),
@@ -205,8 +215,9 @@ def test_interrupted_attempt_recovers_same_immutable_verification(local_job):
     first = services.admit(job, proposal)
     saved = record(job)
     assert services.admit(job, services.prepare(job)).pk == first.pk
-    lifecycle.transition(job.trip, request_id(job), "failed",
-                         expected_revision=job.revision, attempt_id=first.pk)
+    lifecycle.transition(
+        job.trip, request_id(job), "failed", expected_revision=job.revision, attempt_id=first.pk
+    )
     second = services.admit(job, services.prepare(job))
     assert first.pk != second.pk and first.admitted_key == second.admitted_key
     assert record(job).pk == saved.pk
@@ -219,7 +230,6 @@ def test_crash_orphan_and_historical_file_recovery(local_job, monkeypatch):
     job = local_job
     proposal = services.prepare(job)
     attempt = services.admit(job, proposal)
-    real = lifecycle.Component.objects.create
 
     def crash(**kwargs):
         raise KeyboardInterrupt("synthetic crash after file creation")
@@ -311,7 +321,9 @@ def test_populated_migration_round_trip_refuses_missing_new_verification(local_j
         services.produce(local_job)
 
 
-def test_production_preserves_upstream_snapshot_plan_manuscript_without_spend(writing_job, settings, monkeypatch):
+def test_production_preserves_upstream_snapshot_plan_manuscript_without_spend(
+    writing_job, settings, monkeypatch
+):
     trip, kept, plan = writing_job
     writing, identity, _ = checkpointed(writing_job)
     manuscript = manuscripts.publish(writing, identity)
@@ -341,6 +353,7 @@ def test_production_preserves_upstream_snapshot_plan_manuscript_without_spend(wr
 
 def mask_backend(image, bbox, constraints, weights):
     from travelbook.artwork import photos
+
     x0, y0, x1, y1 = photos.pixel_box(bbox, image.size)
     with Image.new("L", image.size, 0) as mask:
         ImageDraw.Draw(mask).ellipse((x0, y0, x1 - 1, y1 - 1), fill=255)
@@ -352,17 +365,31 @@ def mask_backend(image, bbox, constraints, weights):
 def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, approved, monkeypatch):
     asset = book.uploads[0]
     obj = ObjectCandidate.objects.filter(trip=book.trip, asset_ref=asset).first()
-    request = approve(book.trip, make(book, "V02", "detail", ref("object", obj),
-        asset, [asset], {"asset_id": asset, "object_ref": ref("object", obj)}))
+    request = approve(
+        book.trip,
+        make(
+            book,
+            "V02",
+            "detail",
+            ref("object", obj),
+            asset,
+            [asset],
+            {"asset_id": asset, "object_ref": ref("object", obj)},
+        ),
+    )
     row = book.photos_of()[asset]
     job = claim(book.trip, request, (row.width, row.height))
     model, backend = approved
     backend = replace(backend, infer=mask_backend)
     # The isolation/real-worker tests cover the actual subprocess. Here drive
     # the durable verifier, including independent reconstruction of the mask.
-    monkeypatch.setattr(segmentation, "_run_isolated",
-                        lambda image, bbox, constraints, model, backend:
-                        backend.infer(image, bbox, constraints, b"synthetic"))
+    monkeypatch.setattr(
+        segmentation,
+        "_run_isolated",
+        lambda image, bbox, constraints, model, backend: backend.infer(
+            image, bbox, constraints, b"synthetic"
+        ),
+    )
     proposal = services.prepare(job, model=model, backend=backend)
     for mask in (None, b"substituted"):
         with pytest.raises(ApiError):
@@ -376,27 +403,41 @@ def test_cutout_mask_binding_hidden_pixels_and_owner_review(book, approved, monk
     assert services.review_mask(book.trip.owner, book.trip.pk, request.pk) == proposal.mask_data
     with pytest.raises(ApiError):
         current(job)
-    with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(component.file_key) as stream:
-        with Image.open(stream) as image:
-            assert image.mode == "RGBA"
-            assert image.getpixel((0, 0)) == (0, 0, 0, 0)
-    services.review_cutout(book.trip.owner, book.trip.pk, request.pk,
-                           expected_revision=job.revision, mask_hash=proof.mask_hash, accepted=True)
+    with (
+        LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(component.file_key) as stream,
+        Image.open(stream) as image,
+    ):
+        assert image.mode == "RGBA"
+        assert image.getpixel((0, 0)) == (0, 0, 0, 0)
+    services.review_cutout(
+        book.trip.owner,
+        book.trip.pk,
+        request.pk,
+        expected_revision=job.revision,
+        mask_hash=proof.mask_hash,
+        accepted=True,
+    )
     assert current(job)[1]["content_hash"] == component.content_hash
+
 
 @pytest.mark.parametrize("dependency_kind", ["request", "component"])
 def test_dependency_authenticates_new_proof_and_actual_file(book, dependency_kind):
     asset = book.uploads[0]
-    parent = approve(book.trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset}))
+    parent = approve(
+        book.trip, make(book, "V01", "hero", asset, asset, [asset], {"asset_id": asset})
+    )
     job = claim(book.trip, parent)
     component = services.produce(job)
     dependency = ref(dependency_kind, parent if dependency_kind == "request" else component)
-    downstream = make(book, "V01", "hero", asset, asset, [asset],
-                      {"asset_id": asset}, dependencies=(dependency,))
+    downstream = make(
+        book, "V01", "hero", asset, asset, [asset], {"asset_id": asset}, dependencies=(dependency,)
+    )
+
     def hashes():
         return knowledge.materialization_evidence(
             book.trip, downstream.pk, "document", expected_revision=job.revision
         )
+
     assert dependency in hashes()
     storage = LocalStorage(settings.MEDIA_ROOT_PRIVATE)
     storage.delete(component.file_key)
@@ -410,8 +451,15 @@ def test_other_local_producers_survive_durable_verifier(book, kind):
     row = book.photos_of()[asset]
     if kind == "V06":
         topic = ref("topic", book.topics[0])
-        request = make(book, kind, "header_art", topic, topic, book.uploads,
-                       {"topic_ref": topic, "asset_ids": book.uploads, "description": "Photos"})
+        request = make(
+            book,
+            kind,
+            "header_art",
+            topic,
+            topic,
+            book.uploads,
+            {"topic_ref": topic, "asset_ids": book.uploads, "description": "Photos"},
+        )
         size = (248, 120)
     elif kind == "V07":
         request = make(book, kind, "hero", asset, asset, [asset], {"asset_id": asset})
@@ -419,28 +467,38 @@ def test_other_local_producers_survive_durable_verifier(book, kind):
     elif kind == "V10":
         obj = ObjectCandidate.objects.filter(trip=book.trip, asset_ref=asset).first()
         anchor = ref("object", obj)
-        request = make(book, kind, "detail", anchor, asset, [asset],
-                       {"asset_id": asset, "object_ref": anchor})
+        request = make(
+            book, kind, "detail", anchor, asset, [asset], {"asset_id": asset, "object_ref": anchor}
+        )
         size = (80, 80)
     else:
-        request = make(book, kind, "artifact", asset, asset, [asset],
-                       {"asset_id": asset, "object_ref": None})
+        request = make(
+            book, kind, "artifact", asset, asset, [asset], {"asset_id": asset, "object_ref": None}
+        )
         for facts in (
             {"kind": "verified_artifact", "rights_confirmed": True},
             {"kind": "verified_artifact_legibility", "minimum_content_pixels": [240, 160]},
         ):
             knowledge.append_evidence(
-                book.trip, source_ref=asset, target_ref=ref("request", request),
-                status="verified", provenance_value={"producer": "host"},
-                original_data={"asset_ref": asset, "object_ref": None,
-                               "content_hash": row.content_hash, **facts},
+                book.trip,
+                source_ref=asset,
+                target_ref=ref("request", request),
+                status="verified",
+                provenance_value={"producer": "host"},
+                original_data={
+                    "asset_ref": asset,
+                    "object_ref": None,
+                    "content_hash": row.content_hash,
+                    **facts,
+                },
             )
         size = (240, 160)
     job = claim(book.trip, approve(book.trip, request), size)
     component = services.produce(job)
     proof = record(job)
     assert proof.manifest["type"] == kind
-    assert proof.manifest["representation"] == {
-        "V06": "montage", "V07": "photo", "V10": "detail", "V12": "artifact"
-    }[kind]
+    assert (
+        proof.manifest["representation"]
+        == {"V06": "montage", "V07": "photo", "V10": "detail", "V12": "artifact"}[kind]
+    )
     assert current(job)[1]["content_hash"] == component.content_hash

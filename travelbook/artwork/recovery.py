@@ -34,8 +34,10 @@ def reconcile_trip(trip, *, now=None, batch=DEFAULT_BATCH):
     root = Path(storage.root).resolve()
     directory = root / str(trip.pk) / "art"
     if (
-        directory.is_symlink() or directory.parent.is_symlink()
-        or not directory.resolve().is_relative_to(root) or not directory.is_dir()
+        directory.is_symlink()
+        or directory.parent.is_symlink()
+        or not directory.resolve().is_relative_to(root)
+        or not directory.is_dir()
     ):
         return 0
     removed = 0
