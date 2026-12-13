@@ -101,7 +101,8 @@ from travelbook.contracts import loader
 from travelbook.contracts.checks import envelope_problems
 from travelbook.contracts.parsing import NotAnObject, parse_output
 from travelbook.contracts.problems import Problem, refusal
-from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError
+from travelbook.core.errors import THROTTLED, UNPROCESSABLE, ApiError, conflict
+from travelbook.core.refs import Ref
 from travelbook.gateway import budget, config, runtime
 from travelbook.gateway.interface import (
     Answer,
@@ -140,7 +141,7 @@ from travelbook.gateway.transport import (
     fingerprint,
     messages,
 )
-from travelbook.jobs import clock
+from travelbook.jobs import clock, registry
 from travelbook.jobs import services as jobs
 
 logger = logging.getLogger(__name__)
@@ -676,68 +677,92 @@ class _Completer:
         problems: list[Problem] = []
         note = ""
         call: ModelCall | None = None
-        for offset in range(attempts_allowed()):
-            # Take the limiter's place first. Its short row lock may wait;
-            # only afterwards is the acquisition checked for payment.
-            with self._held(prompt, job_id):
-                if offset > 0:
-                    # 4. The one repair: the same request with the problems added.
-                    note = repair_note(problems)
-                    if prompt.text_budget is not None:
-                        runtime.verify_text_request(prompt, response_format=asked_format)
-                        runtime.check_text_request(
-                            prompt, response_format=asked_format, repair=note
-                        )
-                    built = messages(prompt.system, prompt.user, prompt.images, repair=note)
-                input_tokens, output_tokens = estimate(prompt, repair=note)
-                call, room = self._admit(
-                    job=job,
-                    job_id=job_id,
-                    operation=operation,
-                    digest=digest,
-                    images=bool(prompt.images),
-                    offset=offset,
-                    still_held=still_held,
-                    fields={
-                        "job_id": job_pk,
-                        "operation": operation,
-                        "model": model,
-                        "request_fingerprint": digest,
-                        "prompt_version": version,
-                        "config_version": config_version,
-                        "input_bound": input_tokens,
-                        "output_bound": output_tokens,
-                        "price_snapshot": snapshots,
-                        "estimated_cost_usd": _figure(
-                            price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
-                            "estimated cost",
-                        ),
-                    },
-                )
-                request = Request(
-                    model=model,
-                    messages=tuple(built),
-                    max_output_tokens=bound,
-                    # Nothing the snapshot documents for the model; a caller
-                    # names a format to find out about it -- the probe of
-                    # PR-07, and L1's logical call since PR-08's live probe.
-                    response_format=asked_format,
-                    operation=operation,
-                    fingerprint=digest,
-                    selector=prompt.selector,
-                )
-                answer, problems = self._attempt(request, call, price, schema, validate, job_id)
-                # 6. The answer of the accepted attempt.
-                if answer is not None:
-                    return answer
-                if room == 1:
-                    break
-        # The output stayed invalid: what the caller sees is the contract.
-        assert call is not None  # the loop ran at least once
-        error = refusal(problems)
-        error.details["model_call_id"] = str(call.id)
-        error.job_id = job_id
-        raise error
+        limit = attempts_allowed()
+        repair_owner = None
+        try:
+            for offset in range(limit):
+                # Take the limiter's place first. Its short row lock may wait;
+                # only afterwards is the acquisition checked for payment.
+                with self._held(prompt, job_id):
+                    if offset > 0:
+                        # 4. The one repair: the same request with the problems added.
+                        note = repair_note(problems)
+                        if prompt.text_budget is not None:
+                            runtime.verify_text_request(prompt, response_format=asked_format)
+                            runtime.check_text_request(
+                                prompt, response_format=asked_format, repair=note
+                            )
+                        built = messages(prompt.system, prompt.user, prompt.images, repair=note)
+                    input_tokens, output_tokens = estimate(prompt, repair=note)
+                    call, room = self._admit(
+                        job=job,
+                        job_id=job_id,
+                        operation=operation,
+                        digest=digest,
+                        images=bool(prompt.images),
+                        offset=offset,
+                        selector=prompt.selector,
+                        repair_of=repair_owner if offset else None,
+                        still_held=still_held,
+                        fields={
+                            "job_id": job_pk,
+                            "operation": operation,
+                            "model": model,
+                            "request_fingerprint": digest,
+                            "prompt_version": version,
+                            "config_version": config_version,
+                            "input_bound": input_tokens,
+                            "output_bound": output_tokens,
+                            "price_snapshot": snapshots,
+                            "estimated_cost_usd": _figure(
+                                price.cost(input_tokens=input_tokens, output_tokens=output_tokens),
+                                "estimated cost",
+                            ),
+                        },
+                    )
+                    request = Request(
+                        model=model,
+                        messages=tuple(built),
+                        max_output_tokens=bound,
+                        # Nothing the snapshot documents for the model; a caller
+                        # names a format to find out about it -- the probe of
+                        # PR-07, and L1's logical call since PR-08's live probe.
+                        response_format=asked_format,
+                        operation=operation,
+                        fingerprint=digest,
+                        selector=prompt.selector,
+                    )
+                    repair_allowed = bool(call.photo_identity and room > 1 and offset + 1 < limit)
+                    if repair_allowed:
+                        repair_owner = call.pk
+                    answer, problems = self._attempt(
+                        request,
+                        call,
+                        price,
+                        schema,
+                        validate,
+                        job_id,
+                        repair_allowed=repair_allowed,
+                    )
+                    # 6. The answer of the accepted attempt.
+                    if answer is not None:
+                        return answer
+                    if room == 1:
+                        break
+            # The output stayed invalid: what the caller sees is the contract.
+            assert call is not None  # the loop ran at least once
+            error = refusal(problems)
+            error.details["model_call_id"] = str(call.id)
+            error.job_id = job_id
+            raise error
+        finally:
+            # Ordinary exits relinquish the slot. A dead worker leaves a
+            # bounded durable repair lease, never an unbounded process lock.
+            if repair_owner is not None:
+                try:
+                    ModelCall.objects.filter(pk=repair_owner).update(repair_until=None)
+                except Exception:
+                    logger.warning("gateway: repair slot cleanup failed; expiry still applies")
 
     def _refuse_accepted(self, operation, digest, job, job_id):
         if job is None:
@@ -753,7 +778,20 @@ class _Completer:
                 job_id=job_id,
             )
 
-    def _admit(self, *, job, job_id, operation, digest, images, offset, still_held, fields):
+    def _admit(
+        self,
+        *,
+        job,
+        job_id,
+        operation,
+        digest,
+        images,
+        offset,
+        selector,
+        repair_of,
+        still_held,
+        fields,
+    ):
         """One short transaction, after the limiter's place and before transport.
 
         All admissions of a job serialize on its trip and job rows. A previous
@@ -764,9 +802,18 @@ class _Completer:
         remains the only way to free a successful reserved result.
         """
         failure = None
+        photo_scope = None
         with transaction.atomic():
             if job is not None:
-                jobs.lock_admission(job)
+                row = jobs.lock_admission(job)
+                if operation == "l1" and row.operation == "l1":
+                    photo_scope = registry.admission_scope(row)
+                    if photo_scope is None and "asset_ref" in row.payload:
+                        raise conflict("The photo is no longer ready for analysis.")
+                    if photo_scope is not None:
+                        if str(Ref.parse(selector)) != photo_scope[0]:
+                            raise conflict("The prompt does not name the admitted photo.")
+                        fields["photo_identity"] = runtime.photo_identity(row.trip_id, *photo_scope)
             if still_held is not None:
                 # The L5 callback takes the snapshot and acquisition fences.
                 # Its nested atomic blocks retain those locks until this
@@ -779,12 +826,24 @@ class _Completer:
                     # ledger before touching such rows, in the same order as
                     # reserve/settle and the operator's budget commands.
                     budget._locked()
+                if photo_scope is not None:
+                    self._refuse_photo_unknown(job, photo_scope, job_id)
                 try:
-                    first, room = self._counted(operation, digest, job, job_id, images)
+                    first, room = self._counted(
+                        operation, digest, job, job_id, images, photo_scope=photo_scope
+                    )
                 except ApiError:
                     self._refuse_accepted(operation, digest, job, job_id)
+                    if photo_scope is not None:
+                        runtime.require_photo_admission(job.trip_id, *photo_scope, job_id=job_id)
                     raise
                 self._refuse_accepted(operation, digest, job, job_id)
+                if photo_scope is not None:
+                    # A different logical attempt can settle without the
+                    # trip lock. Re-read its terminal verdict after counting.
+                    runtime.require_photo_admission(job.trip_id, *photo_scope, job_id=job_id)
+                    self._refuse_photo_unknown(job, photo_scope, job_id)
+                    self._transfer_repair_slot(job, photo_scope, repair_of, digest, job_id)
                 if job is None:
                     first += offset
                     room -= offset
@@ -794,7 +853,17 @@ class _Completer:
                 # refusal. No transport is possible on this exit.
                 failure = error
             else:
-                if operation in ("l5_plan", "l5_write", "l5_review") and still_held is not None:
+                if photo_scope is not None:
+                    # Hold the trip/job locks until the new reservation
+                    # commits. Recheck after reserve, rolling it back on
+                    # any refusal or identity change, before transport.
+                    row = jobs.lock_admission(job)
+                    if registry.admission_scope(row) != photo_scope:
+                        raise conflict("The original photo changed before admission.")
+                    self._refuse_photo_unknown(job, photo_scope, job_id)
+                if (
+                    photo_scope is not None or operation in ("l5_plan", "l5_write", "l5_review")
+                ) and still_held is not None:
                     # Reservation may itself wait for the ledger lock. A
                     # lease can expire even while its row is locked. Abort
                     # outside the refusal handler to roll back the new row
@@ -803,6 +872,61 @@ class _Completer:
         if failure is not None:
             raise failure
         return call, room
+
+    def _refuse_photo_unknown(self, job, scope, job_id):
+        # A paid unknown attempt stays charged until the existing budget
+        # resolution explicitly ends it. The operator's resolution changes
+        # UNKNOWN to FAILED atomically with the decision and the ledger.
+        # An offline, unreserved fixture cannot hold a paid ambiguity.
+        unknown = (
+            runtime.unresolved_photo_calls(job.trip_id, *scope).order_by("created_at", "pk").first()
+        )
+        if unknown is not None:
+            raise ApiError(
+                "outcome_unknown",
+                UNKNOWN_MESSAGE,
+                GATEWAY_TIMEOUT,
+                {"model_call_id": str(unknown.pk), "category": unknown.error_category},
+                retryable=False,
+                job_id=job_id,
+            )
+
+    def _transfer_repair_slot(self, job, scope, repair_of, digest, job_id):
+        """Under the trip/ledger fence, transfer the durable slot to a repair.
+
+        The first attempt's settlement changes PREPARED to invalid_output
+        plus repair_until in one update. The same unique index covers both.
+        Only that invocation holds its predecessor ID; a late invocation
+        cannot acquire a repair after expiry or another admission.
+        """
+        rows = runtime._photo_calls(job.trip_id, *scope).filter(repair_until__isnull=False)
+        now = timezone.now()
+        holder = rows.first()
+        if repair_of is not None:
+            if (
+                holder is None
+                or holder.pk != repair_of
+                or holder.job_id != job.pk
+                or holder.request_fingerprint != digest
+                or holder.repair_until <= now
+            ):
+                raise conflict("The photo repair admission expired or was superseded.")
+            rows.filter(pk=repair_of).update(repair_until=None)
+        elif holder is not None:
+            if holder.repair_until > now:
+                raise ApiError(
+                    ATTEMPT_UNDERWAY,
+                    ATTEMPT_UNDERWAY_MESSAGE,
+                    THROTTLED,
+                    {
+                        "attempt": holder.attempt,
+                        "model_call_id": str(holder.pk),
+                        "retry_after_seconds": (holder.repair_until - now).total_seconds(),
+                    },
+                    retryable=True,
+                    job_id=job_id,
+                )
+            rows.filter(pk=holder.pk, repair_until__lte=now).update(repair_until=None)
 
     def _reserve_row(self, fields, attempt, job_id, images):
         """Create the prepared row and reserve inside the admission transaction."""
@@ -874,7 +998,14 @@ class _Completer:
         return float(getattr(self.transport, "text_timeout", TEXT_TIMEOUT_SECONDS))
 
     def _counted(
-        self, operation: str, digest: str, job: Any, job_id: str | None, images: bool
+        self,
+        operation: str,
+        digest: str,
+        job: Any,
+        job_id: str | None,
+        images: bool,
+        *,
+        photo_scope=None,
     ) -> tuple[int, int]:
         """``(first attempt of this call, how many it may still make)`` for the
         logical call named by the job, the operation and the fingerprint.
@@ -908,6 +1039,16 @@ class _Completer:
         now = timezone.now()
         timeout = timedelta(seconds=self._attempt_timeout(images))
         blocking = [row for row in previous if row.status == Status.PREPARED]
+        if photo_scope is not None:
+            # One in-flight reservation per photo, even when jobs have
+            # different logical keys, revisions or model configurations.
+            # Expiry uses the same started/never-started settlement rules.
+            by_id = {row.pk: row for row in blocking}
+            for row in runtime._photo_calls(job.trip_id, *photo_scope).filter(
+                status=Status.PREPARED
+            ):
+                by_id[row.pk] = row
+            blocking = list(by_id.values())
         if blocking:
             # A prepared row of the key always blocks: the new call writes
             # nothing and asks nothing while it stands. The moment the wait
@@ -1022,6 +1163,8 @@ class _Completer:
         schema: str,
         validate: Validator | None,
         job_id: str | None,
+        *,
+        repair_allowed: bool = False,
     ) -> tuple[Answer | None, list[Problem]]:
         """4 and 5: one attempt, judged, settled and told to the guard. Raises
         the ``ApiError`` of a transport that gave no answer, or the
@@ -1032,7 +1175,9 @@ class _Completer:
         non-retryable ``outcome_unknown`` (ruling I): a settle never hangs,
         and nothing is left ``prepared``."""
         try:
-            return self._ask(request, call, price, schema, validate, job_id)
+            return self._ask(
+                request, call, price, schema, validate, job_id, repair_allowed=repair_allowed
+            )
         except ApiError:
             raise  # settled where it was raised
         except BaseException as error:
@@ -1055,6 +1200,8 @@ class _Completer:
         schema: str,
         validate: Validator | None,
         job_id: str | None,
+        *,
+        repair_allowed: bool = False,
     ) -> tuple[Answer | None, list[Problem]]:
         """One attempt, from the transport to the settlement. Every exit
         settles the row here, or leaves it to ``_attempt``'s settlement of
@@ -1183,6 +1330,7 @@ class _Completer:
                 duration=response.duration_ms,
                 provider=provider,
                 source=source,
+                repair_allowed=repair_allowed,
             )
             return None, problems
         self._end(
@@ -1198,7 +1346,7 @@ class _Completer:
             source=source,
             response_hash=(
                 runtime.response_digest(data)
-                if call.operation in ("l5_plan", "l5_write", "l5_review")
+                if call.photo_identity or call.operation in ("l5_plan", "l5_write", "l5_review")
                 else ""
             ),
         )
@@ -1235,6 +1383,7 @@ class _Completer:
         source: str = "unknown",
         never_started: bool = False,
         response_hash: str = "",
+        repair_allowed: bool = False,
     ) -> bool:
         """5. The settlement: one statement, then the guard -- written once.
         The statement holds to the row it saw (``status=prepared``, and with
@@ -1267,6 +1416,11 @@ class _Completer:
             "duration_ms": duration if duration else clocked,
             "provider_request_id": (request_id or "")[:128],
             "finished_at": finished,
+            "repair_until": (
+                finished + timedelta(seconds=self._attempt_timeout(True))
+                if repair_allowed
+                else None
+            ),
         }
         holds = {"status": Status.PREPARED}
         if never_started:

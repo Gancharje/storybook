@@ -60,7 +60,11 @@ def component(trip_id, ref_id: str) -> Target | None:
     return Target(
         row,
         row.made_in,
-        row.active and row.review_status != ReviewStatus.REJECTED and _current(row.request),
+        row.active
+        and row.review_status != ReviewStatus.REJECTED
+        and row.request.status != RequestStatus.EXCLUDED
+        and (not row.productions.exists() or row.request.status == RequestStatus.READY)
+        and _current(row.request),
     )
 
 

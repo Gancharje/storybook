@@ -51,6 +51,7 @@ OPERATION_MAX_LENGTH = 32
 
 _handlers: dict[str, Handler] = {}
 _reconcilers: dict[str, Callable[..., None]] = {}
+_admissions: dict[str, Callable] = {}
 
 
 class NotRegistered(LookupError):
@@ -76,6 +77,20 @@ def register(operation: str, handler: Handler) -> None:
     if earlier is not None and earlier is not handler:
         raise RuntimeError(f"{operation} is already registered with another handler")
     _handlers[operation] = handler
+
+
+def register_admission(operation: str, check: Callable) -> None:
+    """Register a domain's durable admission check, without importing that domain."""
+    check_operation(operation)
+    if operation in _admissions and _admissions[operation] is not check:
+        raise RuntimeError(f"{operation} already has an admission check")
+    _admissions[operation] = check
+
+
+def admission_scope(job, *, recover=False):
+    """Check a locked job's domain admission and return its optional stable scope."""
+    check = _admissions.get(job.operation)
+    return None if check is None else check(job, recover=recover)
 
 
 def handler_for(operation: str) -> Handler:

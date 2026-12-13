@@ -6,7 +6,7 @@ A route answers with and without the trailing slash: the specification writes
 
 from django.urls import path
 
-from travelbook.api import editorial, interview, jobs, l1, trips
+from travelbook.api import catalog, editorial, interview, jobs, l1, trips
 
 urlpatterns = [
     path("trips", trips.TripsView.as_view()),
@@ -87,4 +87,11 @@ from travelbook.api import l2  # noqa: E402
 urlpatterns += [
     path("trips/<uuid:trip_id>/topics", l2.TopicsView.as_view()),
     path("trips/<uuid:trip_id>/topics/", l2.TopicsView.as_view()),
+]
+
+
+# PR-19: owner-scoped reachability (no template evaluation).
+urlpatterns += [
+    path("trips/<uuid:trip_id>/catalog/reachability", catalog.ReachabilityView.as_view()),
+    path("trips/<uuid:trip_id>/catalog/reachability/", catalog.ReachabilityView.as_view()),
 ]

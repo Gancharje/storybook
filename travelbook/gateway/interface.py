@@ -129,8 +129,8 @@ class Completer(Protocol):
     the layer. ``still_held``, when given, is run inside the short admission
     transaction after taking the limiter's place, before every attempt
     (repair included). It raises if the acquisition or input is stale.
-    L5 also rechecks before committing the reservation; its callback must
-    be repeatable and retain its nested locks through admission. No lock
+    Photo-scoped L1 and L5 also recheck before committing the reservation;
+    their callbacks must be repeatable and retain nested locks through admission. No lock
     is held in transport."""
 
     def __call__(

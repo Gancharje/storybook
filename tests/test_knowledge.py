@@ -24,6 +24,7 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.utils import timezone
 
 from tests import handoff
+from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
 from travelbook.catalog.models import (
     Component,
@@ -577,7 +578,9 @@ def test_an_inactive_record_is_no_longer_in_force(world, trip, analysed):
     ObjectCandidate.objects.filter(pk=candidate.pk).update(active=False)
     Claim.objects.filter(pk=claim.pk).update(status=Claim.Status.RETRACTED)
     Memory.objects.filter(pk=memory.pk).update(active=False)
-    ComponentRequest.objects.filter(pk=scene.pk).update(status=RequestStatus.EXCLUDED)
+    lifecycle.transition(
+        trip, scene.pk, RequestStatus.EXCLUDED, expected_revision=trip.current_revision
+    )
     Component.objects.filter(pk=component.pk).update(review_status=ReviewStatus.REJECTED)
 
     for record in everything:
@@ -1175,7 +1178,7 @@ def test_the_database_wants_either_a_text_or_a_file(world, trip):
         "provenance": {},
         "review_status": "pending",
     }
-    file = base | {"origin": Origin.GENERATED, "file_key": "trip/art/x.png"}
+    file = base | {"origin": Origin.DOCUMENT, "file_key": "trip/art/x.png"}
     text = {
         "request": spec,
         "type": "T01",
@@ -1191,15 +1194,15 @@ def test_the_database_wants_either_a_text_or_a_file(world, trip):
         assert Component.objects.create(**file).pk and Component.objects.create(**text).pk
 
     bad = [
-        {"origin": Origin.GENERATED},
-        {"origin": Origin.GENERATED, "file_key": "k", "text": "t"},
+        {"origin": Origin.DOCUMENT},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "text": "t"},
         {"origin": Origin.TEXT, "text": "t", "file_key": "k"},
-        {"origin": Origin.GENERATED, "text": "t"},
-        {"origin": Origin.GENERATED, "file_key": "k", "content_hash": "xyz"},
-        {"origin": Origin.GENERATED, "file_key": "k", "review_status": "fine"},
-        {"origin": Origin.GENERATED, "file_key": "k", "type": "X99"},
-        {"origin": Origin.GENERATED, "file_key": "k", "subject_ref": "photo p01"},
-        {"origin": Origin.GENERATED, "file_key": "k", "provenance": []},
+        {"origin": Origin.DOCUMENT, "text": "t"},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "content_hash": "xyz"},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "review_status": "fine"},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "type": "X99"},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "subject_ref": "photo p01"},
+        {"origin": Origin.DOCUMENT, "file_key": "k", "provenance": []},
     ]
     for fields in bad:
         with pytest.raises(IntegrityError), transaction.atomic():

@@ -18,7 +18,7 @@ from tests.test_interview_kit import book as book
 from tests.test_interview_kit import current, new_key, say
 from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_interview_kit import spicy as spicy
-from travelbook.catalog import registry
+from travelbook.catalog import lifecycle, registry
 from travelbook.catalog.models import ComponentRequest
 from travelbook.interview import services
 from travelbook.interview.models import Answer, Interaction
@@ -402,7 +402,9 @@ def test_historical_records_are_accounted_for_but_not_selectable(book):
     request = ComponentRequest.objects.filter(trip=book.trip).order_by("pk").first()
     assert request is not None
     request_ref = f"request:{request.pk}"
-    ComponentRequest.objects.filter(pk=request.pk).update(status="excluded")
+    lifecycle.transition(
+        book.trip, request.pk, "excluded", expected_revision=book.trip.current_revision
+    )
     found = project(book.trip)
     assert_coverage(
         found, expected_refs(book.trip), omitted={ref: "inactive", request_ref: "excluded"}

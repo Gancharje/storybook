@@ -1008,6 +1008,30 @@ def create_request(
         )
 
 
+# The catalog owns lifecycle and asks this owner to authenticate evidence
+# under the same lock at both queue admission and publication.
+def _materialization_evidence(trip, request, origin, *, data=None):
+    from travelbook.knowledge.materialization import checked_hashes
+
+    return checked_hashes(trip, request, origin, data=data)
+
+
+@transaction.atomic
+def materialization_evidence(trip, request_id, origin, *, expected_revision):
+    """Read the current evidence identity or report component_unavailable.
+
+    The caller owns authorization (as for other knowledge services). This
+    does not approve, queue, render, or declare a component ready.
+    """
+    from travelbook.core.errors import not_found
+
+    revision = trips.revision_in_force(trip, expected_revision=expected_revision)
+    request = catalog.request_for_materialization(trip, request_id, revision)
+    if request is None:
+        raise not_found()
+    return _materialization_evidence(trip, request, origin)
+
+
 def ref_of(request: ComponentRequest) -> Ref:
     """The canonical reference of a request: to declare it in a ``LocalIds``."""
     return request_ref(request)
@@ -1152,6 +1176,7 @@ __all__ = [
     "claims_of_subject",
     "claims_standing",
     "create_request",
+    "materialization_evidence",
     "memories_standing",
     "memory_refs",
     "merge_memory",

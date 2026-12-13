@@ -24,10 +24,13 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from django.conf import settings
+from django.db.models import Q
 
-from travelbook.core.errors import conflict, unprocessable
+from travelbook.core.errors import ApiError, conflict, unprocessable
+from travelbook.core.refs import Ref
 from travelbook.gateway import budget, config, limiter
 from travelbook.gateway.interface import Completer, Guard, Prompt, TextBudget
 
@@ -92,6 +95,225 @@ def fixture_completer(
     else:
         transport = FixtureTransport(fixtures or ())
     return make_completer(transport=transport)
+
+
+# RS2: the durable refusal is the gateway's settled attempt, not a job
+# status or a best-effort PhotoAnalysis failure. No model data is stored.
+_PHOTO_REFUSALS = ("refused", "bad_request")
+_PHOTO_REFUSAL_MESSAGE = "The model provider refused this photo. It will not be asked again."
+
+
+def photo_identity(trip_id, asset_ref, content_hash):
+    """Stable identity of a particular original upload, independent of versions."""
+    ref = Ref.parse(asset_ref)
+    if (
+        ref.kind != "asset"
+        or not isinstance(content_hash, str)
+        or len(content_hash) != 64
+        or set(content_hash) - set("0123456789abcdef")
+    ):
+        raise ValueError("A photo identity requires an asset reference and original SHA-256.")
+    return response_digest(
+        {
+            "trip": str(UUID(str(trip_id))),
+            "asset": str(ref),
+            "original": content_hash,
+        }
+    )
+
+
+def _photo_calls(trip_id, asset_ref, content_hash):
+    from travelbook.gateway.models import ModelCall
+
+    ref = Ref.parse(asset_ref)
+    # Legacy rows have no bound digest. A stored upload's ID is immutable;
+    # recognize either UUID spelling that the original job could have used.
+    legacy = Q(job__payload__asset_ref=str(ref))
+    try:
+        ident = UUID(ref.id)
+    except ValueError:
+        pass
+    else:
+        legacy |= Q(job__payload__asset_ref__iexact=f"asset:{ident}")
+        legacy |= Q(job__payload__asset_ref__iexact=f"asset:{ident.hex}")
+    return ModelCall.objects.filter(
+        job__trip_id=trip_id, job__operation="l1", operation="l1"
+    ).filter(
+        Q(photo_identity=photo_identity(trip_id, asset_ref, content_hash))
+        | (Q(photo_identity="") & legacy)
+    )
+
+
+# These are the same predicates used by the paid admission boundary.
+_REFUSAL_ROWS = Q(
+    status="failed",
+    error_category__in=_PHOTO_REFUSALS,
+    started_at__isnull=False,
+    finished_at__isnull=False,
+)
+_UNRESOLVED_ROWS = Q(status="unknown", reserved_at__isnull=False)
+
+
+def _photo_observations(trip_id, assets, condition):
+    """One statement snapshot of the requested ledger facts, including legacy IDs."""
+    from travelbook.gateway.models import ModelCall
+
+    if not assets:
+        return
+    identities = {
+        photo_identity(trip_id, asset_ref, digest): asset_ref
+        for asset_ref, digest in assets.items()
+    }
+    rows = (
+        ModelCall.objects.filter(
+            job__trip_id=trip_id,
+            job__operation="l1",
+            operation="l1",
+        )
+        .filter(Q(photo_identity__in=identities) | Q(photo_identity=""), condition)
+        .order_by("finished_at", "pk")
+        .values(
+            "id",
+            "photo_identity",
+            "job__payload",
+            "status",
+            "error_category",
+            "started_at",
+            "finished_at",
+            "reserved_at",
+            "repair_until",
+        )
+    )
+    for row in rows:
+        ref = identities.get(row["photo_identity"])
+        if not row["photo_identity"]:
+            try:
+                ref = str(Ref.parse(row["job__payload"].get("asset_ref")))
+            except (AttributeError, ValueError):
+                continue
+        if ref in assets:
+            yield ref, row
+
+
+def _refusal_observation(row):
+    return {
+        "code": "provider_refused",
+        "message": _PHOTO_REFUSAL_MESSAGE,
+        "problems": [],
+        "category": row["error_category"],
+        "model_call_id": str(row["id"]),
+    }
+
+
+def photo_refusals(trip_id, assets: Mapping[str, str]) -> dict[str, dict]:
+    """Read settled terminal refusals for these active upload identities in one query."""
+    found = {}
+    for ref, row in _photo_observations(trip_id, assets, _REFUSAL_ROWS):
+        found.setdefault(ref, _refusal_observation(row))
+    return found
+
+
+def require_photo_admission(trip_id, asset_ref, content_hash, *, job_id=None):
+    """Refuse a new provider attempt while the same photo's refusal stands."""
+    error = photo_refusals(trip_id, {asset_ref: content_hash}).get(asset_ref)
+    if error is not None:
+        raise ApiError(
+            error["code"],
+            error["message"],
+            502,
+            {"category": error["category"], "model_call_id": error["model_call_id"]},
+            retryable=False,
+            job_id=None if job_id is None else str(job_id),
+        )
+
+
+def unresolved_photo_calls(trip_id, asset_ref, content_hash):
+    """The paid ambiguity predicate shared by admission and read-only reports."""
+    return _photo_calls(trip_id, asset_ref, content_hash).filter(_UNRESOLVED_ROWS)
+
+
+def photo_settlement_census(
+    trip_id, assets: Mapping[str, str]
+) -> tuple[dict[str, dict], dict[str, list[str]]]:
+    """Observe all admission blockers in one ledger statement snapshot.
+
+    Return the refusal observations as well as the distinct blocker codes:
+    photo coverage must use these same observations, not query refusals again.
+    The read takes no settlement locks and does not resolve or expire anything.
+    """
+    from django.utils import timezone
+
+    now = timezone.now()
+    contention = Q(status="prepared") | Q(repair_until__gt=now)
+    refusals = {}
+    ambiguity, underway = set(), set()
+    for ref, row in _photo_observations(
+        trip_id, assets, _REFUSAL_ROWS | _UNRESOLVED_ROWS | contention
+    ):
+        if (
+            row["status"] == "failed"
+            and row["error_category"] in _PHOTO_REFUSALS
+            and row["started_at"] is not None
+            and row["finished_at"] is not None
+        ):
+            refusals.setdefault(ref, _refusal_observation(row))
+        if row["status"] == "unknown" and row["reserved_at"] is not None:
+            ambiguity.add(ref)
+        if row["status"] == "prepared" or (
+            row["repair_until"] is not None and row["repair_until"] > now
+        ):
+            underway.add(ref)
+
+    blocks = {}
+    for ref in assets:
+        codes = []
+        if ref in refusals:
+            codes.append("provider_refused")
+        if ref in ambiguity:
+            codes.append("outcome_unknown")
+        if ref in underway:
+            codes.append("attempt_underway")
+        blocks[ref] = codes
+    return refusals, blocks
+
+
+def photo_admission_blocks(trip_id, assets: Mapping[str, str]) -> dict[str, list[str]]:
+    """Read the observational blocker codes; never authorize another attempt."""
+    return photo_settlement_census(trip_id, assets)[1]
+
+
+def matches_l1_checkpoint(
+    job_id, trip_id, asset_ref, content_hash, prompt, model, schema, format_, call_id, data
+) -> bool:
+    """Authenticate an unpaid checkpoint against its own successful attempt.
+
+    Legacy successful rows lack a response digest; their server-owned
+    checkpoint is still recoverable with the exact request and job binding.
+    """
+    from travelbook.gateway.completer import logical_key
+
+    fingerprint = logical_key(
+        prompt,
+        schema=schema,
+        model=model,
+        bound=config.output_bound("l1"),
+        response_format=format_,
+    )
+    row = (
+        _photo_calls(trip_id, asset_ref, content_hash)
+        .filter(
+            pk=call_id,
+            job_id=job_id,
+            status="succeeded",
+            model=model,
+            prompt_version=prompt.prompt_version,
+            request_fingerprint=fingerprint,
+        )
+        .first()
+    )
+    return row is not None and (
+        not row.response_digest or row.response_digest == response_digest(data)
+    )
 
 
 def call_rows_of(job_id: Any) -> dict[str, Any]:
@@ -361,7 +583,10 @@ __all__ = [
     "documented_context",
     "fixture_completer",
     "mode",
+    "photo_identity",
+    "photo_refusals",
     "request_fingerprint",
+    "require_photo_admission",
     "require_successful_calls",
     "response_digest",
     "stage",

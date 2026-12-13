@@ -17,7 +17,7 @@ def payload_refs(value, key=None):
 
 
 def requests(trip) -> list[dict]:
-    """Keep the request's original validated payload and lifecycle state."""
+    """Keep the semantic specification, independent of production progress."""
     found = []
     for row in (
         ComponentRequest.objects.filter(trip_id=trip.pk)
@@ -30,8 +30,6 @@ def requests(trip) -> list[dict]:
             issue = "excluded"
         elif row.activation is not None:
             issue = "inactive"
-        elif row.status == "failed":
-            issue = "failed_request"
         found.append(
             {
                 "ref": f"request:{row.pk}",
@@ -50,7 +48,7 @@ def requests(trip) -> list[dict]:
                 "activation": row.activation,
                 "dependencies": row.dependencies,
                 "allowed_representation": row.allowed_representation,
-                "status": row.status,
+                "status": "excluded" if row.status == "excluded" else "candidate",
                 "variant": row.variant,
                 "spec_version": row.spec_version,
                 "provenance": {"producer": row.producer, "spec_version": row.spec_version},

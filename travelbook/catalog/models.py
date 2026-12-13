@@ -25,6 +25,24 @@ ROLE_MAX_LENGTH = 16
 STATUS_MAX_LENGTH = 12
 HASH_LENGTH = 64
 
+# Frozen census, independent of production availability. The migration pins
+# the same values; descriptive registry prose is never a database rule.
+COMPONENT_TYPES = (
+    *(f"V{i:02}" for i in range(1, 13)),
+    *(f"I{i:02}" for i in range(1, 10)),
+    *(f"T{i:02}" for i in range(1, 11)),
+    *(f"D{i:02}" for i in range(1, 9)),
+)
+TYPE_ORIGIN = (
+    models.Q(type__in=("V01", "V07", "V12"), origin__in=("document", "photo_crop"))
+    | models.Q(type__in=("V02", "V10"), origin="photo_crop")
+    | models.Q(type__in=("V03", "V04", "V05", "V08", "V09"), origin="generated")
+    | models.Q(type="V06", origin__in=("photo_crop", "generated"))
+    | models.Q(type__in=("V11", *(f"I{i:02}" for i in range(1, 10))), origin="diagram")
+    | models.Q(type__in=tuple(f"T{i:02}" for i in range(1, 11)), origin="text")
+    | models.Q(type__in=tuple(f"D{i:02}" for i in range(1, 9)), origin="decorative")
+)
+
 
 class Producer(models.TextChoices):
     """Which role made a request; ``host`` for what the host derives itself,
@@ -98,6 +116,9 @@ class ComponentRequest(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(type__regex=r"^[VITD][0-9]{2}$"), name="catalog_request_type"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(type__in=COMPONENT_TYPES), name="catalog_request_exact_type"
             ),
             models.CheckConstraint(
                 condition=models.Q(producer__in=Producer.values), name="catalog_request_producer"
@@ -189,6 +210,7 @@ class Component(models.Model):
             models.CheckConstraint(
                 condition=models.Q(type__regex=r"^[VITD][0-9]{2}$"), name="catalog_component_type"
             ),
+            models.CheckConstraint(condition=TYPE_ORIGIN, name="catalog_component_type_origin"),
             models.CheckConstraint(
                 condition=models.Q(content_hash__regex=r"^[0-9a-f]{64}$"),
                 name="catalog_component_hash",
@@ -218,3 +240,81 @@ class Component(models.Model):
 
     def __str__(self) -> str:
         return f"{self.type} {self.role} ({self.origin})"
+
+
+class LifecycleEvent(models.Model):
+    """Append-only transition; the queued event's ID identifies a production attempt."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    request = models.ForeignKey(ComponentRequest, on_delete=models.CASCADE, related_name="events")
+    before = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
+    after = models.CharField(max_length=STATUS_MAX_LENGTH, choices=RequestStatus.choices)
+    sequence = models.PositiveIntegerField()
+    # Null only for legacy events and non-queue transitions. SQL NULL is
+    # distinct from an empty string here: it marks "no admission happened".
+    admitted_key = models.CharField(max_length=HASH_LENGTH, null=True, blank=True)  # noqa: DJ001
+    attempt = models.ForeignKey("self", on_delete=models.CASCADE, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["request", "sequence"], name="catalog_event_sequence"),
+            models.CheckConstraint(
+                condition=models.Q(before__in=RequestStatus.values, after__in=RequestStatus.values),
+                name="catalog_event_states",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Lifecycle event {self.sequence} of {self.request_id}"
+
+
+class Replacement(models.Model):
+    """A successor never reuses or overwrites the predecessor's OneToOne content."""
+
+    predecessor = models.OneToOneField(
+        ComponentRequest, on_delete=models.CASCADE, related_name="replacement"
+    )
+    successor = models.OneToOneField(
+        ComponentRequest, on_delete=models.CASCADE, related_name="replaces"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(predecessor=models.F("successor")),
+                name="catalog_distinct_replacement",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Replacement {self.predecessor_id} -> {self.successor_id}"
+
+
+class ProductionRecord(models.Model):
+    """A separate immutable validation record; absence denotes unvalidated legacy content.
+
+    Keeping this outside Component preserves existing manuscript links and their
+    immutability trigger. The key is scoped to the production input, not a path.
+    """
+
+    component = models.ForeignKey(Component, on_delete=models.CASCADE, related_name="productions")
+    attempt = models.OneToOneField(LifecycleEvent, on_delete=models.CASCADE)
+    cache_key = models.CharField(max_length=HASH_LENGTH, db_index=True)
+    production_version = models.CharField(max_length=100)
+    configuration_hash = models.CharField(max_length=HASH_LENGTH)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(cache_key__regex=r"^[0-9a-f]{64}$")
+                & models.Q(configuration_hash__regex=r"^[0-9a-f]{64}$")
+                & ~models.Q(production_version=""),
+                name="catalog_production_identity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Production of {self.component_id} ({self.production_version})"

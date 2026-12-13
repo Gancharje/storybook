@@ -197,6 +197,7 @@ def _enqueue(
             if wanted != current:
                 raise refused(wanted, current)
             job, made = _make(key_of(wanted), payload, run_after, now if immediate else None)
+            registry.admission_scope(job)
             if made and immediate:
                 transaction.on_commit(partial(tasks.deliver, str(job.id)))
             return job, made
@@ -211,11 +212,13 @@ def _enqueue(
         for _ in range(3):
             job, made = _make(key_of(candidate), payload, run_after, now if immediate else None)
             if not made:
+                registry.admission_scope(job)
                 return job, False
             fresh = locks.read_trip(trip.pk)
             if fresh is None or not fresh[1]:
                 raise conflict(DELETED_MESSAGE)
             if fresh[0] == candidate:
+                registry.admission_scope(job)
                 if immediate:
                     transaction.on_commit(partial(tasks.deliver, str(job.id)))
                 return job, True
@@ -400,7 +403,7 @@ def lease_is_ours(job) -> bool:
     return Job.objects.filter(**_lease_identity(job), lease_expires_at__gt=clock.now()).exists()
 
 
-def lock_admission(job) -> None:
+def lock_admission(job) -> Job:
     """Serialize gateway admissions, trip before job, in the caller's transaction.
 
     The caller retains both locks until reservation commits. This is not a
@@ -417,6 +420,7 @@ def lock_admission(job) -> None:
             "The trip changed since this result was made.",
             {"revision": revision, "expected_revision": row.revision},
         )
+    return row
 
 
 @contextmanager
@@ -703,6 +707,7 @@ def retry(trip, job_id) -> Job:
         if job.status not in TO_RETRY:
             raise _refusal(NOT_RETRIABLE_MESSAGE, job, {"status": job.status})
         _in_force(state, job)
+        registry.admission_scope(job, recover=True)
         _queued(job, clock.now())
     return Job.objects.get(pk=job.pk)
 
@@ -797,6 +802,7 @@ def resume(trip, job_id) -> Job:
         if job.status != Status.PAUSED:
             raise _refusal(NOT_PAUSED_MESSAGE, job, {"status": job.status})
         _in_force(state, job)
+        registry.admission_scope(job, recover=True)
         _queued(job, clock.now())
     return Job.objects.get(pk=job.pk)
 

@@ -12,6 +12,16 @@ from django.db.migrations.executor import MigrationExecutor
 
 from tests.l2 import paid_calls_outside_a_transaction as paid_calls_outside_a_transaction
 from tests.l2 import runs_the_handler
+from tests.test_catalog_lifecycle import (
+    finish,
+    production_inputs,
+    queue,
+    request_of,
+)
+from tests.test_catalog_lifecycle import (
+    isolated_evidence_boundary as isolated_evidence_boundary,
+)
+from tests.test_catalog_reachability import assert_report_only, by_type, read_without_writes
 from tests.test_editorial_snapshot import merge
 from tests.test_gateway_completer import Guard, Scripted
 from tests.test_gateway_transport import answer
@@ -20,8 +30,15 @@ from tests.test_interview_kit import models_in_settings as models_in_settings
 from tests.test_l5_plan_persistence import prepared as prepared
 from tests.test_l5_plan_persistence import ready
 from travelbook.catalog import corpus as catalog_corpus
+from travelbook.catalog import lifecycle
 from travelbook.catalog import services as catalog
-from travelbook.catalog.models import Component, ComponentRequest
+from travelbook.catalog.models import (
+    Component,
+    ComponentRequest,
+    LifecycleEvent,
+    ProductionRecord,
+    Replacement,
+)
 from travelbook.core import refs
 from travelbook.core.errors import ApiError
 from travelbook.editorial import (
@@ -41,6 +58,7 @@ from travelbook.gateway.models import ModelCall
 from travelbook.jobs import runner
 from travelbook.jobs import services as jobs
 from travelbook.jobs.models import Job
+from travelbook.knowledge import services as knowledge_services
 from travelbook.knowledge.models import Memory
 
 pytestmark = [pytest.mark.django_db(transaction=True), runs_the_handler]
@@ -201,6 +219,11 @@ def test_publication_does_not_change_snapshot_or_generation(writing_job):
     assert plans.current(trip).pk == plan.pk
     assert catalog_corpus.expected_refs(trip) == before
     component = Component.objects.get(pk=written.blocks.get().component_id)
+    assert component.request.status == "candidate"
+    assert component.request.activation is None
+    assert ComponentRequest.objects.filter(
+        pk=component.request_id, activation__isnull=True
+    ).exists()
     assert f"request:{component.request_id}" not in before
     assert f"request:{component.request_id}" not in {
         row["ref"] for row in catalog_corpus.requests(trip)
@@ -452,7 +475,7 @@ def test_catalog_lifecycle_is_mutable_but_content_is_not(writing_job):
     component = Component.objects.get(pk=manuscript.blocks.get().component_id)
     request = component.request
     Component.objects.filter(pk=component.pk).update(review_status="accepted")
-    ComponentRequest.objects.filter(pk=request.pk).update(status="approved")
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=plan.revision)
     component.refresh_from_db()
     request.refresh_from_db()
     assert component.review_status == "accepted" and request.status == "approved"
@@ -579,3 +602,231 @@ def test_populated_manuscript_migration_round_trip(writing_job):
     assert EditorialPlan.objects.values().get(pk=manuscript.plan_id) == plan_before
     executor = MigrationExecutor(connection)
     assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+def test_catalog_operational_transitions_preserve_current_plan(writing_job):
+    trip, kept, plan = writing_job
+    # The plan selects an upstream visual. JSONField exact None means JSON
+    # null, not SQL NULL: unconditional requests are stored with SQL NULL.
+    selected = plan.document["units"][1]["visual_request_refs"][0]
+    assert selected in {row["ref"] for row in kept.document["available_component_requests"]}
+    request = ComponentRequest.objects.get(
+        pk=selected.split(":")[1],
+        trip=trip,
+        status="candidate",
+        activation__isnull=True,
+        revision__number=plan.revision,
+    )
+    assert request.activation is None
+    revision = plan.revision
+    inputs = production_inputs(request)
+    inputs["evidence_hashes"] = knowledge_services.materialization_evidence(
+        trip, request.pk, inputs["origin"], expected_revision=revision
+    )
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=revision)
+    attempt = lifecycle.transition(
+        trip,
+        request.pk,
+        "queued",
+        expected_revision=revision,
+        production_inputs=inputs,
+    )
+    lifecycle.transition(
+        trip, request.pk, "failed", expected_revision=revision, attempt_id=attempt.pk
+    )
+    lifecycle.transition(
+        trip,
+        request.pk,
+        "queued",
+        expected_revision=revision,
+        production_inputs=inputs,
+    )
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    lifecycle.transition(trip, request.pk, "excluded", expected_revision=revision)
+    assert snapshot.current(trip) is None
+    assert plans.current(trip) is None
+    lifecycle.reactivate(trip.owner, trip.pk, request.pk, expected_revision=revision)
+    restored = snapshot.materialize(trip)
+    assert restored.corpus_generation > kept.corpus_generation
+    assert restored.pk != kept.pk
+
+
+def test_catalog_migration_preserves_populated_manuscript_links(
+    writing_job, isolated_evidence_boundary
+):
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    block = manuscript.blocks.get()
+    component_id = block.component_id
+    request_id = block.component.request_id
+    before = (
+        Manuscript.objects.values().get(pk=manuscript.pk),
+        ManuscriptBlock.objects.values().get(pk=block.pk),
+        Component.objects.values().get(pk=component_id),
+        ComponentRequest.objects.values().get(pk=request_id),
+    )
+
+    def assert_preserved():
+        assert before == (
+            Manuscript.objects.values().get(pk=manuscript.pk),
+            ManuscriptBlock.objects.values().get(pk=block.pk),
+            Component.objects.values().get(pk=component_id),
+            ComponentRequest.objects.values().get(pk=request_id),
+        )
+
+    request = request_of(manuscript.trip)
+    component = finish(manuscript.trip, request, queue(manuscript.trip, request))
+    lifecycle.transition(
+        manuscript.trip, request.pk, "excluded", expected_revision=manuscript.plan.revision
+    )
+    successor = lifecycle.replace_excluded(
+        manuscript.trip.owner,
+        manuscript.trip_id,
+        request.pk,
+        expected_revision=manuscript.plan.revision,
+    )
+    second = finish(manuscript.trip, successor, queue(manuscript.trip, successor))
+    assert Replacement.objects.filter(predecessor=request, successor=successor).exists()
+    assert ProductionRecord.objects.filter(component_id__in=[component.pk, second.pk]).count() == 2
+    new_content = list(
+        Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values()
+    )
+    try:
+        call_command("migrate", "catalog", "0001_initial", verbosity=0)
+        assert_preserved()
+        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
+        assert_preserved()
+        call_command("migrate", "catalog", "0001_initial", verbosity=0)
+        assert_preserved()
+    finally:
+        call_command("migrate", "catalog", "0004_lineage_ownership", verbosity=0)
+    assert_preserved()
+    assert not ProductionRecord.objects.exists()
+    assert not Replacement.objects.exists()
+    assert not LifecycleEvent.objects.exists()
+    assert (
+        list(Component.objects.filter(pk__in=[component.pk, second.pk]).order_by("pk").values())
+        == new_content
+    )
+    executor = MigrationExecutor(connection)
+    assert executor.migration_plan(executor.loader.graph.leaf_nodes()) == []
+
+
+def test_catalog_dependency_change_invalidates_actual_snapshot_and_plan(writing_job):
+    trip, kept, plan = writing_job
+    selected = plan.document["units"][1]["visual_request_refs"][0]
+    request = ComponentRequest.objects.get(pk=selected.split(":")[1], trip=trip)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    missing = f"claim:{uuid4()}"
+    ComponentRequest.objects.filter(pk=request.pk).update(dependencies=[missing])
+    assert snapshot.current(trip) is None
+    assert plans.current(trip) is None
+    assert snapshot.project(trip)["source_index"][selected]["status"] == "diagnostic"
+
+
+@pytest.mark.parametrize("invalidate_before_completion", [False, True])
+def test_materialization_keeps_l5_review_gate_and_legacy_distinction(
+    writing_job, invalidate_before_completion
+):
+    trip, kept, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    manuscript = manuscripts.publish(job, identity)
+    component = manuscript.blocks.get().component
+    request = component.request
+    rev = plan.revision
+    with pytest.raises(ApiError) as caught:
+        knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
+    assert caught.value.code == "component_unavailable"
+    reviewed(manuscript)
+    hashes = knowledge_services.materialization_evidence(
+        trip, request.pk, "text", expected_revision=rev
+    )
+    assert hashes
+    assert not ProductionRecord.objects.filter(component=component).exists()
+    assert refs.resolve(trip.pk, refs.Ref("component", str(component.pk)), revision=rev).ok
+    lifecycle.transition(trip, request.pk, "approved", expected_revision=rev)
+    inputs = {
+        "origin": "text",
+        "production_version": "fixture-v1",
+        "configuration_hash": "d" * 64,
+        "evidence_hashes": hashes,
+    }
+    attempt = lifecycle.transition(
+        trip, request.pk, "queued", expected_revision=rev, production_inputs=inputs
+    )
+
+    def complete():
+        return lifecycle.complete(
+            trip,
+            request.pk,
+            attempt_id=attempt.pk,
+            expected_revision=rev,
+            data=component.text,
+            provenance_value=component.provenance,
+            **inputs,
+        )
+
+    if not invalidate_before_completion:
+        assert complete().pk == component.pk
+        request.refresh_from_db()
+        assert request.status == "ready"
+        assert ProductionRecord.objects.get(component=component).attempt_id == attempt.pk
+    Component.objects.filter(pk=component.pk).update(review_status="rejected")
+    assert not refs.resolve(trip.pk, refs.Ref("component", str(component.pk)), revision=rev).ok
+    with pytest.raises(ApiError) as caught:
+        knowledge_services.materialization_evidence(trip, request.pk, "text", expected_revision=rev)
+    assert caught.value.code == "component_unavailable"
+    if invalidate_before_completion:
+        with pytest.raises(ApiError) as caught:
+            complete()
+        assert caught.value.code == "component_unavailable"
+        assert not ProductionRecord.objects.filter(component=component).exists()
+        request.refresh_from_db()
+        assert request.status == "queued"
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+
+
+def test_reachability_read_preserves_l5_review_and_publication_fences(client, writing_job):
+    trip, kept, plan = writing_job
+    job, identity, _ = checkpointed(writing_job)
+    client.force_login(trip.owner)
+    # A report between checkpoint and publication cannot consume the paid
+    # checkpoint, invalidate the plan, or create a manuscript.
+    before = read_without_writes(client, trip)
+    assert_report_only(before)
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk
+    manuscript = manuscripts.publish(job, identity)
+    component = manuscript.blocks.get().component
+    request = component.request
+    ref = f"request:{request.pk}"
+
+    def text_route(report):
+        return by_type(report)[request.type]["routes"][0]
+
+    pending = read_without_writes(client, trip)
+    assert_report_only(pending)
+    assert ref not in text_route(pending)["evidence_request_refs"]
+    assert any(
+        item["request_ref"] == ref for item in by_type(pending)[request.type]["missing_evidence"]
+    )
+    reviewed(manuscript)
+    reviewed_report = read_without_writes(client, trip)
+    assert_report_only(reviewed_report)
+    assert ref in text_route(reviewed_report)["evidence_request_refs"]
+    assert by_type(reviewed_report)[request.type]["status"] == "supported"
+    assert not ProductionRecord.objects.filter(component=component).exists()
+    assert refs.resolve(
+        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
+    ).ok
+    Component.objects.filter(pk=component.pk).update(review_status="rejected")
+    rejected = read_without_writes(client, trip, slash="/")
+    assert ref not in text_route(rejected)["evidence_request_refs"]
+    assert not refs.resolve(
+        trip.pk, refs.Ref("component", str(component.pk)), revision=plan.revision
+    ).ok
+    assert snapshot.current(trip).pk == kept.pk
+    assert plans.current(trip).pk == plan.pk

@@ -35,6 +35,7 @@ from travelbook.contracts.loader import VERSION, payload_problems, request_item_
 from travelbook.contracts.problems import Problem, Problems, refusal
 from travelbook.contracts.reading import Reader
 from travelbook.core import provenance
+from travelbook.core.errors import conflict
 from travelbook.core.refs import KINDS, LocalIds, Ref, valid_id
 from travelbook.trips import services as trips
 
@@ -279,6 +280,13 @@ def create_checked_request(
         )
 
 
+def request_for_materialization(trip, request_id, revision):
+    """Read the local request at the caller's locked revision."""
+    return ComponentRequest.objects.filter(
+        pk=request_id, trip_id=trip.pk, revision_id=revision.pk
+    ).first()
+
+
 def text_problems(text: object) -> list[str]:
     """What is wrong with the text of a component, by the one rule of a
     storable text (``contracts.checks.unstorable``)."""
@@ -298,7 +306,7 @@ def hash_text(text: str) -> str:
 
 
 def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) -> Component:
-    """The text component made for a text request (T01–T10)."""
+    """Stage text for existing quote/manuscript workflows, without declaring readiness."""
     if not request.type.startswith("T"):
         raise ValueError("only a text request takes a text")
     found = [f"text: {problem}" for problem in text_problems(text)]
@@ -308,8 +316,16 @@ def add_text(request: ComponentRequest, text: str, *, provenance_value: dict) ->
     if found:
         raise refusal([Problem("$", "content", problem) for problem in found])
     with transaction.atomic():
+        revision = trips.revision_in_force(request.trip, expected_revision=request.revision.number)
+        current = ComponentRequest.objects.select_for_update().get(
+            pk=request.pk, trip_id=request.trip_id, revision=revision
+        )
+        if current.status != RequestStatus.CANDIDATE or current.activation is not None:
+            raise conflict("Only an unconditional candidate may stage text.")
+        if current.payload != request.payload or current.type != request.type:
+            raise conflict("The text request changed.")
         return Component.objects.create(
-            request=request,
+            request=current,
             type=request.type,
             role=request.role,
             subject_ref=request.subject_ref,
@@ -331,6 +347,7 @@ __all__ = [
     "create_checked_request",
     "create_request",
     "hash_text",
+    "request_for_materialization",
     "request_problems",
     "text_problems",
 ]
