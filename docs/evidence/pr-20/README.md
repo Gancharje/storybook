@@ -51,9 +51,12 @@ After a successful run, copy only the 17 named synthetic PNG/JSON
 files into this evidence directory. Review their labels, digests and
 contents before staging; never copy private storage or weight files.
 
-**Status:** generation and committed rendered artifacts pending the Lead's
-execution. The connector coder has no checkout and cannot run pytest or
-render files. The reviewed implementation head `ad719011` passed CI
-49086020062; that run does not include this new pin. No result or rendered
-file is claimed for this candidate. Final exact-head CI and records review
-belong to the Lead's gate on PR #57.
+**Status:** generation COMPLETE. The Lead ran this exact procedure on the
+configured lane (the lint head `5ec25701`): the pin passed, the 17 named
+files landed under `var/pr-20-examples/`, were reviewed and committed
+unchanged as `docs/evidence/pr-20/` at `5db30e0c` (the Lead's artifacts
+commit; the collection at that head is 106 tests). The connector coder has
+no checkout and cannot run pytest or render files. The reviewed
+implementation head `ad719011` passed CI 49086020062; that run does not
+include this new pin. Final exact-head CI and records review belong to the
+Lead's gate on PR #57.
