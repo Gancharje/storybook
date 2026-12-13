@@ -1,15 +1,18 @@
 """Synthetic segmentation masks: no model download, provider, or real media."""
 
 import os
+import signal
 from dataclasses import replace
+from functools import partial
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from time import sleep
 
 import pytest
 from PIL import Image, ImageDraw
 
-from travelbook.artwork import interface, segmentation
+from travelbook.artwork import interface, photos, segmentation
 
 SIZE = (64, 64)
 BBOX = (0.125, 0.125, 0.875, 0.875)
@@ -329,3 +332,82 @@ def test_worker_refuses_to_infer_when_hard_limits_fail(approved, tmp_path, monke
         )
     assert caught.value.code == segmentation._EXIT_ISOLATION
     assert not (tmp_path / "mask.png").exists()
+
+def test_exact_focal_pixel_cannot_be_removed_by_mask(approved, monkeypatch):
+    # 0.58 * 50 in binary floating point falls just below 29.
+    # A legitimate hole elsewhere remains allowed; this hole removes the
+    # exact protected pixel, not its retained neighbor.
+    size = (50, 50)
+    point = (0.58, 0.58)
+    bbox = (0.1, 0.1, 0.9, 0.9)
+    constraints = interface.PhotoConstraints(focal_point=point)
+    model, backend = approved
+    with Image.new("RGB", size, "red") as image, Image.new("L", size, 0) as mask:
+        ImageDraw.Draw(mask).ellipse((6, 6, 43, 43), fill=255)
+        assert mask.getpixel((28, 28)) == mask.getpixel((29, 29)) == 255
+        mask.putpixel((28, 28), 0)
+        data = png(mask)
+        monkeypatch.setattr(segmentation, "_run_isolated", lambda *args: data)
+        good = segmentation.segment(image, bbox, constraints, model=model, backend=backend)
+        assert good.status == "prepared"
+        mask.putpixel((28, 28), 255)
+        mask.putpixel((29, 29), 0)
+        data = png(mask)
+        bad = segmentation.segment(image, bbox, constraints, model=model, backend=backend)
+        unavailable(bad, "protected_subject")
+    assert photos.pixel_point(point, size) == (29, 29)
+    assert photos.pixel_point((1, 1), size) == (49, 49)
+    assert photos.pixel_point((0, 0), size) == (0, 0)
+
+
+def sleeping_backend(marker, image, bbox, constraints, weights):
+    # Top-level, pickleable backend for a real spawned child. A marker
+    # proves inference actually began, rather than only testing startup.
+    marker.write_text("entered", encoding="ascii")
+    sleep(120)
+    return drawn_mask()
+
+
+def test_real_sleeping_worker_is_killed_and_exchange_removed(oriented, approved, tmp_path, monkeypatch):
+    if not segmentation._isolation_supported():
+        unavailable(run(oriented, approved), "isolation_unavailable")
+        return
+
+    model, backend = approved
+    marker = tmp_path / "entered"
+    backend = replace(backend, infer=partial(sleeping_backend, marker))
+    exchange = tmp_path / "exchange"
+    exchange.mkdir()
+    real_directory = segmentation.TemporaryDirectory
+    real_context = segmentation.multiprocessing.get_context("spawn")
+    created = []
+    outcomes = []
+
+    def directory(**kwargs):
+        temporary = real_directory(dir=exchange, **kwargs)
+        created.append(Path(temporary.name))
+        return temporary
+
+    class RecordingContext:
+        def Process(self, **kwargs):
+            process = real_context.Process(**kwargs)
+            real_close = process.close
+
+            def close():
+                outcomes.append((process.exitcode, process.is_alive()))
+                real_close()
+
+            process.close = close
+            return process
+
+    monkeypatch.setattr(segmentation, "TemporaryDirectory", directory)
+    monkeypatch.setattr(segmentation.multiprocessing, "get_context", lambda mode: RecordingContext())
+    # Allow normal spawn/import startup on CI; still much shorter than the
+    # production deadline and the backend's sleep.
+    monkeypatch.setattr(segmentation, "WORKER_TIMEOUT_SECONDS", 8)
+    unavailable(run(oriented, (model, backend)), "segmentation_timeout")
+    assert marker.read_text(encoding="ascii") == "entered"
+    assert outcomes == [(-signal.SIGKILL, False)]
+    assert len(created) == 1
+    assert not created[0].exists()
+    assert list(exchange.iterdir()) == []

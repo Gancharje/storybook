@@ -428,11 +428,7 @@ def _validate_mask(mask, bbox, constraints):
                 if retained.getextrema()[0] != 255:
                     _reject("protected_subject")
         if constraints.focal_point is not None:
-            x, y = constraints.focal_point
-            pixel = (
-                min(mask.width - 1, int(x * mask.width)),
-                min(mask.height - 1, int(y * mask.height)),
-            )
+            pixel = photos.pixel_point(constraints.focal_point, mask.size)
             if foreground.getpixel(pixel) != 255:
                 _reject("protected_subject")
 

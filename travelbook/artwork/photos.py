@@ -228,6 +228,29 @@ def pixel_box(bbox, size) -> interface.Rect:
     return floor(x0 * w), floor(y0 * h), ceil(x1 * w), ceil(y1 * h)
 
 
+def _point_coordinates(point, size):
+    if (
+        not isinstance(point, tuple)
+        or len(point) != 2
+        or not all(_coordinate(value) for value in point)
+    ):
+        raise _error("invalid_focal_point", "The focal point is invalid or ambiguous.")
+    return tuple(
+        Fraction(str(value)) * edge
+        for value, edge in zip(point, validate_source_size(size), strict=True)
+    )
+
+
+def pixel_point(point, size) -> tuple[int, int]:
+    """Exact decimal-normalized point to its containing oriented pixel.
+
+    The inclusive normalized endpoint 1 denotes the last pixel, never
+    a coordinate beyond the image. Share this rule with mask protection.
+    """
+    x, y = _point_coordinates(point, size)
+    return min(size[0] - 1, floor(x)), min(size[1] - 1, floor(y))
+
+
 def validate_constraints(constraints):
     if (
         not isinstance(constraints, interface.PhotoConstraints)
@@ -309,10 +332,8 @@ def plan_geometry(source_size, target_pixels, constraints, *, detail=False) -> i
         x0, y0, x1, y1 = _box(constraints.focal_box)
         focal = ((x0 + x1) / 2 * w, (y0 + y1) / 2 * h)
     elif constraints.focal_point is not None:
-        focal = tuple(
-            Fraction(str(n)) * edge for n, edge in zip(constraints.focal_point, size, strict=True)
-        )
-        px, py = min(w - 1, floor(focal[0])), min(h - 1, floor(focal[1]))
+        focal = _point_coordinates(constraints.focal_point, size)
+        px, py = pixel_point(constraints.focal_point, size)
         boxes.append((px, py, px + 1, py + 1))
     elif constraints.detail_box is not None:
         x0, y0, x1, y1 = _box(constraints.detail_box)
