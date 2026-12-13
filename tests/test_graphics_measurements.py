@@ -80,3 +80,24 @@ def test_displayed_anchor_uses_actual_crop_and_clip():
     for altered in ({"source_rectangle": [0, 0, 50, 50]}, {"clip_um": [0, 0, 40000, 80000]}):
         with pytest.raises(svg.GraphicUnavailable):
             callouts.project(anchor | altered, width=100, height=100)
+
+
+def test_displayed_anchor_projects_asymmetric_crop_padding_and_offset():
+    anchor = {
+        "bbox": [0.25, 0.3, 0.35, 0.5],
+        "subject_ref": "object:a",
+        "asset_ref": "asset:a",
+        "source_dimensions": [200, 100],
+        "source_rectangle": [20, 10, 120, 90],
+        "destination_rectangle": [12, 18, 92, 82],
+        "output_dimensions": [120, 100],
+        "rect_um": [7000, 9000, 79000, 69000],
+        "clip_um": [7000, 9000, 79000, 69000],
+    }
+    # Hand calculation, independent of the projector:
+    # Oriented bbox (50, 30, 70, 50), center (60, 40).
+    # Subtract crop origin: (40, 30); scale by 80/100 = 64/80 = 0.8.
+    # Add destination padding: (32 + 12, 24 + 18) = (44, 42).
+    # Placement scale is 600 um/px on both axes, with offset (7000, 9000).
+    # Final anchor: (7000 + 44*600, 9000 + 42*600) = (33400, 34200).
+    assert callouts.project(anchor, width=100, height=100) == [33400, 34200]
