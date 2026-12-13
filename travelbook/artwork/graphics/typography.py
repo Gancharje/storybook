@@ -209,10 +209,13 @@ def _check_visibility(image, reference, positioned, height):
             # Compare inside the isolated glyph extent, including counters
             # and spaces. A dark covering bar can fill those white pixels;
             # a white covering bar removes ink. Both must fail.
-            with expected.crop(ink) as wanted, actual.crop(ink) as visible:
-                with ImageChops.difference(wanted, visible) as delta:
-                    if any(high > 16 for _, high in delta.getextrema()):
-                        raise svg.GraphicUnavailable("Rendered text is occluded or differs.")
+            with (
+                expected.crop(ink) as wanted,
+                actual.crop(ink) as visible,
+                ImageChops.difference(wanted, visible) as delta,
+            ):
+                if any(high > 16 for _, high in delta.getextrema()):
+                    raise svg.GraphicUnavailable("Rendered text is occluded or differs.")
 
 
 def proof(data, manifest):
