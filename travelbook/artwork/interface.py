@@ -57,9 +57,11 @@ def _digest(data: bytes) -> str:
 
 def _hash(value) -> str:
     try:
-        return _digest(json.dumps(
-            value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True
-        ).encode("ascii"))
+        return _digest(
+            json.dumps(
+                value, sort_keys=True, separators=(",", ":"), allow_nan=False, ensure_ascii=True
+            ).encode("ascii")
+        )
     except (ValueError, TypeError):
         raise refused("invalid_configuration", "The production configuration is invalid.") from None
 
@@ -86,13 +88,17 @@ def validate_target(target_pixels):
         or any(type(n) is not int or n < 1 or n > MAX_OUTPUT_EDGE for n in target_pixels)
         or target_pixels[0] * target_pixels[1] > MAX_OUTPUT_PIXELS
     ):
-        raise refused("target_limit", "The requested artwork dimensions exceed the production bounds.")
+        raise refused(
+            "target_limit", "The requested artwork dimensions exceed the production bounds."
+        )
     return tuple(target_pixels)
 
 
 def validate_source_count(count):
     if type(count) is not int or not 1 <= count <= MAX_MONTAGE_CELLS:
-        raise refused("source_limit", "The number of artwork sources exceeds the production bounds.")
+        raise refused(
+            "source_limit", "The number of artwork sources exceeds the production bounds."
+        )
 
 
 def validate_working_size(source_size, target_pixels):
@@ -120,6 +126,7 @@ class SourceAsset:
     Openers return fresh binary streams; no model-supplied path or URL is
     consumed by the adapter. The caller owns trip authorization/currentness.
     """
+
     asset_ref: str
     original_hash: str
     proxy_hash: str
@@ -186,8 +193,14 @@ def effective_configuration(aspect, target_pixels, constraints) -> EffectiveConf
         production_version=PRODUCTION_VERSION,
         encoder_version=f"{pillow_version}/{features.version_codec('zlib')}/{features.version_codec('jpg')}/{features.version_module('littlecms2')}",
         resource_limits=(
-            MAX_INPUT_BYTES, MAX_INPUT_PIXELS, MAX_MONTAGE_CELLS, MAX_OUTPUT_EDGE,
-            MAX_OUTPUT_PIXELS, MAX_ENCODED_BYTES, MAX_WORKING_BYTES, MAX_ICC_BYTES,
+            MAX_INPUT_BYTES,
+            MAX_INPUT_PIXELS,
+            MAX_MONTAGE_CELLS,
+            MAX_OUTPUT_EDGE,
+            MAX_OUTPUT_PIXELS,
+            MAX_ENCODED_BYTES,
+            MAX_WORKING_BYTES,
+            MAX_ICC_BYTES,
             MAX_PROTECTION_BOXES,
         ),
     )
@@ -211,6 +224,7 @@ class Geometry:
 @dataclass(frozen=True)
 class Artifact:
     """Prepared bytes, not a catalog Component or a claim of publication."""
+
     data: bytes = field(repr=False)
     content_hash: str
     configuration_hash: str
@@ -237,6 +251,7 @@ class ProductionRequest:
     The semantic request digest is supplied by the owning service, not a
     client. Keeping a memo here bounds its lifetime to this preparation run.
     """
+
     trip_id: str
     request_id: str
     revision: int
@@ -263,13 +278,21 @@ class Capabilities:
 def capabilities() -> Capabilities:
     """Installed preparation primitive only; not catalog readiness."""
     return Capabilities(
-        ("V01",), PRODUCTION_VERSION, MAX_INPUT_BYTES, MAX_INPUT_PIXELS,
-        MAX_MONTAGE_CELLS, MAX_OUTPUT_EDGE, MAX_OUTPUT_PIXELS, MAX_ENCODED_BYTES,
+        ("V01",),
+        PRODUCTION_VERSION,
+        MAX_INPUT_BYTES,
+        MAX_INPUT_PIXELS,
+        MAX_MONTAGE_CELLS,
+        MAX_OUTPUT_EDGE,
+        MAX_OUTPUT_PIXELS,
+        MAX_ENCODED_BYTES,
         MAX_WORKING_BYTES,
     )
 
 
-def produce(request, aspect, target_pixels, source_assets, constraints, idempotency_key) -> Artifact:
+def produce(
+    request, aspect, target_pixels, source_assets, constraints, idempotency_key
+) -> Artifact:
     """Prepare a bounded deterministic raster, or raise a named refusal.
 
     Exact retries in this request-local memo reauthenticate the two source
@@ -316,13 +339,21 @@ def produce(request, aspect, target_pixels, source_assets, constraints, idempote
         # Never trust a descriptor's hash without checking the actual bytes,
         # even on a memo hit. The previous artifact is the sole cache entry.
         original, proxy = photos.read_source(asset)
-        identity = _hash({
-            "trip": request.trip_id, "request": request.request_id,
-            "revision": request.revision, "corpus_generation": request.corpus_generation,
-            "type": request.component_type, "request_digest": request.request_digest,
-            "sources": [(asset.asset_ref, asset.original_hash, asset.proxy_hash, asset.oriented_size)],
-            "configuration": config_hash, "idempotency": idempotency_key,
-        })
+        identity = _hash(
+            {
+                "trip": request.trip_id,
+                "request": request.request_id,
+                "revision": request.revision,
+                "corpus_generation": request.corpus_generation,
+                "type": request.component_type,
+                "request_digest": request.request_digest,
+                "sources": [
+                    (asset.asset_ref, asset.original_hash, asset.proxy_hash, asset.oriented_size)
+                ],
+                "configuration": config_hash,
+                "idempotency": idempotency_key,
+            }
+        )
         cached = request._memo.artifact
         if cached is not None and cached.input_identity == identity:
             return cached
@@ -336,10 +367,17 @@ def produce(request, aspect, target_pixels, source_assets, constraints, idempote
             )
             data = photos.render(decoded.image, geometry)
             artifact = Artifact(
-                data=data, content_hash=_digest(data), configuration_hash=config_hash,
-                input_identity=identity, source_ref=asset.asset_ref, original_hash=asset.original_hash,
-                proxy_hash=asset.proxy_hash, source_dimensions=decoded.image.size,
-                orientation=decoded.orientation, color_policy=decoded.color_policy, geometry=geometry,
+                data=data,
+                content_hash=_digest(data),
+                configuration_hash=config_hash,
+                input_identity=identity,
+                source_ref=asset.asset_ref,
+                original_hash=asset.original_hash,
+                proxy_hash=asset.proxy_hash,
+                source_dimensions=decoded.image.size,
+                orientation=decoded.orientation,
+                color_policy=decoded.color_policy,
+                geometry=geometry,
             )
         request._memo.artifact = artifact
         return artifact

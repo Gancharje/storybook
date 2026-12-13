@@ -75,8 +75,11 @@ def test_adapter_identity_reuses_only_exact_input(monkeypatch):
     assert changed_again.configuration_hash != changed.configuration_hash
     assert changed_again.input_identity != changed.input_identity
     another_key = produce(
-        request, asset, size=(100, 100),
-        constraints=interface.PhotoConstraints(fit="contain"), key="another-key"
+        request,
+        asset,
+        size=(100, 100),
+        constraints=interface.PhotoConstraints(fit="contain"),
+        key="another-key",
     )
     assert another_key.input_identity != changed_again.input_identity
     assert another_key.configuration_hash == changed_again.configuration_hash
@@ -101,7 +104,7 @@ def test_configuration_identity_binds_every_effective_member():
         "encoding": "other",
         "color_policy": "other",
         "montage_version": "other",
-        "constraints": (interface.PhotoConstraints(protected_boxes=((0, 0, .5, .5),)),),
+        "constraints": (interface.PhotoConstraints(protected_boxes=((0, 0, 0.5, 0.5),)),),
         "backend_version": "other",
         "weights_version": "other",
         "production_version": "other",
@@ -133,21 +136,29 @@ def test_exif_six_box_matches_oriented_proxy_and_original():
         assert decoded.orientation == 6
         assert decoded.image.size == (240, 320)
         # Top-left red quadrant of the unrotated original is top-right now.
-        box = photos.pixel_box((.5, 0, 1, .5), decoded.image.size)
+        box = photos.pixel_box((0.5, 0, 1, 0.5), decoded.image.size)
         assert box == (120, 0, 240, 160)
         with decoded.image.crop(box) as selected:
             assert selected.getpixel((60, 80)) == (255, 0, 0)
     with asset.open_proxy() as stream, Image.open(stream) as proxy:
         red, green, blue = proxy.getpixel((180, 80))
         assert red > 230 and green < 25 and blue < 25
-    assert photos.pixel_box((.101, .101, .501, .501), (100, 100)) == (10, 10, 51, 51)
+    assert photos.pixel_box((0.101, 0.101, 0.501, 0.501), (100, 100)) == (10, 10, 51, 51)
 
 
-@pytest.mark.parametrize("bbox", [
-    (float("nan"), 0, 1, 1), (0, 0, float("inf"), 1),
-    (.8, 0, .2, 1), (0, .5, 1, .5), (-.1, 0, 1, 1),
-    (0, 0, 1.1, 1), (True, 0, 1, 1), (0, 0, 1),
-])
+@pytest.mark.parametrize(
+    "bbox",
+    [
+        (float("nan"), 0, 1, 1),
+        (0, 0, float("inf"), 1),
+        (0.8, 0, 0.2, 1),
+        (0, 0.5, 1, 0.5),
+        (-0.1, 0, 1, 1),
+        (0, 0, 1.1, 1),
+        (True, 0, 1, 1),
+        (0, 0, 1),
+    ],
+)
 def test_malformed_protection_boxes_refused(bbox):
     with pytest.raises(ApiError) as caught:
         photos.pixel_box(bbox, (320, 240))
@@ -272,13 +283,13 @@ def test_unknown_or_impossible_protection_contains_with_white_padding():
 
 def test_crop_contains_all_known_protection_and_uses_focal_box():
     constraints = interface.PhotoConstraints(
-        protected_boxes=((.7, .2, .95, .8),), focal_box=(.8, .4, .9, .6)
+        protected_boxes=((0.7, 0.2, 0.95, 0.8),), focal_box=(0.8, 0.4, 0.9, 0.6)
     )
     geometry = photos.plan_geometry((320, 160), (120, 120), constraints)
     assert geometry.fit_mode == "cover"
     assert geometry.source_rectangle == (160, 0, 320, 160)
     assert geometry.destination_rectangle == (0, 0, 120, 120)
-    opposing = replace(constraints, focal_box=None, focal_point=(0, .5))
+    opposing = replace(constraints, focal_box=None, focal_point=(0, 0.5))
     geometry = photos.plan_geometry((320, 160), (120, 120), opposing)
     assert geometry.fit_mode == "contain"
     assert geometry.fallback_reason == "protected_crop_fallback"
@@ -293,7 +304,9 @@ def test_missing_detail_anchor_and_no_invented_resolution():
         with pytest.raises(ApiError) as caught:
             produce(request_for(asset), asset, constraints=interface.PhotoConstraints(fit=fit))
         assert caught.value.code == "insufficient_resolution"
-    geometry = photos.plan_geometry((300, 150), (120, 120), interface.PhotoConstraints(fit="contain"))
+    geometry = photos.plan_geometry(
+        (300, 150), (120, 120), interface.PhotoConstraints(fit="contain")
+    )
     assert geometry.effective_source_pixels == (300, 150)
     assert geometry.destination_rectangle == (0, 30, 120, 90)
     # PPI requires a physical placement, not an arbitrary image-header DPI.

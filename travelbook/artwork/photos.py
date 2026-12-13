@@ -175,24 +175,28 @@ def decoded_source(asset, *, target_pixels=(1, 1), source_bytes=None):
                 probe.verify()
             normalized = images.normalize(original, max_pixels=interface.MAX_INPUT_PIXELS)
             if (
-                (normalized.width, normalized.height) != asset.oriented_size
-                or normalized.proxy != proxy
-            ):
+                normalized.width,
+                normalized.height,
+            ) != asset.oriented_size or normalized.proxy != proxy:
                 raise _mismatch()
             del normalized
-            with Image.open(BytesIO(original)) as opened:
-                # The upload normalization and L1 use the first frame.
-                with ImageOps.exif_transpose(opened) as oriented:
-                    if oriented.size != asset.oriented_size:
-                        raise _mismatch()
-                    result, policy = _color_managed(oriented)
+            # The upload normalization and L1 use the first frame.
+            with (
+                Image.open(BytesIO(original)) as opened,
+                ImageOps.exif_transpose(opened) as oriented,
+            ):
+                if oriented.size != asset.oriented_size:
+                    raise _mismatch()
+                result, policy = _color_managed(oriented)
     except ApiError:
         raise
     except (Image.DecompressionBombError, Image.DecompressionBombWarning):
         raise _error("input_limit", "The original exceeds the input pixel limit.") from None
     except images.Refused as error:
         code = "input_limit" if error.code == "too_many_pixels" else "invalid_image"
-        raise _error(code, "The original could not be decoded within the production limits.") from None
+        raise _error(
+            code, "The original could not be decoded within the production limits."
+        ) from None
     except (OSError, ValueError, TypeError, SyntaxError):
         raise _error("invalid_image", "The original could not be decoded.") from None
     try:
@@ -251,11 +255,18 @@ def _contain(size, target, reason):
     scale = min(Fraction(tw, w), Fraction(th, h))
     cw, ch = floor(w * scale), floor(h * scale)
     if cw < 1 or ch < 1 or cw > w or ch > h:
-        raise _error("insufficient_resolution", "The original lacks enough effective source pixels.")
+        raise _error(
+            "insufficient_resolution", "The original lacks enough effective source pixels."
+        )
     x, y = (tw - cw) // 2, (th - ch) // 2
     return interface.Geometry(
-        (0, 0, w, h), (x, y, x + cw, y + ch), size, target,
-        "contain", interface.PADDING, reason,
+        (0, 0, w, h),
+        (x, y, x + cw, y + ch),
+        size,
+        target,
+        "contain",
+        interface.PADDING,
+        reason,
     )
 
 
@@ -298,7 +309,9 @@ def plan_geometry(source_size, target_pixels, constraints, *, detail=False) -> i
         x0, y0, x1, y1 = _box(constraints.focal_box)
         focal = ((x0 + x1) / 2 * w, (y0 + y1) / 2 * h)
     elif constraints.focal_point is not None:
-        focal = tuple(Fraction(str(n)) * edge for n, edge in zip(constraints.focal_point, size))
+        focal = tuple(
+            Fraction(str(n)) * edge for n, edge in zip(constraints.focal_point, size, strict=True)
+        )
         px, py = min(w - 1, floor(focal[0])), min(h - 1, floor(focal[1]))
         boxes.append((px, py, px + 1, py + 1))
     elif constraints.detail_box is not None:
@@ -313,8 +326,12 @@ def plan_geometry(source_size, target_pixels, constraints, *, detail=False) -> i
     if cw < tw or ch < th:
         raise _error("insufficient_resolution", "The crop lacks enough effective source pixels.")
     return interface.Geometry(
-        (x, y, x + cw, y + ch), (0, 0, tw, th), (cw, ch), target,
-        "cover", interface.PADDING,
+        (x, y, x + cw, y + ch),
+        (0, 0, tw, th),
+        (cw, ch),
+        target,
+        "cover",
+        interface.PADDING,
     )
 
 
@@ -372,7 +389,9 @@ def resolution_warning(geometry, content_mm):
         raise _error("invalid_resolution", "Physical content dimensions must be positive.")
     x0, y0, x1, y1 = geometry.destination_rectangle
     pixels = (x1 - x0, y1 - y0)
-    if any(Fraction(n) * Fraction("25.4") < 300 * Fraction(str(mm))
-           for n, mm in zip(pixels, content_mm)):
+    if any(
+        Fraction(n) * Fraction("25.4") < 300 * Fraction(str(mm))
+        for n, mm in zip(pixels, content_mm, strict=True)
+    ):
         return "below_300_ppi"
     return None
