@@ -8,6 +8,8 @@ from travelbook.core.errors import conflict, unprocessable
 from travelbook.trips import corpus as trip_corpus
 
 LOCAL_PREFIX = "pr20-local-"
+GRAPHICS_PREFIX = "local-pr21-svg-"
+MAX_SVG_BYTES = 256 * 1024
 MAX_ART_BYTES = 64 * 1024 * 1024
 _reconstruct = None
 _check = None
@@ -26,6 +28,10 @@ def local_version(version):
     return isinstance(version, str) and version.startswith((LOCAL_PREFIX, "local-"))
 
 
+def graphics_version(version):
+    return isinstance(version, str) and version.startswith(GRAPHICS_PREFIX)
+
+
 def digest(value):
     return hashlib.sha256(
         json.dumps(
@@ -40,10 +46,15 @@ def unavailable():
     )
 
 
-def reconstruct(trip, request_id, revision, target, proposal, *, model=None, backend=None):
+def reconstruct(
+    trip, request_id, revision, target, proposal, *, model=None, backend=None, displayed=None
+):
     if _reconstruct is None:
         raise unavailable()
-    return _reconstruct(trip, request_id, revision, target, proposal, model=model, backend=backend)
+    return _reconstruct(
+        trip, request_id, revision, target, proposal, model=model, backend=backend,
+        **({"displayed": displayed} if displayed is not None else {}),
+    )
 
 
 def for_key(request, key):
@@ -94,7 +105,7 @@ def authenticate(trip, request, row, origin, version, configuration, hashes, dat
         or row.semantic_hash != digest(hashes)
         or not local_version(version)
         or not isinstance(data, bytes)
-        or not 0 < len(data) <= MAX_ART_BYTES
+        or not 0 < len(data) <= (MAX_SVG_BYTES if graphics_version(version) else MAX_ART_BYTES)
         or hashlib.sha256(data).hexdigest() != row.output_hash
     ):
         raise unavailable()

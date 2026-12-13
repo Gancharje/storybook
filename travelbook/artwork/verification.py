@@ -20,7 +20,8 @@ from django.db import connection, transaction
 from PIL import Image
 
 from travelbook.artwork import interface, local, photos, segmentation
-from travelbook.catalog import lifecycle, verified
+from travelbook.catalog import capabilities, lifecycle, verified
+from travelbook.catalog import services as catalog
 from travelbook.core.errors import ApiError, conflict
 from travelbook.core.storage import InvalidKey, LocalStorage, key_belongs_to, parse_key
 from travelbook.knowledge import services as knowledge
@@ -137,8 +138,25 @@ def _segmentation_config(target, constraints, requirements, model, backend):
     )
 
 
-def configuration_for(trip, request_id, revision, target, *, model=None, backend=None):
+def _request(trip, request_id, revision):
+    current = trips.revision_in_force(trip, expected_revision=revision)
+    request = catalog.request_for_materialization(trip, request_id, current)
+    if request is None:
+        raise verified.unavailable()
+    return request
+
+
+def configuration_for(
+    trip, request_id, revision, target, *, model=None, backend=None, displayed=None
+):
     target = interface.validate_target(target)
+    request = _request(trip, request_id, revision)
+    if request.type in capabilities.GRAPHIC_TYPES:
+        if request.status == "ready":
+            return _graphic_reuse_configuration(trip, request_id, revision, target, displayed)
+        return _graphic_prepare(trip, request_id, revision, target, displayed).configuration_hash
+    if displayed is not None:
+        raise verified.unavailable()
     _, requirements, _ = _snapshot(trip, request_id, revision)
     constraints = _constraints(requirements)
     if requirements["type"] == "V02":
@@ -170,10 +188,96 @@ def _safe_cutout(data):
         return photos.encode_canvas(public)
 
 
-def prepare(trip, request_id, revision, target, *, model=None, backend=None):
+@transaction.atomic
+def _graphic_reuse_configuration(trip, request_id, revision, target, displayed):
+    request = _request(trip, request_id, revision)
+    _, production = lifecycle.current_production(
+        trip, "request", request.pk,
+        lambda row, origin, data, **kw: knowledge._materialization_evidence(
+            trip, row, origin, data=data, **kw
+        ),
+        require_review=False,
+        allowed_types=capabilities.GRAPHIC_TYPES,
+    )
+    if not verified.graphics_version(production["production_version"]):
+        raise verified.unavailable()
+    manifest = production["verification"]["manifest"]
+    if manifest["target_pixels"] != list(target) or manifest["displayed"] != displayed:
+        raise conflict("Different artwork inputs require an owner-authorized replacement.")
+    return production["configuration_hash"]
+
+
+def _graphic_dimensions(target):
+    # Fixed 300 ppi proof scale, rounded once to integer micrometres.
+    return tuple(round(n * 25400 / 300) / 1000 for n in target)
+
+
+def _graphic_request_digest(request):
+    return verified.digest({
+        "request": str(request.pk), "payload": request.payload,
+        "type": request.type, "role": request.role,
+        "subject": request.subject_ref, "scope": request.scope_ref,
+        "producer": request.producer, "sources": request.source_refs,
+        "dependencies": request.dependencies, "description": request.description,
+        "visual_constraints": request.visual_constraints, "variant": request.variant,
+        "allowed_representation": request.allowed_representation,
+        "priority": request.priority, "spec_version": request.spec_version,
+    })
+
+
+@transaction.atomic
+def _graphic_snapshot(trip, request_id, revision):
+    request = _request(trip, request_id, revision)
+    hashes = knowledge._materialization_evidence(trip, request, "diagram", local=True)
+    return request, trip_corpus.generation(trip), hashes
+
+
+def _graphic_prepare(trip, request_id, revision, target, displayed):
+    from travelbook.artwork.graphics import preparation, svg
+
+    request, generation, hashes = _graphic_snapshot(trip, request_id, revision)
+    if request.type != "I05" and displayed is not None:
+        raise verified.unavailable()
+    width, height = _graphic_dimensions(target)
+    try:
+        graphic = preparation.prepare(
+            trip, request_id, revision, width=width, height=height, displayed=displayed
+        )
+        if graphic.data is None:
+            raise verified.unavailable()
+        svg.validate(graphic.data)
+        after, current_generation, current_hashes = _graphic_snapshot(trip, request_id, revision)
+        request_digest = _graphic_request_digest(request)
+        if (current_generation != generation or current_hashes != hashes
+                or _graphic_request_digest(after) != request_digest):
+            raise verified.unavailable()
+        sources = (graphic.manifest["renderer_options"]["facts"]["sources"]
+                   if request.type == "I06" else [])
+        manifest = {
+            "type": request.type, "payload": request.payload, "producer": request.producer,
+            "geometry": {"width": target[0], "height": target[1], "alpha": False},
+            "target_pixels": list(target), "graphic": graphic.manifest, "sources": sources,
+            "displayed": displayed,
+        }
+        return Proposal(
+            data=graphic.data, mask_data=None, origin="diagram", request_digest=request_digest,
+            corpus_generation=generation, evidence_hashes=hashes,
+            configuration_hash=graphic.manifest["configuration_hash"], manifest=_json(manifest),
+            production_version=graphic.manifest["version"], verifier_version="graphics-verifier-v1",
+        )
+    except svg.GraphicUnavailable as error:
+        raise verified.unavailable() from error
+
+
+def prepare(trip, request_id, revision, target, *, model=None, backend=None, displayed=None):
     if connection.in_atomic_block:
         raise conflict("Artwork reconstruction must run outside database locks.")
     target = interface.validate_target(target)
+    request = _request(trip, request_id, revision)
+    if request.type in capabilities.GRAPHIC_TYPES:
+        return _graphic_prepare(trip, request_id, revision, target, displayed)
+    if displayed is not None:
+        raise verified.unavailable()
     generation, requirements, assets = _snapshot(trip, request_id, revision)
     constraints = _constraints(requirements)
     kind = requirements["type"]
@@ -290,11 +394,11 @@ def prepare(trip, request_id, revision, target, *, model=None, backend=None):
     )
 
 
-def reconstruct(trip, request_id, revision, target, proposal, *, model=None, backend=None):
+def reconstruct(trip, request_id, revision, target, proposal, *, model=None, backend=None, displayed=None):
     """Do not trust the producer's self-reported manifest, bytes or mask."""
     if not isinstance(proposal, Proposal):
         raise verified.unavailable()
-    actual = prepare(trip, request_id, revision, target, model=model, backend=backend)
+    actual = prepare(trip, request_id, revision, target, model=model, backend=backend, displayed=displayed)
     if actual != proposal:
         raise verified.unavailable()
     return actual
@@ -317,6 +421,86 @@ def _expected_geometry(kind, asset, target, constraint, permissions, anchor):
     return photos.plan_geometry(asset.oriented_size, target, constraint)
 
 
+def _check_graphic(trip, request, row, hashes):
+    """Authenticate the immutable, independently reconstructed SVG proof.
+
+    No rasterization or quantization under locks. Recover all current semantic
+    inputs, the displayed crop if any, the exact source bytes and environment.
+    """
+    from travelbook.artwork.graphics import callouts, diagrams, identity, ratings, typography
+
+    try:
+        manifest = row.manifest
+        graphic = manifest["graphic"]
+        target = interface.validate_target(manifest["target_pixels"])
+        width, height = _graphic_dimensions(target)
+        current = knowledge.graphics_preparation_requirements(
+            trip, request.pk, expected_revision=request.revision.number,
+            displayed=manifest["displayed"],
+        )
+        binding = {
+            "request_id": str(request.pk), "revision": request.revision.number,
+            "trip_id": str(trip.pk),
+        }
+        options = {"serialization": "closed-xml-v1", "proof_scale": 1}
+        style = ratings.STYLE if request.type in ("I01", "I02", "I03") else diagrams.STYLE
+        asset_hashes = {}
+        if request.type in ("I01", "I02", "I03"):
+            options.update(claim_predicate=current["predicate"], claim_value=current["value"])
+            icon = {"I02": "spicy", "I03": "favorite"}.get(request.type)
+            if icon:
+                asset_hashes[icon] = hashlib.sha256(ratings.ICONS[icon].encode()).hexdigest()
+        else:
+            binding["request_digest"] = current["request_digest"]
+            facts = current["facts"]
+            if request.type == "V11" and facts.get("supported") is not True:
+                raise verified.unavailable()
+            if request.type == "I05":
+                callouts.project(facts["anchor"], width=width, height=height)
+            if request.type == "I06":
+                # Palette facts were independently measured at admission.
+                # Reauthenticate ordered original/proxy identities, not colors.
+                facts = graphic["renderer_options"]["facts"]
+                sources = _source_manifest(_sources(trip, request.payload["asset_ids"]))
+                if len(sources) != len(row.source_hashes) or any(
+                    any(saved.get(key) != value for key, value in expected.items())
+                    for saved, expected in zip(row.source_hashes, sources, strict=True)
+                ):
+                    raise verified.unavailable()
+                if facts["sources"] != row.source_hashes:
+                    raise verified.unavailable()
+            options["facts"] = facts
+        font_hashes = {} if request.type == "I06" else {
+            style["family"]: typography.face(style["family"]).digest
+        }
+        expected = {
+            "type": request.type, "version": ratings.VERSION,
+            "geometry": identity.geometry(width, height), "font_hashes": font_hashes,
+            "style": dict(style), "asset_hashes": asset_hashes,
+            "payload_digest": identity.digest(request.payload),
+            "evidence_hashes": current["evidence_hashes"], "request_binding": binding,
+            "library_versions": identity.library_versions(), "renderer_options": options,
+            "output_hash": row.output_hash,
+        }
+        expected["configuration_hash"] = identity.configuration_hash(expected)
+        if (
+            request.type not in capabilities.GRAPHIC_TYPES
+            or row.production_version != ratings.VERSION or row.verifier_version != "graphics-verifier-v1"
+            or row.request_digest != _graphic_request_digest(request) or row.origin != "diagram"
+            or row.configuration_hash != expected["configuration_hash"]
+            or graphic != expected or manifest["type"] != request.type
+            or manifest["payload"] != request.payload or manifest["producer"] != request.producer
+            or manifest["sources"] != row.source_hashes
+            or (request.type != "I06" and row.source_hashes != [])
+            or manifest["geometry"] != {"width": target[0], "height": target[1], "alpha": False}
+            or any(current["evidence_hashes"].get(key) != value for key, value in hashes.items()
+                   if request.type != "I05" or key != current["facts"]["anchor"]["component_ref"])
+        ):
+            raise verified.unavailable()
+    except (KeyError, TypeError, ValueError, ApiError) as error:
+        raise verified.unavailable() from error
+
+
 def check_current(trip, request, row, hashes):
     """Independent source/constraint/geometry recovery under the trip fence.
 
@@ -325,6 +509,8 @@ def check_current(trip, request, row, hashes):
     and evidence, its measured output digest is a sufficient raster pin.
     Never decode full raster or run segmentation under these locks.
     """
+    if verified.graphics_version(row.production_version):
+        return _check_graphic(trip, request, row, hashes)
     if row.verifier_version != VERIFIER_VERSION or row.production_version != PRODUCTION_VERSION:
         raise verified.unavailable()
     generation, requirements, assets = _snapshot(

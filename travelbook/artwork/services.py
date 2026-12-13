@@ -12,16 +12,19 @@ from travelbook.jobs import services as jobs
 OPERATION = "artwork_local"
 
 
-def production_payload(trip, request_id, revision, target, *, model=None, backend=None):
+def production_payload(trip, request_id, revision, target, *, model=None, backend=None, displayed=None):
     """Build the trusted acquisition from its exact effective configuration."""
     target = interface.validate_target(target)
-    return {
+    payload = {
         "request_id": str(UUID(str(request_id))),
         "target_pixels": list(target),
         "configuration_hash": verification.configuration_for(
-            trip, request_id, revision, target, model=model, backend=backend
+            trip, request_id, revision, target, model=model, backend=backend, displayed=displayed
         ),
     }
+    if displayed is not None:
+        payload["displayed"] = displayed
+    return payload
 
 
 def _input(job):
@@ -29,7 +32,8 @@ def _input(job):
     if (
         getattr(job, "operation", None) != OPERATION
         or not isinstance(payload, dict)
-        or set(payload) != {"request_id", "target_pixels", "configuration_hash"}
+        or set(payload) not in ({"request_id", "target_pixels", "configuration_hash"},
+                                {"request_id", "target_pixels", "configuration_hash", "displayed"})
         or not interface._sha(payload["configuration_hash"])
         or job.input_hash != jobs.input_hash(payload)
     ):
@@ -44,17 +48,18 @@ def _input(job):
         request_id,
         interface.validate_target(payload["target_pixels"]),
         payload["configuration_hash"],
+        payload.get("displayed"),
     )
 
 
 def _requested(job, model, backend):
-    request_id, target, configuration = _input(job)
+    request_id, target, configuration, displayed = _input(job)
     actual = verification.configuration_for(
-        job.trip, request_id, job.revision, target, model=model, backend=backend
+        job.trip, request_id, job.revision, target, model=model, backend=backend, displayed=displayed
     )
     if actual != configuration:
         raise conflict("The local artwork effective configuration differs from the acquisition.")
-    return request_id, target, configuration
+    return request_id, target, configuration, displayed
 
 
 def acquisition(job):
@@ -81,9 +86,9 @@ def acquisition(job):
 
 
 def prepare(job, *, model=None, backend=None):
-    request_id, target, configuration = _requested(job, model, backend)
+    request_id, target, configuration, displayed = _requested(job, model, backend)
     proposal = verification.prepare(
-        job.trip, request_id, job.revision, target, model=model, backend=backend
+        job.trip, request_id, job.revision, target, model=model, backend=backend, displayed=displayed
     )
     if proposal.configuration_hash != configuration:
         raise conflict("The prepared artwork configuration differs from the acquisition.")
@@ -91,10 +96,11 @@ def prepare(job, *, model=None, backend=None):
 
 
 def admit(job, proposal, *, model=None, backend=None):
-    request_id, target, configuration = _requested(job, model, backend)
+    request_id, target, configuration, displayed = _requested(job, model, backend)
     if (
         not isinstance(proposal, verification.Proposal)
         or proposal.configuration_hash != configuration
+        or proposal.manifest.get("displayed") != displayed
     ):
         raise conflict("The proposed artwork configuration differs from the acquisition.")
     return lifecycle.admit_local(
@@ -106,14 +112,16 @@ def admit(job, proposal, *, model=None, backend=None):
         acquisition=acquisition(job),
         model=model,
         backend=backend,
+        displayed=displayed,
     )
 
 
 def complete(job, proposal, attempt):
-    request_id, target, configuration = _input(job)
+    request_id, target, configuration, displayed = _input(job)
     if (
         proposal.manifest.get("target_pixels") != list(target)
         or proposal.configuration_hash != configuration
+        or proposal.manifest.get("displayed") != displayed
     ):
         raise conflict("The artwork inputs differ from the acquisition.")
     # The producer is pinned by the independently reconstructed manifest.
@@ -134,7 +142,7 @@ def complete(job, proposal, attempt):
 
 
 def _reuse(job, model, backend):
-    request_id, target, configuration = _requested(job, model, backend)
+    request_id, target, configuration, displayed = _requested(job, model, backend)
     return lifecycle.reuse_local(
         job.trip,
         request_id,

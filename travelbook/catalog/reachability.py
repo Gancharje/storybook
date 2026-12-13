@@ -91,7 +91,7 @@ def report(trip):
                         "origin": origin,
                         "request_ref": None,
                         "code": "template_owned",
-                        "message": "Decorative evidence is owned by a template, not this report.",
+                        "message": "The local decoration renderer is proof-only; no production template is selected.",
                     }
                 )
             elif not current[kind]:
@@ -154,6 +154,7 @@ def report(trip):
                     "required_fields": list(meta.required_fields),
                     "optional_fields": list(meta.optional_fields),
                     "template_owned": meta.template_owned,
+                "proof_only_renderer": kind in capabilities.PROOF_ONLY_TYPES,
                     "slot_roles": list(entry.slot_roles),
                 },
                 "current_request_count": len(current[kind]),

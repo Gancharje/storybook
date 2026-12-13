@@ -129,7 +129,7 @@ class _Evidence:
     def edges(self, target):
         return self.by_target.get(target, [])
 
-    def _production(self, ident):
+    def _production(self, ident, *, allowed_types=None):
         ref = Ref.parse(ident)
 
         def authenticate(request, origin, data, *, local=False):
@@ -143,7 +143,7 @@ class _Evidence:
                 local=local,
             )
 
-        return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate)
+        return lifecycle.current_production(self.trip, ref.kind, ref.id, authenticate, allowed_types=allowed_types)
 
     def visit(self, value):
         ident = _ref(value)
@@ -996,7 +996,7 @@ def graphics_preparation_requirements(trip, request, *, displayed=None):
         ident = _ref(displayed["component_ref"])
         _require(Ref.parse(ident).kind == "component", "A displayed component is required.")
         obj = evidence.object(request.subject_ref)
-        photo, production = evidence._production(ident)
+        photo, production = evidence._production(ident, allowed_types=("V01", "V07", "V10"))
         _require(
             photo.type in ("V01", "V07", "V10")
             and photo.subject_ref in (obj.asset_ref, request.subject_ref)
@@ -1244,7 +1244,19 @@ def reachability_diagnostics(trip, requests):
     for request in requests:
         for origin in capabilities.entries()[request.type].origins:
             try:
-                if (request.type, origin) in capabilities.LOCAL_ROUTES:
+                if (request.type, origin) in capabilities.GRAPHIC_ROUTES:
+                    if request.type == "I05":
+                        # Only an actual, immutable displayed placement may
+                        # supply this prerequisite; a read cannot select one.
+                        lifecycle.current_production(
+                            trip, "request", request.pk,
+                            lambda row, route, data, **kw: checked_hashes(
+                                trip, row, route, graph=graph, data=data, **kw
+                            ),
+                        )
+                    else:
+                        checked_hashes(trip, request, origin, graph=graph, local=True)
+                elif (request.type, origin) in capabilities.LOCAL_ROUTES:
                     requirements = local_preparation_requirements(
                         trip, request, graph=graph, require_approval=False
                     )

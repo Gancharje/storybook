@@ -37,7 +37,11 @@ LOCAL_ROUTES = frozenset(
         ("V12", "document"),
     }
 )
-DEFAULT_MODES = frozenset({"text", "photo", "montage", "artifact"})
+GRAPHIC_TYPES = frozenset({"V11", *(f"I{i:02}" for i in range(1, 10) if i != 4)})
+GRAPHIC_ROUTES = frozenset((kind, "diagram") for kind in GRAPHIC_TYPES)
+PROOF_ONLY_TYPES = frozenset(f"D{i:02}" for i in range(1, 9))
+LOCAL_ROUTES = LOCAL_ROUTES | GRAPHIC_ROUTES
+DEFAULT_MODES = frozenset({"text", "photo", "montage", "artifact", "diagram"})
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 # A mode names a production route, not a semantic role. An origin is the

@@ -119,6 +119,8 @@ def test_all_39_types_report_metadata_without_evaluation_or_writes(client, trip)
             ("V07", "photo_crop"),
             ("V10", "photo_crop"),
             ("V12", "document"),
+            ("V11", "diagram"),
+            *((f"I{i:02}", "diagram") for i in range(1, 10) if i != 4),
         }
         assert [route["configured"] for route in entry["routes"]] == [
             mode == "text" or (kind, origin) in installed for origin, mode in meta.routes

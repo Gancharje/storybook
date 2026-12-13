@@ -266,7 +266,7 @@ def _identity(trip, request, origin, production_version, configuration_hash, evi
     )
 
 
-def current_production(trip, kind, ident, authenticate, *, require_review=True):
+def current_production(trip, kind, ident, authenticate, *, require_review=True, allowed_types=None):
     """Authenticate actual content and its CURRENT identity through the evidence owner.
 
     Internal read under the caller's trip lock. The callback validates the
@@ -292,6 +292,8 @@ def current_production(trip, kind, ident, authenticate, *, require_review=True):
         )
         .exclude(review_status=ReviewStatus.REJECTED)
     )
+    if allowed_types is not None:
+        rows = rows.filter(type__in=allowed_types)
     if kind == "request":
         component = rows.filter(request_id=ident).first()
     elif kind == "component":
@@ -349,10 +351,14 @@ def current_production(trip, kind, ident, authenticate, *, require_review=True):
         try:
             if not key_belongs_to(key, trip.pk) or parse_key(key)[1] != "art":
                 raise unavailable()
+            if verified.graphics_version(record.production_version) != (parse_key(key)[3] == "svg"):
+                raise unavailable()
+            limit = (
+                verified.MAX_SVG_BYTES if verified.graphics_version(record.production_version)
+                else verified.MAX_ART_BYTES
+            )
             with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as stored:
-                data = (
-                    stored.read(verified.MAX_ART_BYTES + 1) if local_production else stored.read()
-                )
+                data = stored.read(limit + 1) if local_production else stored.read()
             if hashlib.sha256(data).hexdigest() != component.content_hash:
                 raise unavailable()
             if not local_production:
@@ -419,7 +425,8 @@ def _outermost():
 
 
 def admit_local(
-    trip, request_id, *, expected_revision, target, proposal, acquisition, model=None, backend=None
+    trip, request_id, *, expected_revision, target, proposal, acquisition, model=None, backend=None,
+    displayed=None,
 ):
     """Independently reconstruct before the transaction; then fence admission.
 
@@ -428,7 +435,8 @@ def admit_local(
     """
     _outermost()
     proposal = verified.reconstruct(
-        trip, request_id, expected_revision, target, proposal, model=model, backend=backend
+        trip, request_id, expected_revision, target, proposal, model=model, backend=backend,
+        displayed=displayed,
     )
     with transaction.atomic(durable=True), acquisition() as recheck:
         request = _locked(trip, request_id, expected_revision)
@@ -681,7 +689,7 @@ def complete(
                     )
             else:
                 if local_production:
-                    suffix = "png"
+                    suffix = "svg" if verified.graphics_version(production_version) else "png"
                 else:
                     suffix, geometry = _measure(data, request.type)
                 digest = hashlib.sha256(data).hexdigest()

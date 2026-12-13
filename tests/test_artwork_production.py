@@ -321,7 +321,7 @@ def test_populated_migration_round_trip_refuses_missing_new_verification(local_j
         assert Component.objects.values().get(pk=component.pk) == before
         assert ProductionRecord.objects.values().get(component=component) == history
     finally:
-        call_command("migrate", "catalog", "0005_production_verification", verbosity=0)
+        call_command("migrate", "catalog", verbosity=0)
     assert not ProductionVerification.objects.filter(request=component.request).exists()
     with pytest.raises(ApiError):
         current(local_job)
