@@ -1,0 +1,97 @@
+{
+  "anchor": null,
+  "bbox": null,
+  "cells": [
+    {
+      "cell_rectangle": [
+        0,
+        0,
+        240,
+        160
+      ],
+      "color_policy": "untagged_to_srgb",
+      "destination_rectangle": [
+        0,
+        0,
+        240,
+        160
+      ],
+      "geometry": {
+        "destination_rectangle": [
+          0,
+          0,
+          240,
+          160
+        ],
+        "effective_source_pixels": [
+          639,
+          426
+        ],
+        "fallback_reason": null,
+        "fit_mode": "cover",
+        "output_dimensions": [
+          240,
+          160
+        ],
+        "padding": [
+          255,
+          255,
+          255
+        ],
+        "source_rectangle": [
+          0,
+          267,
+          639,
+          693
+        ]
+      },
+      "orientation": 6,
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578",
+      "source_dimensions": [
+        640,
+        960
+      ],
+      "source_fixture": "rotated.webp"
+    }
+  ],
+  "configuration_hash": "4442d9feea75e8f577be5e13b280ffa428f4624464ac498410cc49b4cabfb761",
+  "constraints": [
+    {
+      "detail_box": null,
+      "fit": "cover",
+      "protected_boxes": []
+    }
+  ],
+  "geometry": {
+    "alpha": false,
+    "height": 160,
+    "width": 240
+  },
+  "label": "SYNTHETIC TEST ONLY",
+  "origin": "photo_crop",
+  "output": "synthetic-v01-webp.png",
+  "output_hash": "363672743a15e192a200a924f42aefb8a54fe9def8016734c400cf41c84cf4dc",
+  "production_version": "pr20-local-v1",
+  "representation": "photo",
+  "requested_anchor": null,
+  "review_status": "pending",
+  "sources": [
+    {
+      "fixture": "tests/fixtures/photos/rotated.webp",
+      "format": "WEBP",
+      "oriented_size": [
+        640,
+        960
+      ],
+      "original_hash": "5f414f7087bc71f1b98a9c47c6530af1c8c97582e73b513346098390414b5bc3",
+      "proxy_hash": "fc6e4d7e6677869a687db0a950c005e5f25d72f3d5c5bafa731a7c1cfe34f578"
+    }
+  ],
+  "target_pixels": [
+    240,
+    160
+  ],
+  "type": "V01",
+  "verifier_version": "artwork-verifier-v1"
+}
