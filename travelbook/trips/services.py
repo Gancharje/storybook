@@ -659,14 +659,28 @@ def verified_original(trip: Trip, asset_id):
         if not key_belongs_to(key, trip.pk) or parse_key(key)[1] != "original":
             return None
         digest = hashlib.sha256()
+        count = 0
         with LocalStorage(settings.MEDIA_ROOT_PRIVATE).open(key) as original:
             for chunk in iter(lambda: original.read(1024 * 1024), b""):
+                count += len(chunk)
+                if count > asset.byte_size:
+                    return None
                 digest.update(chunk)
+        if count != asset.byte_size:
+            return None
     except (OSError, InvalidKey):
         return None
     if digest.hexdigest() != asset.content_hash or asset.width < 1 or asset.height < 1:
         return None
     return asset
+
+
+def recovery_trip(trip_id):
+    """Internal recovery lookup, not an owner-facing read."""
+    try:
+        return Trip.objects.filter(pk=trip_id, active=True).first()
+    except (ValidationError, ValueError, TypeError):
+        return None
 
 
 def assets_active(trip: Trip):

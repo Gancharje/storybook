@@ -8,6 +8,7 @@ component unless it was switched off or refused by the review.
 from django.core.exceptions import ValidationError
 from django.db.models import F
 
+from travelbook.catalog import verified
 from travelbook.catalog.models import Component, ComponentRequest, RequestStatus, ReviewStatus
 from travelbook.core import refs
 from travelbook.core.refs import Ref, Target
@@ -57,13 +58,20 @@ def component(trip_id, ref_id: str) -> Target | None:
         return None
     except Component.DoesNotExist:
         return None
+    latest = row.productions.order_by("-created_at", "-pk").first()
+    local = latest is not None and verified.local_version(latest.production_version)
+    downstream_eligible = not local or (
+        verified.for_key(row.request, latest.cache_key) is not None
+        and (row.type != "V02" or row.review_status == ReviewStatus.ACCEPTED)
+    )
     return Target(
         row,
         row.made_in,
-        row.active
+        downstream_eligible
+        and row.active
         and row.review_status != ReviewStatus.REJECTED
         and row.request.status != RequestStatus.EXCLUDED
-        and (not row.productions.exists() or row.request.status == RequestStatus.READY)
+        and (latest is None or row.request.status == RequestStatus.READY)
         and _current(row.request),
     )
 

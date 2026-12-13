@@ -26,9 +26,18 @@ from travelbook.core.refs import RESERVED, Ref
 from travelbook.core.text import unstorable
 
 CAPABILITY_VERSION = "v1"
-# Only the existing text writer is implemented here. Other capabilities can be
-# described without implying that their producers are installed or enabled.
-DEFAULT_MODES = frozenset({"text"})
+# The installed local producers use these exact origins. The other
+# descriptive routes remain unavailable, including optional segmentation.
+LOCAL_ROUTES = frozenset(
+    {
+        ("V01", "photo_crop"),
+        ("V06", "photo_crop"),
+        ("V07", "photo_crop"),
+        ("V10", "photo_crop"),
+        ("V12", "document"),
+    }
+)
+DEFAULT_MODES = frozenset({"text", "photo", "montage", "artifact"})
 _HASH = re.compile(r"[0-9a-f]{64}")
 
 # A mode names a production route, not a semantic role. An origin is the
@@ -119,7 +128,7 @@ def availability(
     component_type: str,
     origin: str,
     *,
-    configured_modes: frozenset[str] = DEFAULT_MODES,
+    configured_modes: frozenset[str] | None = None,
     sufficient_evidence: bool = False,
     validated_content: bool = False,
 ) -> Availability:
@@ -131,7 +140,12 @@ def availability(
     if validated_content and not sufficient_evidence:
         raise ValueError("validated content requires sufficient evidence")
     mode = dict(entries()[component_type].routes)[origin]
-    return Availability(mode in configured_modes, sufficient_evidence, validated_content)
+    configured = (
+        mode in DEFAULT_MODES and (mode == "text" or (component_type, origin) in LOCAL_ROUTES)
+        if configured_modes is None
+        else mode in configured_modes
+    )
+    return Availability(configured, sufficient_evidence, validated_content)
 
 
 def _canonical_ref(value: str) -> str:

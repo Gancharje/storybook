@@ -113,12 +113,21 @@ def test_all_39_types_report_metadata_without_evaluation_or_writes(client, trip)
         assert entry["conditions"]["template_owned"] is meta.template_owned
         assert entry["conditions"]["required_evidence"] == registry.get(kind).required_evidence
         assert [(route["origin"], route["mode"]) for route in entry["routes"]] == list(meta.routes)
+        installed = {
+            ("V01", "photo_crop"),
+            ("V06", "photo_crop"),
+            ("V07", "photo_crop"),
+            ("V10", "photo_crop"),
+            ("V12", "document"),
+        }
         assert [route["configured"] for route in entry["routes"]] == [
-            mode in capabilities.DEFAULT_MODES for _, mode in meta.routes
+            mode == "text" or (kind, origin) in installed for origin, mode in meta.routes
         ]
         assert all(not route["evidence_present"] for route in entry["routes"])
         assert entry["missing_evidence"]
-        assert entry["status"] == ("conditional" if kind.startswith("T") else "unavailable")
+        assert entry["status"] == (
+            "conditional" if any(r["configured"] for r in entry["routes"]) else "unavailable"
+        )
     assert report["photos"] == []
 
 
@@ -226,10 +235,13 @@ def test_photo_admission_and_analysis_states_are_distinct(client, trip, settings
             photos[ref]["analysis_status"] != "accepted" for ref in (refused, unknown, underway)
         )
         v01 = by_type(report)["V01"]
-        assert v01["status"] == "unavailable"  # Photo production mode is not installed.
+        assert v01["status"] == "supported"
         original = next(route for route in v01["routes"] if route["origin"] == "document")
         assert original["evidence_present"] is True
         assert original["configured"] is False
+        crop = next(route for route in v01["routes"] if route["origin"] == "photo_crop")
+        assert crop["configured"] is True
+        assert crop["evidence_present"] is True
         assert ComponentRequest.objects.filter(trip=trip, type="V01", subject_ref=accepted).exists()
         # The report cannot change reservations, publish content or start another call.
         assert script.requests == []

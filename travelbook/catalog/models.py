@@ -318,3 +318,61 @@ class ProductionRecord(models.Model):
 
     def __str__(self):
         return f"Production of {self.component_id} ({self.production_version})"
+
+
+class ProductionVerification(models.Model):
+    """Immutable downstream proof, deliberately absent from the semantic corpus.
+
+    One proof per request and admitted identity, reused by identical retry
+    attempts. The optional review mask is private binary data, not a public
+    path or an upstream Evidence edge.
+    """
+
+    request = models.ForeignKey(
+        ComponentRequest, on_delete=models.CASCADE, related_name="verifications"
+    )
+    revision = models.ForeignKey("trips.Revision", on_delete=models.CASCADE)
+    corpus_generation = models.PositiveBigIntegerField()
+    admitted_key = models.CharField(max_length=HASH_LENGTH)
+    origin = models.CharField(max_length=12, choices=Origin.choices)
+    request_digest = models.CharField(max_length=HASH_LENGTH)
+    source_hashes = models.JSONField()
+    semantic_hash = models.CharField(max_length=HASH_LENGTH)
+    configuration_hash = models.CharField(max_length=HASH_LENGTH)
+    manifest = models.JSONField()
+    output_hash = models.CharField(max_length=HASH_LENGTH)
+    verifier_version = models.CharField(max_length=100)
+    production_version = models.CharField(max_length=100)
+    mask_hash = models.CharField(max_length=HASH_LENGTH, blank=True)
+    mask_data = models.BinaryField(null=True, editable=False)
+    verified_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request", "admitted_key"], name="catalog_verification_identity"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(admitted_key__regex=r"^[0-9a-f]{64}$")
+                & models.Q(request_digest__regex=r"^[0-9a-f]{64}$")
+                & models.Q(semantic_hash__regex=r"^[0-9a-f]{64}$")
+                & models.Q(configuration_hash__regex=r"^[0-9a-f]{64}$")
+                & models.Q(output_hash__regex=r"^[0-9a-f]{64}$")
+                & models.Q(origin__in=("document", "photo_crop"))
+                & ~models.Q(verifier_version="")
+                & models.Q(production_version__startswith="pr20-local-"),
+                name="catalog_verification_shape",
+            ),
+            models.CheckConstraint(
+                condition=db.json_is("source_hashes", "array") & db.json_is("manifest", "object"),
+                name="catalog_verification_json",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(mask_hash="", mask_data__isnull=True)
+                | models.Q(mask_hash__regex=r"^[0-9a-f]{64}$", mask_data__isnull=False),
+                name="catalog_verification_mask",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Verification of {self.request_id}"
