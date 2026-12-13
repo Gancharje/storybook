@@ -63,6 +63,7 @@ def test_schematic_relations_and_text_fallback(facts):
         book.trip,
         source_ref=answer,
         target_ref=ref("request", unsupported),
+        original_text="A first measurement, then a second measurement.",
         original_data={
             "kind": "schematic_relation",
             "a": ref("claim", one),
