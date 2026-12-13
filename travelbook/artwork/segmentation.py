@@ -123,31 +123,42 @@ def _reject(reason):
 
 
 def _text(value):
-    return isinstance(value, str) and 0 < len(value) <= 1000 and bool(value.strip()) and not unstorable(value)
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= 1000
+        and bool(value.strip())
+        and not unstorable(value)
+    )
 
 
 def configuration_identity(model: ModelApproval, backend: LocalBackend) -> str:
     """Bind the effective offline model and its permission review, not its path."""
-    return interface._hash({
-        "version": SEGMENTATION_VERSION,
-        "photo_configuration": interface.configuration_identity(
-            interface.effective_configuration((1, 1), (1, 1), (interface.PhotoConstraints(),))
-        ),
-        "model_id": model.model_id,
-        "model_version": model.model_version,
-        "backend_id": model.backend_id,
-        "backend_version": model.backend_version,
-        "installed_backend": (backend.backend_id, backend.backend_version),
-        "weight_sha256": model.weight_sha256,
-        "license_id": model.license_id,
-        "license_review": model.license_review,
-        "attribution": model.attribution,
-        "redistribution_verified": model.redistribution_verified,
-        "commercial_use_verified": model.commercial_use_verified,
-        "approved": model.approved,
-        "limits": (WORKER_TIMEOUT_SECONDS, WORKER_MEMORY_BYTES, MAX_WEIGHT_BYTES),
-        "mask_policy": (FOREGROUND_THRESHOLD, MIN_FOREGROUND_PERCENT, MIN_NONRECTANGULAR_PERCENT),
-    })
+    return interface._hash(
+        {
+            "version": SEGMENTATION_VERSION,
+            "photo_configuration": interface.configuration_identity(
+                interface.effective_configuration((1, 1), (1, 1), (interface.PhotoConstraints(),))
+            ),
+            "model_id": model.model_id,
+            "model_version": model.model_version,
+            "backend_id": model.backend_id,
+            "backend_version": model.backend_version,
+            "installed_backend": (backend.backend_id, backend.backend_version),
+            "weight_sha256": model.weight_sha256,
+            "license_id": model.license_id,
+            "license_review": model.license_review,
+            "attribution": model.attribution,
+            "redistribution_verified": model.redistribution_verified,
+            "commercial_use_verified": model.commercial_use_verified,
+            "approved": model.approved,
+            "limits": (WORKER_TIMEOUT_SECONDS, WORKER_MEMORY_BYTES, MAX_WEIGHT_BYTES),
+            "mask_policy": (
+                FOREGROUND_THRESHOLD,
+                MIN_FOREGROUND_PERCENT,
+                MIN_NONRECTANGULAR_PERCENT,
+            ),
+        }
+    )
 
 
 def _approved_cache(model, backend):
@@ -160,10 +171,17 @@ def _approved_cache(model, backend):
         or model.commercial_use_verified is not True
         or not isinstance(model.license_id, str)
         or model.license_id not in LICENSES
-        or not all(_text(value) for value in (
-            model.model_id, model.model_version, model.backend_id, model.backend_version,
-            model.license_review, model.attribution
-        ))
+        or not all(
+            _text(value)
+            for value in (
+                model.model_id,
+                model.model_version,
+                model.backend_id,
+                model.backend_version,
+                model.license_review,
+                model.attribution,
+            )
+        )
         or not interface._sha(model.weight_sha256)
     ):
         _reject("model_unapproved")
@@ -347,13 +365,20 @@ def _read_mask(data, size):
                 mask = opened.copy()
                 mask.info.clear()
                 return mask
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError, Image.DecompressionBombWarning):
+    except (
+        OSError,
+        ValueError,
+        SyntaxError,
+        Image.DecompressionBombError,
+        Image.DecompressionBombWarning,
+    ):
         _reject("invalid_mask")
 
 
 def _inside(inner, outer):
-    return (outer[0] <= inner[0] < inner[2] <= outer[2]
-            and outer[1] <= inner[1] < inner[3] <= outer[3])
+    return (
+        outer[0] <= inner[0] < inner[2] <= outer[2] and outer[1] <= inner[1] < inner[3] <= outer[3]
+    )
 
 
 def _validate_mask(mask, bbox, constraints):
@@ -380,11 +405,14 @@ def _validate_mask(mask, bbox, constraints):
             area = seeded.width * seeded.height
             if seeded.histogram()[255] * 100 < MIN_FOREGROUND_PERCENT * area:
                 _reject("mask_alignment")
-            with seeded.crop((
-                seeded.width // 4, seeded.height // 4,
-                max(seeded.width // 4 + 1, (3 * seeded.width + 3) // 4),
-                max(seeded.height // 4 + 1, (3 * seeded.height + 3) // 4),
-            )) as center:
+            with seeded.crop(
+                (
+                    seeded.width // 4,
+                    seeded.height // 4,
+                    max(seeded.width // 4 + 1, (3 * seeded.width + 3) // 4),
+                    max(seeded.height // 4 + 1, (3 * seeded.height + 3) // 4),
+                )
+            ) as center:
                 if not center.getbbox():
                     _reject("mask_alignment")
         # A protected rectangle is conservatively retained in full at the
@@ -401,8 +429,10 @@ def _validate_mask(mask, bbox, constraints):
                     _reject("protected_subject")
         if constraints.focal_point is not None:
             x, y = constraints.focal_point
-            pixel = (min(mask.width - 1, int(x * mask.width)),
-                     min(mask.height - 1, int(y * mask.height)))
+            pixel = (
+                min(mask.width - 1, int(x * mask.width)),
+                min(mask.height - 1, int(y * mask.height)),
+            )
             if foreground.getpixel(pixel) != 255:
                 _reject("protected_subject")
 

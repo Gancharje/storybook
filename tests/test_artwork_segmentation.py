@@ -87,7 +87,8 @@ def approved(tmp_path):
         approved=True,
     )
     backend = segmentation.LocalBackend(
-        backend_id=model.backend_id, backend_version=model.backend_version,
+        backend_id=model.backend_id,
+        backend_version=model.backend_version,
         infer=synthetic_backend,
     )
     return model, backend
@@ -96,8 +97,12 @@ def approved(tmp_path):
 def run(image, approved, **kwargs):
     model, backend = approved
     return segmentation.segment(
-        image, BBOX, kwargs.pop("constraints", interface.PhotoConstraints()),
-        model=model, backend=backend, **kwargs
+        image,
+        BBOX,
+        kwargs.pop("constraints", interface.PhotoConstraints()),
+        model=model,
+        backend=backend,
+        **kwargs,
     )
 
 
@@ -133,8 +138,9 @@ def test_invalid_masks_are_refused_in_production(oriented, approved, monkeypatch
     if case == "corrupt":
         data = b"not a PNG"
     elif case in ("wrong_size", "rgb"):
-        with Image.new("L" if case == "wrong_size" else "RGB",
-                       (32, 32) if case == "wrong_size" else SIZE) as image:
+        with Image.new(
+            "L" if case == "wrong_size" else "RGB", (32, 32) if case == "wrong_size" else SIZE
+        ) as image:
             data = png(image)
     else:
         data = drawn_mask(case)
@@ -149,18 +155,20 @@ def test_unknown_or_removed_protection_fails_closed(oriented, approved, monkeypa
         ((0.125, 0.125, 0.25, 0.25), "protected_subject"),
         ((0.59, 0.59, 0.69, 0.69), "protected_subject"),
     ):
-        result = run(oriented, approved, constraints=interface.PhotoConstraints(
-            protected_boxes=(box,)
-        ))
+        result = run(
+            oriented, approved, constraints=interface.PhotoConstraints(protected_boxes=(box,))
+        )
         unavailable(result, reason)
 
 
 def test_mask_is_retrievable_with_source_aligned_cutout(oriented, approved, monkeypatch):
     original = oriented.tobytes()
     monkeypatch.setattr(segmentation, "_run_isolated", lambda *args: drawn_mask())
-    result = run(oriented, approved, constraints=interface.PhotoConstraints(
-        protected_boxes=((0.33, 0.33, 0.45, 0.45),)
-    ))
+    result = run(
+        oriented,
+        approved,
+        constraints=interface.PhotoConstraints(protected_boxes=((0.33, 0.33, 0.45, 0.45),)),
+    )
     assert result.status == "prepared"
     assert result.reason is None and result.fallback_types == ()
     artifact = result.artifact
@@ -198,7 +206,9 @@ def test_mask_is_retrievable_with_source_aligned_cutout(oriented, approved, monk
         ("checkout_cache", "cache_invalid"),
     ],
 )
-def test_optional_cache_and_license_fail_before_worker(oriented, approved, monkeypatch, change, reason):
+def test_optional_cache_and_license_fail_before_worker(
+    oriented, approved, monkeypatch, change, reason
+):
     model, backend = approved
 
     def never(*args):
@@ -238,7 +248,9 @@ def test_segmentation_configuration_binds_review_and_weights(approved):
         ("attribution", "another attribution"),
         ("commercial_use_verified", False),
     ):
-        assert segmentation.configuration_identity(replace(model, **{field: value}), backend) != before
+        assert (
+            segmentation.configuration_identity(replace(model, **{field: value}), backend) != before
+        )
 
 
 def test_isolation_unavailable_never_calls_backend(oriented, approved, monkeypatch):
@@ -294,6 +306,7 @@ def test_real_worker_is_memory_limited_or_explicitly_unavailable(oriented, appro
         assert result.status == "prepared", result.reason
         assert result.artifact.review_mask()
 
+
 def test_worker_refuses_to_infer_when_hard_limits_fail(approved, tmp_path, monkeypatch):
     model, backend = approved
 
@@ -307,8 +320,12 @@ def test_worker_refuses_to_infer_when_hard_limits_fail(approved, tmp_path, monke
     monkeypatch.setattr(segmentation, "_weights", never)
     with pytest.raises(SystemExit) as caught:
         segmentation._worker_main(
-            tmp_path / "source.png", tmp_path / "mask.png", BBOX,
-            interface.PhotoConstraints(), model, backend,
+            tmp_path / "source.png",
+            tmp_path / "mask.png",
+            BBOX,
+            interface.PhotoConstraints(),
+            model,
+            backend,
         )
     assert caught.value.code == segmentation._EXIT_ISOLATION
     assert not (tmp_path / "mask.png").exists()
