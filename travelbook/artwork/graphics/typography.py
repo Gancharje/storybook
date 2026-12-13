@@ -4,13 +4,13 @@ from dataclasses import dataclass
 from hashlib import sha256
 from io import BytesIO
 
+import pypdfium2
 from fontTools.ttLib import TTFont as FontFile
 from reportlab.graphics import renderPDF
 from reportlab.graphics.shapes import Group, String
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from svglib.svglib import svg2rlg
-import pypdfium2
 
 from travelbook.artwork.graphics import svg
 from travelbook.core import fonts
@@ -44,9 +44,16 @@ def face(family):
 
 
 def measure(font, text, size, width):
-    if (not isinstance(text, str) or not text.strip() or len(text) > svg.MAX_TEXT
-            or unstorable(text) or any(ord(c) not in font.glyphs for c in text)
-            or any(c in text for c in "\r\n\t") or not 0 < size <= 20 or width <= 0):
+    if (
+        not isinstance(text, str)
+        or not text.strip()
+        or len(text) > svg.MAX_TEXT
+        or unstorable(text)
+        or any(ord(c) not in font.glyphs for c in text)
+        or any(c in text for c in "\r\n\t")
+        or not 0 < size <= 20
+        or width <= 0
+    ):
         raise svg.GraphicUnavailable("Text or glyph unavailable.")
     measured = pdfmetrics.stringWidth(text, font.registered, size)
     if measured > width:
@@ -60,9 +67,13 @@ def line(root, font, text, x, y, size, width):
     ascent, descent = pdfmetrics.getAscentDescent(font.registered, size)
     if x < 0 or x + width > w or y - ascent < 0 or y - descent > h:
         raise svg.GraphicUnavailable("Text outside slot.")
-    element = svg.child(root, "text", x=svg.number(x), y=svg.number(y),
-                        **{"font-family": font.family, "font-size": svg.number(size),
-                           "fill": "#243238"})
+    element = svg.child(
+        root,
+        "text",
+        x=svg.number(x),
+        y=svg.number(y),
+        **{"font-family": font.family, "font-size": svg.number(size), "fill": "#243238"},
+    )
     element.text = text
 
 
@@ -116,8 +127,12 @@ def proof(data, manifest):
         try:
             page = doc[0]
             try:
-                if any(abs(a - b) > 0.1 for a, b in zip(page.get_size(),
-                        (width * PT_PER_MM, height * PT_PER_MM), strict=True)):
+                if any(
+                    abs(a - b) > 0.1
+                    for a, b in zip(
+                        page.get_size(), (width * PT_PER_MM, height * PT_PER_MM), strict=True
+                    )
+                ):
                     raise svg.GraphicUnavailable("Proof dimensions differ.")
                 textpage = page.get_textpage()
                 try:
@@ -128,7 +143,10 @@ def proof(data, manifest):
                     textpage.close()
                 bitmap = page.render(scale=1)
                 try:
-                    if bitmap.to_pil().convert("RGB").getextrema() == ((255, 255),) * 3 and expected:
+                    if (
+                        bitmap.to_pil().convert("RGB").getextrema() == ((255, 255),) * 3
+                        and expected
+                    ):
                         raise svg.GraphicUnavailable("Blank rendered proof.")
                 finally:
                     bitmap.close()

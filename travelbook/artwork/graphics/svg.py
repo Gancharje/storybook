@@ -1,8 +1,8 @@
 """Small closed SVG vocabulary. No input SVG is executed or fetched."""
 
 import re
-from xml.parsers import expat
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 from travelbook.core.text import unstorable
 
@@ -93,7 +93,7 @@ def _path(value):
         end = index + 1 + _PATH_ARITY[command]
         if end > len(tokens):
             _refuse()
-        for token in tokens[index + 1:end]:
+        for token in tokens[index + 1 : end]:
             _numeric(token)
         index = end
         count += 1
@@ -132,15 +132,18 @@ def validate(data):
             _refuse()
         if not name.startswith(NS + " "):
             _refuse()
-        tag = name[len(NS) + 1:]
+        tag = name[len(NS) + 1 :]
         if tag not in _FIELDS or (not stack) != (tag == "svg"):
             _refuse()
         if not set(attrs) <= _FIELDS[tag] or not _REQUIRED.get(tag, set()) <= set(attrs):
             _refuse()
         parent = stack[-1] if stack else None
-        if (parent == "text" or (tag == "defs" and parent != "svg")
-                or (tag == "clipPath") != (parent == "defs")
-                or (parent == "clipPath" and tag != "rect")):
+        if (
+            parent == "text"
+            or (tag == "defs" and parent != "svg")
+            or (tag == "clipPath") != (parent == "defs")
+            or (parent == "clipPath" and tag != "rect")
+        ):
             _refuse()
         for key, value in attrs.items():
             if len(value) > MAX_ATTRIBUTE_LENGTH or unstorable(value):
@@ -176,7 +179,7 @@ def validate(data):
                         _refuse()
                     value = value[:-2]
                 numeric = _numeric(value)
-                if key in _POSITIVE and numeric <= 0 or key in _NONNEGATIVE and numeric < 0:
+                if (key in _POSITIVE and numeric <= 0) or (key in _NONNEGATIVE and numeric < 0):
                     _refuse()
         if tag == "svg":
             dimensions = tuple(_numeric(attrs[k][:-2]) for k in ("width", "height"))
@@ -217,8 +220,9 @@ def validate(data):
 
 def canvas(width, height):
     w, h = number(width), number(height)
-    return ET.Element("svg", {"xmlns": NS, "width": w + "mm", "height": h + "mm",
-                              "viewBox": f"0 0 {w} {h}"})
+    return ET.Element(
+        "svg", {"xmlns": NS, "width": w + "mm", "height": h + "mm", "viewBox": f"0 0 {w} {h}"}
+    )
 
 
 def child(parent, tag, **attrs):

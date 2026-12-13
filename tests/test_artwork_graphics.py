@@ -6,7 +6,7 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
 
-from travelbook.artwork.graphics import svg, typography, ratings
+from travelbook.artwork.graphics import ratings, svg, typography
 from travelbook.core import fonts, storage
 from travelbook.trips import services
 
@@ -14,41 +14,59 @@ NS = "http://www.w3.org/2000/svg"
 
 
 def document(body):
-    return f'<svg xmlns="{NS}" width="100mm" height="40mm" viewBox="0 0 100 40">{body}</svg>'.encode()
+    return (
+        f'<svg xmlns="{NS}" width="100mm" height="40mm" viewBox="0 0 100 40">{body}</svg>'.encode()
+    )
 
 
-@pytest.mark.parametrize("body", [
-    "<script/>", "<foreignObject/>", "<image href='https://example.invalid/x'/>",
-    "<style>rect{fill:red}</style>", "<rect x='1' y='1' width='2' height='2' onclick='x'/>",
-    "<rect x='1' y='1' width='2' height='2' style='fill:red'/>",
-    "<rect x='1' y='1' width='2' height='2' fill='url(https://example.invalid/x)'/>",
-    "<rect xmlns='urn:foreign'/>", "<g xmlns:x='urn:foreign'/>",
-    "<rect x='NaN' y='1' width='2' height='2'/>",
-    "<path d='M 0 0 A 1 1 0 0 0 2 2'/>",
-    "<?other value?>", "<!-- comment -->",
-    "<text x='1' y='2' font-family='Arial' font-size='3'>x</text>",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<script/>",
+        "<foreignObject/>",
+        "<image href='https://example.invalid/x'/>",
+        "<style>rect{fill:red}</style>",
+        "<rect x='1' y='1' width='2' height='2' onclick='x'/>",
+        "<rect x='1' y='1' width='2' height='2' style='fill:red'/>",
+        "<rect x='1' y='1' width='2' height='2' fill='url(https://example.invalid/x)'/>",
+        "<rect xmlns='urn:foreign'/>",
+        "<g xmlns:x='urn:foreign'/>",
+        "<rect x='NaN' y='1' width='2' height='2'/>",
+        "<path d='M 0 0 A 1 1 0 0 0 2 2'/>",
+        "<?other value?>",
+        "<!-- comment -->",
+        "<text x='1' y='2' font-family='Arial' font-size='3'>x</text>",
+    ],
+)
 def test_svg_refuses_unsafe_xml(body):
     with pytest.raises(svg.GraphicUnavailable):
         svg.validate(document(body))
 
 
-@pytest.mark.parametrize("prefix", [
-    b'<!DOCTYPE svg>', b'<!DOCTYPE svg [<!ENTITY x "x">]>',
-    b'<?xml version="1.0"?>', b'<?xml-stylesheet href="x"?>',
-])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        b"<!DOCTYPE svg>",
+        b'<!DOCTYPE svg [<!ENTITY x "x">]>',
+        b'<?xml version="1.0"?>',
+        b'<?xml-stylesheet href="x"?>',
+    ],
+)
 def test_svg_refuses_declarations(prefix):
     with pytest.raises(svg.GraphicUnavailable):
         svg.validate(prefix + document(""))
 
 
-@pytest.mark.parametrize("body", [
-    "<g>" * 17 + "</g>" * 17,
-    "<g/>" * 1024,
-    "<text x='1' y='2' font-family='Lato' font-size='3'>" + "x" * 8193 + "</text>",
-    "<path d='" + "M 0 0 " * 1500 + "'/>",
-    "<rect x='1' y='1' width='2' height='2' clip-path='url(#missing)'/>",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<g>" * 17 + "</g>" * 17,
+        "<g/>" * 1024,
+        "<text x='1' y='2' font-family='Lato' font-size='3'>" + "x" * 8193 + "</text>",
+        "<path d='" + "M 0 0 " * 1500 + "'/>",
+        "<rect x='1' y='1' width='2' height='2' clip-path='url(#missing)'/>",
+    ],
+)
 def test_svg_bounds_and_dangling_clip(body):
     with pytest.raises(svg.GraphicUnavailable):
         svg.validate(document(body))
@@ -126,35 +144,59 @@ def test_glyphs_overflow_and_rendered_fidelity(family):
 
 
 def test_rating_never_infers_numbers():
-    payload = dict(label="Good", numeric_value=8, scale_min=0, scale_max=10, unit="points")
+    payload = {
+        "label": "Good",
+        "numeric_value": 8,
+        "scale_min": 0,
+        "scale_max": 10,
+        "unit": "points",
+    }
     result = ratings.render("I01", payload, predicate="rating", value="Good", confirmed=True)
     assert result.data is None and result.fallback == "T05"
 
 
 def test_exact_rating_scale_and_changed_input():
-    payload = dict(label="Rating", numeric_value=4, scale_min=1, scale_max=5, unit="points")
+    payload = {
+        "label": "Rating",
+        "numeric_value": 4,
+        "scale_min": 1,
+        "scale_max": 5,
+        "unit": "points",
+    }
     result = ratings.render("I01", payload, predicate="rating", value=4, confirmed=True)
     assert result.data and b"4" in result.data and b"points" in result.data
     assert result == ratings.render("I01", payload, predicate="rating", value=4, confirmed=True)
-    changed = ratings.render("I01", payload | {"numeric_value": 3},
-                             predicate="rating", value=3, confirmed=True)
+    changed = ratings.render(
+        "I01", payload | {"numeric_value": 3}, predicate="rating", value=3, confirmed=True
+    )
     assert changed.data != result.data
     assert changed.manifest["output_hash"] != result.manifest["output_hash"]
 
 
 def test_sensory_known_and_unknown():
     payload = {"icon_key": "spicy", "label": "Some dishes too spicy"}
-    result = ratings.render("I02", payload, predicate="sensory",
-                            value="some_dishes_too_spicy", confirmed=True)
+    result = ratings.render(
+        "I02", payload, predicate="sensory", value="some_dishes_too_spicy", confirmed=True
+    )
     assert result.data and b"<path" in result.data
-    assert ratings.render("I02", payload | {"icon_key": "unknown"}, predicate="sensory",
-                          value="some_dishes_too_spicy", confirmed=True).fallback == "text"
+    assert (
+        ratings.render(
+            "I02",
+            payload | {"icon_key": "unknown"},
+            predicate="sensory",
+            value="some_dishes_too_spicy",
+            confirmed=True,
+        ).fallback
+        == "text"
+    )
 
 
 def test_favorite_requires_explicit_preference():
     payload = {"label": "Favorite"}
     for value, confirmed in [(False, True), (True, False), ("chosen_photo", True)]:
-        result = ratings.render("I03", payload, predicate="favorite", value=value, confirmed=confirmed)
+        result = ratings.render(
+            "I03", payload, predicate="favorite", value=value, confirmed=confirmed
+        )
         assert result.data is None and result.fallback == "omit"
     result = ratings.render("I03", payload, predicate="favorite", value=True, confirmed=True)
     assert result.data and b"<path" in result.data

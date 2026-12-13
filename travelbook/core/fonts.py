@@ -17,17 +17,16 @@ import os
 from django.conf import settings
 from PIL import ImageFont
 
-
 # Byte identities of the eight static faces in ADR-0004 and tools/fetch_fonts.py.
 PINNED_HASHES = {
     "lato/Lato-Regular.ttf": "d636e4683231f931eda222d588e944d082bfd3bdba02f928bee461c0f185b251",
     "lato/Lato-Bold.ttf": "8a0aace75d33794eece4b28187bfc1df0bbd2888b5d8a56e01788c8d65d16be1",
     "lato/Lato-Italic.ttf": "e399c44efe1387100531d26c7e4800c5d12251b890d6654a3098c7c679cb1786",
     "lato/Lato-BoldItalic.ttf": "62c1b7f0d2e74b45960154c3520efc337b553db0961bfdc950d5618334596cc8",
-    "noto/NotoSerif-Regular.ttf": "c8f669ceb2c9c60ccf55198b305e08a997ffca79a38cc7eeb551e643cbe66505",
+    "noto/NotoSerif-Regular.ttf": "c8f669ceb2c9c60ccf55198b305e08a997ffca79a38cc7eeb551e643cbe66505",  # noqa: E501
     "noto/NotoSerif-Bold.ttf": "3b2086a869bcded2aeb4416fc281ceec9d6ce3c06756cda19f8f763636204e7d",
     "noto/NotoSerif-Italic.ttf": "0ea81d6b54fc8aa5dff0fd6ebe7cfa431e9e6cf747a8d4aa33581fa0aaccffea",
-    "noto/NotoSerif-BoldItalic.ttf": "4fb8737145b4a503d548af4b517afdfc532e44a96ac15378257e825741334eec",
+    "noto/NotoSerif-BoldItalic.ttf": "4fb8737145b4a503d548af4b517afdfc532e44a96ac15378257e825741334eec",  # noqa: E501
 }
 MAX_FONT_BYTES = 32 * 1024 * 1024
 

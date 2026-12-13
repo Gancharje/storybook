@@ -1,9 +1,9 @@
 """I01–I03 primitives; evidence authentication belongs to knowledge."""
 
-from dataclasses import dataclass
-from hashlib import sha256
 import json
 import math
+from dataclasses import dataclass
+from hashlib import sha256
 
 from travelbook.artwork.graphics import svg, typography
 
@@ -31,8 +31,11 @@ def _finite(value):
 
 
 def _digest(value):
-    return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
-                             separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    return sha256(
+        json.dumps(
+            value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
 
 
 def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
@@ -58,9 +61,14 @@ def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
             if value != label or any(v is not None for v in (low, high, unit)):
                 return _fallback(kind)
         else:
-            if (not all(_finite(v) for v in (value, numeric, low, high))
-                    or numeric != value or not low < high or not low <= value <= high
-                    or not isinstance(unit, str) or not unit.strip()):
+            if (
+                not all(_finite(v) for v in (value, numeric, low, high))
+                or numeric != value
+                or not low < high
+                or not low <= value <= high
+                or not isinstance(unit, str)
+                or not unit.strip()
+            ):
                 return _fallback(kind)
             text = f"{label}: {numeric} ({low}–{high} {unit})"
     elif kind == "I02":
@@ -81,12 +89,17 @@ def render(kind, payload, *, predicate, value, confirmed, width=100, height=40):
     typography.line(root, font, text, x, 12, STYLE["size"], width - x - 5)
     data = svg.encode(root)
     manifest = {
-        "type": kind, "version": VERSION, "geometry": {"width_mm": width, "height_mm": height},
-        "font_hashes": {font.family: font.digest}, "style": dict(STYLE),
+        "type": kind,
+        "version": VERSION,
+        "geometry": {"width_mm": width, "height_mm": height},
+        "font_hashes": {font.family: font.digest},
+        "style": dict(STYLE),
         "asset_hashes": {icon: sha256(ICONS[icon].encode()).hexdigest()} if icon else {},
-        "payload_digest": _digest(payload), "output_hash": sha256(data).hexdigest(),
+        "payload_digest": _digest(payload),
+        "output_hash": sha256(data).hexdigest(),
     }
-    manifest["configuration_hash"] = _digest({k: manifest[k] for k in (
-        "version", "geometry", "font_hashes", "style", "asset_hashes")})
+    manifest["configuration_hash"] = _digest(
+        {k: manifest[k] for k in ("version", "geometry", "font_hashes", "style", "asset_hashes")}
+    )
     typography.proof(data, manifest)
     return Graphic(data, manifest)

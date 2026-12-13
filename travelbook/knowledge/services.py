@@ -1047,8 +1047,9 @@ def rating_preparation_requirements(trip, request_id, *, expected_revision):
     if request.status not in ("approved", "queued", "failed", "ready"):
         raise unprocessable("component_unavailable", "Graphic request is not approved.")
     claim_ref = request.payload["claim_ref"]
-    record = Claim.objects.filter(trip_id=trip.pk, pk=Ref.parse(claim_ref).id,
-                                  status=Claim.Status.USER_CONFIRMED).first()
+    record = Claim.objects.filter(
+        trip_id=trip.pk, pk=Ref.parse(claim_ref).id, status=Claim.Status.USER_CONFIRMED
+    ).first()
     if record is None:
         raise unprocessable("component_unavailable", "Confirmed claim unavailable.")
     return {
