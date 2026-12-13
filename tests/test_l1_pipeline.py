@@ -1367,9 +1367,10 @@ def test_in_live_mode_one_job_runs_through_register_and_the_runner(
     assert call["schema"] == l1.SCHEMA
     assert callable(call["validate"])
     assert callable(call["still_held"])
-    # The held check the handler handed in is the runner's own read: the
-    # revision of the trip is in force, so it raises nothing.
-    call["still_held"](call["job"])
+    # The lease recheck applies only within the admission window. After
+    # completion, read the released job to check revision and photo identity
+    # without presenting the worker's former lease as a live acquisition.
+    call["still_held"](Job.objects.get(pk=call["job"].pk))
 
     # What resolved once is kept: the second job asks for no new completer.
     second = a_job(P02, 2)
